@@ -105,10 +105,12 @@ body.st-modern .st-wi-col-books {
     background: var(--sh-bg-side);
     border-right: 1px solid var(--sh-line);
     min-width: 160px;
+    min-height: 0;
     box-sizing: border-box;
 }
 
 body.st-modern .st-wi-search-box {
+    flex: 0 0 auto;
     padding: 10px 10px 6px;
 }
 
@@ -136,9 +138,11 @@ body.st-modern .st-wi-entry-search:focus {
 }
 
 body.st-modern .st-wi-book-list {
-    flex: 1 1 auto;
+    flex: 1 1 0%;
     min-height: 0;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
     padding: 4px 8px 14px;
     display: flex;
     flex-direction: column;
@@ -238,10 +242,12 @@ body.st-modern .st-wi-col-entries {
     background: var(--sh-bg-main);
     border-right: 1px solid var(--sh-line);
     min-width: 206px;
+    min-height: 0;
     box-sizing: border-box;
 }
 
 body.st-modern .st-wi-bound-bar {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -277,6 +283,7 @@ body.st-modern .st-wi-bound-chip:hover {
 }
 
 body.st-modern .st-wi-entry-tools {
+    flex: 0 0 auto;
     padding: 10px 10px 8px;
     display: flex;
     flex-direction: column;
@@ -352,9 +359,11 @@ body.st-modern .st-wi-filters button.is-active {
 }
 
 body.st-modern .st-wi-entry-list {
-    flex: 1 1 auto;
+    flex: 1 1 0%;
     min-height: 0;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
     padding: 8px 8px 24px;
     display: flex;
     flex-direction: column;
@@ -583,14 +592,17 @@ body.st-modern .st-wi-switch input:checked + span::after {
 body.st-modern .st-wi-col-editor {
     flex: 1 1 auto;
     min-width: 0;
+    min-height: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     background: var(--sh-bg-main);
 }
 
 body.st-modern .st-wi-ed-wrap {
-    flex: 1 1 auto;
+    flex: 1 1 0%;
     min-height: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
 }
@@ -703,9 +715,11 @@ body.st-modern .st-wi-del-btn:hover {
 }
 
 body.st-modern .st-wi-ed-scroll {
-    flex: 1 1 auto;
+    flex: 1 1 0%;
     min-height: 0;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
     padding: 16px 18px 44px;
     display: flex;
     flex-direction: column;
@@ -1026,10 +1040,16 @@ body.st-modern .st-wi-mob-bar {
     body.st-modern .st-wi-col-entries,
     body.st-modern .st-wi-col-editor {
         display: none;
-        flex: 1 1 auto;
+        flex: 1 1 0%;
         width: 100% !important;
         min-width: 0;
+        min-height: 0;
+        overflow: hidden;
         border-right: 0;
+    }
+
+    body.st-modern .st-wi-ed-scroll {
+        padding: 12px 12px 48px;
     }
 
     body.st-modern .st-wi-studio[data-mob-pane='books'] .st-wi-col-books,

@@ -12,7 +12,7 @@
  *            绝不把多组手风琴堆在一起或暴力全展开！）
  */
 
-import { esc, isTauriTavern } from '../shelf/util.js';
+import { esc, getCtx, isTauriTavern } from '../shelf/util.js';
 import { getPrefs, setPref } from '../shelf/prefs.js';
 import { renderSettingsPage } from './settings.js';
 
@@ -51,6 +51,25 @@ const ALL_CLEANUP_CLASSES = [
 
 let tauriDrawersMod = null;
 let tauriDrawersLoading = null;
+
+function isMobileFullscreen() {
+    try {
+        const bridge = window.TauriTavernAndroidSystemUiBridge;
+        if (typeof bridge?.isImmersiveFullscreenEnabled === 'function') {
+            return Boolean(bridge.isImmersiveFullscreenEnabled());
+        }
+    } catch {
+        /* 忽略 */
+    }
+    if (document.fullscreenElement || document.webkitFullscreenElement) return true;
+    if (window.matchMedia?.('(display-mode: fullscreen)')?.matches) return true;
+    if (isTauriTavern() && getCtx()?.powerUserSettings?.mobile_immersive_fullscreen) return true;
+    return false;
+}
+
+function syncMobileFullscreenState() {
+    document.body.classList.toggle('st-mob-fullscreen', isMobileFullscreen());
+}
 
 function preloadTauriDrawers() {
     if (!isTauriTavern() || tauriDrawersMod || tauriDrawersLoading) return;
@@ -703,6 +722,7 @@ export function openWorkspace(moduleId, opts = {}) {
     state.subQuery = '';
 
     document.body.classList.add('st-ws-open');
+    syncMobileFullscreenState();
     state.root.classList.add('is-open');
     state.root.setAttribute('aria-hidden', 'false');
 
@@ -861,6 +881,11 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
     if (state.mounted || document.getElementById(WS_ID)) return;
     state.mounted = true;
     preloadTauriDrawers();
+    syncMobileFullscreenState();
+    window.addEventListener('tt-window-changed', syncMobileFullscreenState);
+    window.addEventListener('resize', syncMobileFullscreenState, { passive: true });
+    document.addEventListener('fullscreenchange', syncMobileFullscreenState);
+    document.addEventListener('webkitfullscreenchange', syncMobileFullscreenState);
     state.onStateChange = onStateChange ?? null;
     state.onMountWorldInfo = onMountWorldInfo ?? null;
     state.onUnmountWorldInfo = onUnmountWorldInfo ?? null;
@@ -971,6 +996,11 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
 }
 
 export function unmountWorkspace() {
+    window.removeEventListener('tt-window-changed', syncMobileFullscreenState);
+    window.removeEventListener('resize', syncMobileFullscreenState);
+    document.removeEventListener('fullscreenchange', syncMobileFullscreenState);
+    document.removeEventListener('webkitfullscreenchange', syncMobileFullscreenState);
+    document.body.classList.remove('st-mob-fullscreen');
     closeWorkspace();
     state.root?.remove();
     state.root = null;

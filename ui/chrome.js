@@ -317,6 +317,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
 
     rail = document.createElement('nav');
     rail.id = 'st-rail';
+    if (showTtTools) rail.classList.add('is-tt');
     rail.setAttribute('aria-label', '主导航');
     rail.innerHTML = `
         <div class="st-rail-head">
@@ -327,7 +328,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         </div>
         <div class="st-rail-sep" aria-hidden="true"></div>
         <div class="st-rail-drawers" aria-label="酒馆功能模块"></div>
-        <div class="st-rail-tail">
+        <div class="st-rail-tail${showTtTools ? ' is-tt' : ''}">
             ${ttTailBtns}
             <button type="button" class="st-rail-item" data-act="settings" title="界面设置" aria-label="界面设置">
                 <i class="fa-solid fa-gear"></i>

@@ -1,4 +1,4 @@
-# 项目架构与维护指南（BetterTavern UI / `better-tavern-ui` v0.2）
+# 项目架构与维护指南（BetterTavern UI / `better-tavern-ui` v0.3）
 
 本文档面向后续迭代与维护，说明各模块边界、DOM/CSS 约定、状态存储与已验证的工程红线。
 

@@ -1010,6 +1010,9 @@ export async function mountWorldInfoView(host, { bookName = '', onOpenLegacy, on
     const setMobPane = pane => {
         studio.dataset.mobPane = pane;
         for (const t of mobTabs) t.classList.toggle('is-active', t.dataset.mobPane === pane);
+        if (pane === 'editor') {
+            requestAnimationFrame(() => syncContentBoxHeight());
+        }
     };
 
     state.els = {

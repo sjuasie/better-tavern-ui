@@ -257,6 +257,7 @@ body.st-modern #st-rail #top-settings-holder .drawer-toggle:has(.drawer-icon.ope
         flex-direction: row;
         overflow-x: auto;
         overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
         padding: 0 2px;
     }
 
@@ -277,10 +278,6 @@ body.st-modern #st-rail #top-settings-holder .drawer-toggle:has(.drawer-icon.ope
         height: 46px;
         padding: 4px 2px;
         gap: 3px;
-    }
-
-    body.st-modern #st-rail .st-rail-item.is-tt-act {
-        width: 44px;
     }
 
     body.st-modern #st-rail .st-rail-item i {
@@ -332,6 +329,62 @@ body.st-modern #st-rail #top-settings-holder .drawer-toggle:has(.drawer-icon.ope
         width: auto;
         height: 3px;
         border-radius: 0 0 3px 3px;
+    }
+
+    /* TauriTavern 手机端右侧 3 枚工具按钮（同步/刷新/设置）紧凑化，把横向空间让给中间酒馆功能图标 */
+    body.st-modern #st-rail.is-tt {
+        padding: 0 4px;
+    }
+
+    body.st-modern #st-rail.is-tt .st-rail-head {
+        padding-right: 2px;
+    }
+
+    body.st-modern #st-rail.is-tt .st-rail-head .st-rail-item {
+        width: 46px;
+    }
+
+    body.st-modern #st-rail.is-tt .st-rail-sep {
+        margin: 0 3px;
+    }
+
+    body.st-modern #st-rail.is-tt #top-settings-holder > .drawer > .drawer-toggle {
+        width: 40px;
+    }
+
+    body.st-modern #st-rail.is-tt #top-settings-holder .drawer-icon {
+        width: 36px;
+        height: 36px;
+        font-size: 15px;
+    }
+
+    body.st-modern #st-rail .st-rail-tail.is-tt {
+        padding-left: 3px;
+        margin-left: 2px;
+        gap: 1px;
+    }
+
+    body.st-modern #st-rail .st-rail-tail.is-tt .st-rail-item {
+        width: 30px;
+        height: 40px;
+        padding: 3px 0;
+        gap: 2px;
+        border-radius: var(--st-r-sm);
+    }
+
+    body.st-modern #st-rail .st-rail-tail.is-tt .st-rail-item i {
+        font-size: 13px;
+    }
+
+    body.st-modern #st-rail .st-rail-tail.is-tt .st-rail-text {
+        font-size: 9px;
+        line-height: 1;
+    }
+
+    body.st-modern #st-rail .st-rail-tail.is-tt .st-rail-item.is-active::before {
+        left: 6px;
+        right: 6px;
+        top: -9px;
     }
 }
 

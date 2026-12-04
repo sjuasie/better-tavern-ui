@@ -272,6 +272,8 @@ body.st-modern #st-workspace .st-ws-main {
     position: relative;
     flex: 1 1 auto;
     min-width: 0;
+    min-height: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     background: var(--sh-bg-main);
@@ -407,6 +409,8 @@ body.st-modern #st-workspace .st-ws-stage {
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
     padding: 20px 24px 48px;
     box-sizing: border-box;
     scrollbar-width: thin;
@@ -894,6 +898,14 @@ body.st-modern #st-workspace .st-set-foot {
 /* ---------- 手机端响应式（<= 768px） ---------- */
 
 @media (max-width: 768px) {
+    body.st-modern #st-workspace {
+        --st-ws-top-inset: env(safe-area-inset-top, 0px);
+    }
+
+    body.st-modern.st-mob-fullscreen #st-workspace {
+        --st-ws-top-inset: max(env(safe-area-inset-top, 0px), 36px);
+    }
+
     body.st-modern.st-shelf-open #st-workspace {
         left: 0;
         top: 0;
@@ -904,6 +916,8 @@ body.st-modern #st-workspace .st-set-foot {
     body.st-modern #st-workspace .st-ws-shell {
         width: 100vw;
         height: 100dvh;
+        padding-top: var(--st-ws-top-inset);
+        background: var(--sh-bg-rail);
         border-radius: 0;
         border: 0;
         flex-direction: column;
@@ -939,8 +953,9 @@ body.st-modern #st-workspace .st-set-foot {
     }
 
     body.st-modern #st-workspace .st-ws-main {
-        flex: 1 1 auto;
+        flex: 1 1 0%;
         min-height: 0;
+        overflow: hidden;
     }
 
     body.st-modern #st-workspace .st-ws-head {
@@ -1005,6 +1020,7 @@ body.st-modern #st-workspace .st-set-foot {
         bottom: 0;
         width: min(276px, 82vw) !important;
         min-width: 0;
+        padding-top: var(--st-ws-top-inset);
         z-index: 20;
         transform: translateX(-104%);
         transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);

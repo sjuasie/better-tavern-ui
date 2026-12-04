@@ -6,7 +6,7 @@
     "js": "index.js",
     "css": "",
     "author": "ASH",
-    "version": "0.2",
+    "version": "0.3",
     "homePage": "",
     "hooks": {
         "activate": "activate",
