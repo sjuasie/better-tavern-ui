@@ -1,4 +1,4 @@
-# 项目架构与维护指南（BetterTavern UI / `better-tavern-ui` v0.1）
+# 项目架构与维护指南（BetterTavern UI / `better-tavern-ui` v0.2）
 
 本文档面向后续迭代与维护，说明各模块边界、DOM/CSS 约定、状态存储与已验证的工程红线。
 
@@ -12,14 +12,14 @@ better-tavern-ui/
 ├── index.js               # 启动引导：带 cache-bust 注入 7 个 CSS、挂载全部模块、绑定 ST 事件、暴露 window.betterTavernUI
 ├── shelf/                 # 第一层（首页角色卡与数据层）
 │   ├── prefs.js           # localStorage 偏好管理（better-tavern-ui:prefs:v6，兼容读取旧版 st-modern-ui:*），含桌面/手机双端卡宽、排序、列宽、皮肤等
-│   ├── util.js            # 公共工具：转义、相对时间、真实酒馆标签读取、applyThemePalette（--sh-* 与 --rd-* 双色板采集）
+│   ├── util.js            # 公共工具：转义、相对时间、isTauriTavern 环境检测、真实酒馆标签读取、applyThemePalette（--sh-* 与 --rd-* 双色板采集）
 │   ├── stats.js           # 活跃游玩计时器（15s tick + 可见性/闲置门控）、聊天字数与 Char/User 占比统计、上次阅读记忆
-│   ├── shelf.js           # 角色卡主页：顶栏、可拖宽分类侧栏、一键标签管理器（#st-tag-manager）、拖拽角色卡快捷打标、手机快捷芯片、13 项排序、临时聊天、无闪现退回欢迎页
+│   ├── shelf.js           # 角色卡主页：顶栏（按 ST/TT 同步品牌名）、可拖宽分类侧栏、一键标签管理器（#st-tag-manager）、拖拽角色卡快捷打标、手机快捷芯片、13 项排序、临时聊天、无闪现退回欢迎页
 │   └── detail.js          # 居中角色卡详情与全功能管理弹窗：存档分支、标签增删新建、主/附/聊天世界书绑定、Persona、原生操作与分项可选安全删除
 ├── ui/                    # 外壳与通用工作台模块
-│   ├── chrome.js          # 双层外壳：首页导航栏（桌面左栏/手机底栏）、阅读页磁吸条、PC 窄屏与手机端统一的同步贴边收起逻辑
-│   ├── workspace.js       # 统一三级反手风琴工作台：拦截 #top-settings-holder 点击，拆层托管酒馆原生面板与扩展页
-│   ├── worldinfo.js       # 现代三栏世界书工作室（支持双列拖宽、位置/深度分组、11 项排序、无限延伸折叠正文、实时自动保存、手机三步切换）
+│   ├── chrome.js          # 双层外壳：首页导航栏（桌面左栏/手机底栏，TT 环境下附带「同步面板」「刷新前端」快捷入口）、阅读页磁吸条、PC 窄屏与手机端统一的同步贴边收起逻辑
+│   ├── workspace.js       # 统一三级反手风琴工作台：拦截 #top-settings-holder 点击，拆层托管原生面板与扩展页，兼容 TauriTavern 抽屉状态机、Panel Runtime 休眠解挂与内置应用助手（#tt-assistant）
+│   ├── worldinfo.js       # 现代三栏世界书工作室（支持双列拖宽、位置/深度分组、11 项排序、field-sizing: content + ResizeObserver 无限展开编辑、实时自动保存、手机三步切换）
 │   ├── importer.js        # 导入中心：资源管理器多选 + 多行 URL 批量导入 + 全局拖拽（屏蔽站内角色卡拖拽）+ 可编辑卡名/世界书名 + 作者标签按需导入 + 非阻塞同名提示
 │   └── settings.js        # 插件「界面设置」页（皮肤、视图、电脑/手机独立单卡宽度、单击行为等）
 └── style/                 # 全部样式严格限定在内部作用域 body.st-modern 下
@@ -67,6 +67,9 @@ better-tavern-ui/
 6. **保留 `html:has(body.st-modern)` 修复规则**（`style/tokens.css`）：
    - 酒馆原生 `style.css` 在 `html` 上设置了 `-webkit-transform: translateZ(0)`；当窗口 ≤ 1000px 时 `#sheld` 变为 `position: fixed`，导致 `html` 高度塌陷为 `0px`，进而把所有依赖 `inset: 0` / `bottom: 0` 的 `fixed` 面板压扁或推出屏幕。不要删除 `tokens.css` 顶部的 `html:has(body.st-modern)` 重置！
 7. **FontAwesome 图标字体保护**：在 `workspace.css` 重置托管面板字体时，选择器必须排除 `:not([class*='fa-'])`，否则 `<span class="fa-solid ...">` 会变成方框乱码。
+8. **TauriTavern 寄宿抽屉与休眠兼容红线**（详见 `docs/TAURITAVERN_GUIDE.md`）：
+   - 托管原生 `.drawer-content` 期间必须保留 `.pinnedOpen` 与 `clip-path: none !important; translate: none !important;`，防止全局 `mousedown` 把寄宿面板误关为 `.closedDrawer` 进而整块裁切或触发休眠卸载。
+   - 搬迁面板时必须确保节点处于 `isConnected === true` 状态后再同步 `setTopLevelDrawerOpen` / `window.__TAURITAVERN_PANEL_RUNTIME__`。
 
 ---
 

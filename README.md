@@ -1,6 +1,6 @@
 # BetterTavern UI
 
-> **v0.1** · 面向 SillyTavern（及 TauriTavern）的现代书架与沉浸式阅读界面插件  
+> **v0.2** · 面向 SillyTavern（及 TauriTavern）的现代书架与沉浸式阅读界面插件  
 > 在不改动酒馆原生功能的前提下优化前端交互 · 致力于兼容社区自定义 CSS、酒馆助手（JS-Slash-Runner）及各类酒馆扩展生态  
 
 **BetterTavern UI** 为 SillyTavern 打造了一套更清晰的「书架首页 + 沉浸阅读页」交互界面：打开酒馆先进入清爽直观的角色卡书架，点开角色卡即可无缝切入熟悉的原生聊天舞台，兼顾高效的日常整理与原汁原味的阅读排版。
@@ -12,27 +12,27 @@
 ### 1. 角色卡书架
 封面墙 / 网格 / 列表三视图、桌面与手机独立单卡宽度、全套排序、临时聊天入口、标签管理与拖拽卡片快捷打标。
 
-![角色卡书架](docs/images/01-shelf.png)
+![角色卡书架](docs/images/01-shelf.webp)
 
 ### 2. 世界书管理
 现代三栏世界书工作室：书目与条目列可拖拽调宽、按注入位置与深度分组排序、超长正文折叠与展开无限编辑。
 
-![世界书管理](docs/images/02-worldinfo.png)
+![世界书管理](docs/images/02-worldinfo.webp)
 
 ### 3. 沉浸式阅读器
 保留酒馆原生聊天舞台与自定义 CSS 排版，两侧磁吸导航/工具条实时匹配当前主题配色；窄屏与手机端会统一收进左侧渐隐耳标，退回首页可以安全卸载酒馆助手绑定角色的沙箱脚本。
 
-![沉浸式阅读器](docs/images/03-reader.png)
+![沉浸式阅读器](docs/images/03-reader.webp)
 
 ### 4. 更清晰的设置层级
 告别多层重叠浮窗与嵌套手风琴，将酒馆原生设置与扩展面板整合为「一级模块 → 可搜二级目录 → 右侧平铺设置」统一工作台，支持跟随当前主题，或切换本插件内置的皮肤。
 
-![更清晰的设置层级](docs/images/04-workspace.png)
+![更清晰的设置层级](docs/images/04-workspace.webp)
 
 ### 5. 更好的批量导入
 支持全页面拖拽、本地多选与多行 URL 批量导入角色卡、世界书、预设、正则与快速回复，无需再从繁杂的、散落在各处的酒馆设置页面导入；导入前可编辑卡名与绑定世界书名、自由决定是否导入作者自带标签。
 
-![更好的批量导入](docs/images/05-importer.png)
+![更好的批量导入](docs/images/05-importer.webp)
 
 ---
 
@@ -118,4 +118,5 @@
 
 - [项目架构与维护指南](docs/ARCHITECTURE.md)
 - [SillyTavern 仓库接口速查](docs/SILLYTAVERN_GUIDE.md)
+- [TauriTavern 适配与精简仓库索引](docs/TAURITAVERN_GUIDE.md)
 - [主题架构与新增内置自定义 CSS 指南](docs/CUSTOM_CSS_THEMES.md)

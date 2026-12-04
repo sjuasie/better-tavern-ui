@@ -12,7 +12,7 @@
  *            绝不把多组手风琴堆在一起或暴力全展开！）
  */
 
-import { esc } from '../shelf/util.js';
+import { esc, isTauriTavern } from '../shelf/util.js';
 import { getPrefs, setPref } from '../shelf/prefs.js';
 import { renderSettingsPage } from './settings.js';
 
@@ -37,6 +37,7 @@ const ALL_CLEANUP_CLASSES = [
     'st-ws-mode-semantic',
     'st-ws-mode-split',
     'st-ws-mode-flat',
+    'st-ws-mode-tt-assistant',
     'st-ws-ext-is-overview',
     'st-ws-sec-hidden',
     'st-ws-sec-active',
@@ -47,6 +48,62 @@ const ALL_CLEANUP_CLASSES = [
     'st-ws-l3-active',
     'st-ws-l3-path',
 ];
+
+let tauriDrawersMod = null;
+let tauriDrawersLoading = null;
+
+function preloadTauriDrawers() {
+    if (!isTauriTavern() || tauriDrawersMod || tauriDrawersLoading) return;
+    tauriDrawersLoading = import('/scripts/drawers.js')
+        .then(mod => {
+            tauriDrawersMod = mod;
+        })
+        .catch(() => {
+            /* 非 TauriTavern 或模块不可用时静默回退 */
+        });
+}
+
+function syncTauriPanelRuntime(panel, visible) {
+    const mgr = globalThis.__TAURITAVERN_PANEL_RUNTIME__;
+    const slotId = panel?.dataset?.ttRuntimeSlotId;
+    if (!mgr || !slotId) return;
+    try {
+        mgr.setVisible?.(slotId, Boolean(visible));
+        if (visible) mgr.reconcile?.();
+    } catch {
+        /* 忽略未注册或已销毁的 slot */
+    }
+}
+
+function setNativePanelOpen(panel, open) {
+    if (!panel) return;
+    if (typeof tauriDrawersMod?.setTopLevelDrawerOpen === 'function') {
+        try {
+            tauriDrawersMod.setTopLevelDrawerOpen(panel, Boolean(open));
+            return;
+        } catch {
+            /* 回退到直接 classList 切换 */
+        }
+    }
+    panel.classList.toggle('openDrawer', Boolean(open));
+    panel.classList.toggle('closedDrawer', !open);
+    if (open && panel.style.display === 'none') panel.style.removeProperty('display');
+}
+
+function openInlineDrawerEl(drawerEl) {
+    if (!(drawerEl instanceof HTMLElement)) return;
+    if (typeof tauriDrawersMod?.setInlineDrawerOpen === 'function') {
+        try {
+            if (!tauriDrawersMod.isInlineDrawerOpen?.(drawerEl)) {
+                tauriDrawersMod.setInlineDrawerOpen(drawerEl, true);
+            }
+        } catch {
+            /* 回退到直接 display */
+        }
+    }
+    const content = drawerEl.querySelector(':scope > .inline-drawer-content');
+    if (content instanceof HTMLElement) content.style.display = 'block';
+}
 
 const state = {
     mounted: false,
@@ -154,14 +211,9 @@ function releaseHostedPanel() {
     }
 
     if (state.hosted) {
-        const { node, origParent, origNextSibling, iconEl } = state.hosted;
+        const { node, origParent, origNextSibling, iconEl, wasPinned } = state.hosted;
         clearAllClasses(node);
-        node.classList.remove('openDrawer');
-        node.classList.add('closedDrawer');
-        if (iconEl) {
-            iconEl.classList.remove('openIcon');
-            iconEl.classList.add('closedIcon');
-        }
+        if (!wasPinned) node.classList.remove('pinnedOpen');
         if (origParent) {
             if (origNextSibling && origNextSibling.parentElement === origParent) {
                 origParent.insertBefore(node, origNextSibling);
@@ -169,12 +221,18 @@ function releaseHostedPanel() {
                 origParent.appendChild(node);
             }
         }
+        setNativePanelOpen(node, false);
+        syncTauriPanelRuntime(node, false);
+        if (iconEl) {
+            iconEl.classList.remove('openIcon');
+            iconEl.classList.add('closedIcon');
+        }
         state.hosted = null;
     }
 
     if (state.els) {
         state.els.stage.innerHTML = '';
-        state.els.stage.classList.remove('is-worldinfo', 'is-custom');
+        state.els.stage.classList.remove('is-worldinfo', 'is-custom', 'is-tt-assistant');
         state.els.l3Bar.hidden = true;
         state.els.l3Bar.innerHTML = '';
         if (state.els.mobSubBar) {
@@ -263,8 +321,7 @@ function buildLevel3Tabs(scopeEl) {
     if (innerDrawers.length === 1 && baseChildren.length === 0) {
         const only = innerDrawers[0];
         only.classList.add('st-ws-l3-active');
-        const c = only.querySelector(':scope > .inline-drawer-content');
-        if (c instanceof HTMLElement) c.style.display = 'block';
+        openInlineDrawerEl(only);
         state.els.l3Bar.hidden = true;
         state.els.l3Bar.innerHTML = '';
         return;
@@ -299,8 +356,7 @@ function applyLevel3Tab(tabId) {
     } else if (tab.el) {
         isolateChildPath(scope, tab.el);
         tab.el.classList.add('st-ws-l3-active');
-        const content = tab.el.querySelector(':scope > .inline-drawer-content');
-        if (content instanceof HTMLElement) content.style.display = 'block';
+        openInlineDrawerEl(tab.el);
     }
 
     state.els.l3Bar.hidden = false;
@@ -345,13 +401,29 @@ function buildUserSettingsItems(panel) {
         }
     }
     if (topEls.length > 0) {
-        items.push({ id: 'us-lang', label: '语言、账号与搜索', kind: 'semantic-top', els: topEls, contentWrap });
+        const hasTauriSettings = Boolean(panel.querySelector('#tauritavern_settings_button'));
+        const topItem = {
+            id: 'us-lang',
+            label: hasTauriSettings ? 'TauriTavern 设置与语言' : '语言、账号与搜索',
+            kind: 'semantic-top',
+            els: topEls,
+            contentWrap,
+        };
+        if (hasTauriSettings && items.length > 0) {
+            items.splice(1, 0, topItem);
+        } else {
+            items.push(topItem);
+        }
     }
     return items;
 }
 
 function buildFormattingItems(panel) {
     const items = [];
+    const ttAssistant = panel.querySelector(':scope > #tt-assistant');
+    if (ttAssistant) {
+        items.push({ id: 'af-tt-assistant', label: '应用助手 (TauriTavern)', kind: 'tt-assistant', el: ttAssistant });
+    }
     const ctxCol = panel.querySelector('#ContextSettings');
     const instCol = panel.querySelector('#InstructSettingsColumn');
     const sysCol = panel.querySelector('#SystemPromptColumn');
@@ -417,9 +489,23 @@ function applySubSelection(subId) {
     if (panel && sub) {
         clearAllClasses(panel);
         panel.classList.add('st-ws-hosted');
+        state.els?.stage?.classList.remove('is-tt-assistant');
+        if (!panel.classList.contains('openDrawer')) {
+            panel.classList.add('pinnedOpen');
+            setNativePanelOpen(panel, true);
+            syncTauriPanelRuntime(panel, true);
+        }
         let l3Scope = null;
 
-        if (sub.kind === 'ext-overview' || sub.kind === 'ext-item') {
+        if (sub.kind === 'tt-assistant') {
+            panel.classList.add('st-ws-mode-tt-assistant');
+            state.els?.stage?.classList.add('is-tt-assistant');
+            if (panel.dataset.ttAssistant !== 'assistant') {
+                const returnBtn = sub.el?.querySelector('.ttia-return');
+                if (returnBtn instanceof HTMLElement) returnBtn.click();
+                else panel.dataset.ttAssistant = 'assistant';
+            }
+        } else if (sub.kind === 'ext-overview' || sub.kind === 'ext-item') {
             panel.classList.add('st-ws-mode-ext');
             const cols = [panel.querySelector('#extensions_settings'), panel.querySelector('#extensions_settings2')].filter(Boolean);
             for (const col of cols) {
@@ -446,13 +532,17 @@ function applySubSelection(subId) {
                         : sub.el.querySelector('.inline-drawer');
                     if (primaryDrawer) {
                         primaryDrawer.classList.add('st-ws-primary-drawer');
-                        const content = primaryDrawer.querySelector(':scope > .inline-drawer-content');
-                        if (content instanceof HTMLElement) content.style.display = 'block';
+                        openInlineDrawerEl(primaryDrawer);
                     }
                     l3Scope = sub.el;
                 }
             }
         } else if (sub.kind === 'semantic-col' || sub.kind === 'semantic-drawer' || sub.kind === 'semantic-top') {
+            if (panel.id === 'AdvancedFormatting' && panel.dataset.ttAssistant === 'assistant') {
+                const advBtn = panel.querySelector('#tt-assistant .ttia-advanced');
+                if (advBtn instanceof HTMLElement) advBtn.click();
+                else panel.dataset.ttAssistant = 'advanced';
+            }
             panel.classList.add('st-ws-mode-semantic');
             const contentWrap =
                 panel.querySelector('#user-settings-block-content') ||
@@ -463,7 +553,7 @@ function applySubSelection(subId) {
             if (sub.kind === 'semantic-top') {
                 if (contentWrap) contentWrap.classList.add('st-ws-sec-hidden');
             } else {
-                // 隐藏顶部杂项（如语言/搜索行，聚焦于当前单列）
+                // 隐藏顶部杂项（如语言/搜索行、TauriTavern 助手挂载点，聚焦于当前单列）
                 for (const t of topSiblings) {
                     if (!t.classList.contains('info-block')) t.classList.add('st-ws-sec-hidden');
                 }
@@ -481,8 +571,7 @@ function applySubSelection(subId) {
                     // 仅展示该独立抽屉区块，隐藏列内其它杂项
                     isolateChildPath(targetCol, sub.el);
                     sub.el.classList.add('st-ws-primary-drawer', 'st-ws-sec-active');
-                    const content = sub.el.querySelector(':scope > .inline-drawer-content');
-                    if (content instanceof HTMLElement) content.style.display = 'block';
+                    openInlineDrawerEl(sub.el);
                 } else if (sub.kind === 'semantic-col' && !sub.hideInnerDrawers && targetCol) {
                     l3Scope = targetCol;
                 }
@@ -496,8 +585,7 @@ function applySubSelection(subId) {
             } else if (sub.el) {
                 isolateChildPath(panel, sub.el);
                 sub.el.classList.add('st-ws-primary-drawer', 'st-ws-sec-active');
-                const content = sub.el.querySelector(':scope > .inline-drawer-content');
-                if (content instanceof HTMLElement) content.style.display = 'block';
+                openInlineDrawerEl(sub.el);
                 l3Scope = sub.el;
             }
         }
@@ -667,22 +755,27 @@ function hostNativeDrawer(drawerId, mode) {
     const iconEl = drawer?.querySelector(':scope > .drawer-toggle .drawer-icon');
     if (!panel) return;
 
+    const wasPinned = panel.classList.contains('pinnedOpen');
     state.hosted = {
         drawerId,
         node: panel,
         origParent: panel.parentElement,
         origNextSibling: panel.nextSibling,
         iconEl,
+        wasPinned,
     };
+
+    state.els.stage.appendChild(panel);
+    // 加上 pinnedOpen 防止酒馆/TauriTavern 的 $('html').on('touchstart mousedown') 在点击侧栏子项时把寄宿面板误关为 closedDrawer
+    panel.classList.add('pinnedOpen', 'st-ws-hosted');
+    setNativePanelOpen(panel, true);
+    // 在 TauriTavern 开启 Panel Runtime（compat/aggressive）时同步解挂被休眠的子树，再构建二级/三级目录
+    syncTauriPanelRuntime(panel, true);
 
     if (iconEl) {
         iconEl.classList.remove('closedIcon');
         iconEl.classList.add('openIcon');
     }
-
-    panel.classList.remove('closedDrawer');
-    panel.classList.add('openDrawer', 'st-ws-hosted');
-    state.els.stage.appendChild(panel);
 
     if (mode === 'extensions') {
         state.subItems = buildExtensionsItems(panel);
@@ -767,6 +860,7 @@ function bindSubResizer(resizer, subCol) {
 export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorldInfo, onSkinChange } = {}) {
     if (state.mounted || document.getElementById(WS_ID)) return;
     state.mounted = true;
+    preloadTauriDrawers();
     state.onStateChange = onStateChange ?? null;
     state.onMountWorldInfo = onMountWorldInfo ?? null;
     state.onUnmountWorldInfo = onUnmountWorldInfo ?? null;

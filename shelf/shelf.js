@@ -9,7 +9,7 @@
  */
 
 import { getPrefs, onPrefsChange, setPref } from './prefs.js';
-import { esc, coverUrl, getCtx, isFav, relTime, getCharacterTags, collectShelfTags } from './util.js';
+import { esc, coverUrl, getCtx, isFav, isTauriTavern, relTime, getCharacterTags, collectShelfTags } from './util.js';
 import {
     getCharStats,
     formatWordCount,
@@ -1433,11 +1433,12 @@ function buildDom() {
     shelf.id = SHELF_ID;
     shelf.setAttribute('role', 'main');
     shelf.setAttribute('aria-label', '角色卡书架');
+    const brandName = isTauriTavern() ? 'TauriTavern' : 'SillyTavern';
     shelf.innerHTML = `
         <header class="st-topbar">
             <div class="st-brand">
                 <span class="st-brand-mark" aria-hidden="true"><i class="fa-solid fa-book-open"></i></span>
-                <span class="st-brand-name">SillyTavern</span>
+                <span class="st-brand-name">${brandName}</span>
             </div>
 
             <label class="st-top-search">

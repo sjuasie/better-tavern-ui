@@ -86,6 +86,7 @@ const state = {
     contentExpanded: false,
     saveStatus: 'saved',
     saveTimer: 0,
+    editorResizeObserver: null,
     onOpenLegacy: null,
     onClose: null,
     onOpenBatchImport: null,
@@ -356,7 +357,24 @@ async function askConfirm(message, okLabel = '确定') {
 }
 
 function toggleGlobalBook(bookName) {
-    const select = document.getElementById('world_info');
+    let select = document.getElementById('world_info');
+    let hydratedTemp = false;
+    const wiPanel = document.getElementById('WorldInfo');
+    const slotId = wiPanel?.dataset?.ttRuntimeSlotId;
+    const runtimeMgr = globalThis.__TAURITAVERN_PANEL_RUNTIME__;
+
+    // TauriTavern aggressive Panel Runtime 下 #wi-holder 休眠时临时解挂以同步写入原生下拉框
+    if (!(select instanceof HTMLSelectElement) && runtimeMgr && slotId) {
+        try {
+            runtimeMgr.setVisible?.(slotId, true);
+            runtimeMgr.reconcile?.();
+            select = document.getElementById('world_info');
+            hydratedTemp = true;
+        } catch {
+            /* 忽略 */
+        }
+    }
+
     if (select instanceof HTMLSelectElement) {
         for (const opt of select.options) {
             if (opt.text === bookName || opt.value === bookName) {
@@ -366,6 +384,15 @@ function toggleGlobalBook(bookName) {
         select.dispatchEvent(new Event('change', { bubbles: true }));
         window.jQuery?.(select).trigger('change');
     }
+
+    if (hydratedTemp && runtimeMgr && slotId && !wiPanel?.classList.contains('openDrawer')) {
+        try {
+            runtimeMgr.setVisible?.(slotId, false);
+        } catch {
+            /* 忽略 */
+        }
+    }
+
     if (state.globalActive.has(bookName)) state.globalActive.delete(bookName);
     else state.globalActive.add(bookName);
     renderBooks();
@@ -474,35 +501,65 @@ async function deleteSelectedEntry() {
 /* ------------------------------------------------------------------ */
 
 function syncContentBoxHeight() {
+    const scrollEl = state.els?.editor?.querySelector('.st-wi-ed-scroll');
     const wrap = state.els?.editor?.querySelector('.st-wi-content-wrap');
     const ta = state.els?.editor?.querySelector('.st-wi-textarea');
     const bar = state.els?.editor?.querySelector('.st-wi-expand-bar');
     const collapseBtn = state.els?.editor?.querySelector('[data-act="toggle-expand"]');
     if (!wrap || !ta) return;
 
-    // 测量真实自然高度
-    ta.style.height = 'auto';
-    const naturalH = Math.max(180, ta.scrollHeight + 4);
-    const isLong = naturalH > COLLAPSE_HEIGHT_PX + 24;
+    const prevScroll = scrollEl?.scrollTop ?? 0;
+    const supportsFieldSizing = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
 
-    wrap.classList.toggle('is-long', isLong);
-    wrap.classList.toggle('is-collapsed', isLong && !state.contentExpanded);
-    wrap.classList.toggle('is-expanded', isLong && state.contentExpanded);
+    // 先解除折叠态，确保测到的是完整文本真实自然高度
+    wrap.classList.remove('is-collapsed');
+    const cs = getComputedStyle(ta);
+    const borderY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
 
-    if (isLong && !state.contentExpanded) {
-        ta.style.height = `${COLLAPSE_HEIGHT_PX}px`;
+    let naturalH;
+    if (supportsFieldSizing) {
+        // 原生 field-sizing: content 由布局引擎自动贴合换行后完整高度
+        ta.style.height = '';
+        naturalH = Math.max(180, Math.ceil(Math.max(ta.offsetHeight, ta.scrollHeight + borderY)));
     } else {
-        // 展开后无限自然长度，彻底告别小框里滚滚动条！
-        ta.style.height = `${naturalH}px`;
+        ta.style.height = '0px';
+        naturalH = Math.max(180, Math.ceil(ta.scrollHeight + borderY + 12));
     }
 
-    if (bar) bar.hidden = !(isLong && !state.contentExpanded);
+    const isLong = naturalH > COLLAPSE_HEIGHT_PX + 24;
+    const collapsed = isLong && !state.contentExpanded;
+
+    wrap.classList.toggle('is-long', isLong);
+    wrap.classList.toggle('is-collapsed', collapsed);
+    wrap.classList.toggle('is-expanded', isLong && state.contentExpanded);
+
+    if (collapsed) {
+        ta.style.height = `${COLLAPSE_HEIGHT_PX}px`;
+    } else if (supportsFieldSizing) {
+        ta.style.height = '';
+        // 兜底二次校准：防止滚动条出现导致换行增高或特殊内核下 field-sizing 少算末尾几行
+        const extraOverflow = ta.scrollHeight - ta.clientHeight;
+        if (extraOverflow > 2) {
+            ta.style.height = `${Math.ceil(ta.scrollHeight + borderY + 16)}px`;
+        }
+    } else {
+        ta.style.height = `${naturalH}px`;
+        // 二次校准：设为展开高度后外层滚动条出现会使 textarea 变窄、折行变多，必须再补齐高度
+        const pass2 = Math.ceil(ta.scrollHeight + borderY + 16);
+        if (pass2 > naturalH) {
+            ta.style.height = `${pass2}px`;
+        }
+    }
+
+    if (bar) bar.hidden = !collapsed;
     if (collapseBtn) {
         collapseBtn.hidden = !isLong;
         collapseBtn.innerHTML = state.contentExpanded
             ? '<i class="fa-solid fa-compress"></i> 收起长文'
             : '<i class="fa-solid fa-expand"></i> 展开全文';
     }
+
+    if (scrollEl) scrollEl.scrollTop = prevScroll;
 }
 
 /* ------------------------------------------------------------------ */
@@ -990,6 +1047,20 @@ export async function mountWorldInfoView(host, { bookName = '', onOpenLegacy, on
         getAnchorLeft: () => entriesCol.getBoundingClientRect().left,
     });
 
+    const editorCol = studio.querySelector('.st-wi-col-editor');
+    if (editorCol && typeof ResizeObserver === 'function') {
+        let lastEditorW = 0;
+        state.editorResizeObserver?.disconnect();
+        state.editorResizeObserver = new ResizeObserver(entries => {
+            const w = Math.round(entries[0]?.contentRect?.width ?? 0);
+            if (w > 0 && w !== lastEditorW) {
+                lastEditorW = w;
+                syncContentBoxHeight();
+            }
+        });
+        state.editorResizeObserver.observe(editorCol);
+    }
+
     state.els.bookSearch.addEventListener('input', () => {
         state.bookQuery = state.els.bookSearch.value;
         renderBooks();
@@ -1200,6 +1271,8 @@ export function unmountWorldInfoView() {
     if (state.saveTimer) {
         void flushSave();
     }
+    state.editorResizeObserver?.disconnect();
+    state.editorResizeObserver = null;
     state.host = null;
     state.els = null;
 }

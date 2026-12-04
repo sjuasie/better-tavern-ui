@@ -33,6 +33,15 @@ export function getCtx() {
     }
 }
 
+export function isTauriTavern() {
+    return Boolean(
+        globalThis.__TAURITAVERN__ ||
+            globalThis.__TAURITAVERN_MAIN_READY__ ||
+            globalThis.__TAURITAVERN_PANEL_RUNTIME__ ||
+            document.getElementById('tauritavern_settings_button'),
+    );
+}
+
 export function coverUrl(character) {
     if (!character?.avatar) return '';
     try {

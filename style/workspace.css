@@ -412,7 +412,8 @@ body.st-modern #st-workspace .st-ws-stage {
     scrollbar-width: thin;
 }
 
-body.st-modern #st-workspace .st-ws-stage.is-worldinfo {
+body.st-modern #st-workspace .st-ws-stage.is-worldinfo,
+body.st-modern #st-workspace .st-ws-stage.is-tt-assistant {
     padding: 0;
     overflow: hidden;
     display: flex;
@@ -443,7 +444,59 @@ body.st-modern #st-workspace .drawer-content.st-ws-hosted {
     overflow: visible !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    clip-path: none !important;
+    translate: none !important;
+    transform: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    visibility: visible !important;
     color: var(--sh-fg) !important;
+}
+
+/* TauriTavern 内置应用助手（#tt-assistant 挂载在 #AdvancedFormatting 中） */
+body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-tt-assistant {
+    flex: 1 1 auto !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+}
+
+body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-tt-assistant > :not(#tt-assistant) {
+    display: none !important;
+}
+
+body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-tt-assistant > #tt-assistant {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    height: 100% !important;
+}
+
+body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-tt-assistant .ttia-advanced {
+    display: none !important;
+}
+
+body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-semantic > #tt-assistant {
+    display: none !important;
+}
+
+body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-semantic[data-tt-assistant='assistant'] > .flex-container:not(.st-ws-sec-hidden) {
+    display: flex !important;
+}
+
+body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-semantic[data-tt-assistant='assistant'] > .info-block:not(.st-ws-sec-hidden) {
+    display: block !important;
+}
+
+body.st-modern #st-workspace #tt-assistant .ttia-composer textarea,
+body.st-modern #st-workspace #tt-assistant .ttia-composer textarea:focus {
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
 }
 
 body.st-modern #st-workspace .drawer-content.st-ws-hosted.fillLeft,
@@ -457,7 +510,8 @@ body.st-modern #st-workspace .drawer-content.st-ws-hosted.fillRight {
 body.st-modern #st-workspace .drag-grabber,
 body.st-modern #st-workspace #left-nav-panelheader,
 body.st-modern #st-workspace #lm_button_panel_pin_div,
-body.st-modern #st-workspace #rm_button_panel_pin_div {
+body.st-modern #st-workspace #rm_button_panel_pin_div,
+body.st-modern #st-workspace #WI_panel_pin_div {
     display: none !important;
 }
 

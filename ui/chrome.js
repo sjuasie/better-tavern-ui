@@ -15,7 +15,7 @@
  */
 
 import { openWorkspace, closeWorkspace, getActiveWorkspaceModule } from './workspace.js';
-import { applyThemePalette } from '../shelf/util.js';
+import { applyThemePalette, isTauriTavern } from '../shelf/util.js';
 
 const MOB_HINT_KEY = 'better-tavern-ui:mob-read-hint:v2';
 const LEGACY_MOB_HINT_KEY = 'st-modern-ui:mob-read-hint:v2';
@@ -43,6 +43,28 @@ let hintAutoTimer = 0;
 
 function log(...args) {
     console.log('%c[BetterTavern UI / Chrome]', 'color:#4f8cff', ...args);
+}
+
+async function openTauriSyncPanel() {
+    const nativeBtn = document.getElementById('tauritavern_shortcut_sync');
+    if (nativeBtn instanceof HTMLElement) {
+        nativeBtn.click();
+        return;
+    }
+    try {
+        const [{ runOrPopup }, { openSyncPopup }] = await Promise.all([
+            import('/scripts/tauri/setting/setting-panel/popup-utils.js'),
+            import('/scripts/tauri/setting/setting-panel/sync-popup.js'),
+        ]);
+        runOrPopup(() => openSyncPopup());
+    } catch (err) {
+        log('打开 TauriTavern 同步面板失败:', err);
+        globalThis.toastr?.error?.(`打开同步面板失败：${err?.message ?? err}`);
+    }
+}
+
+function reloadTauriFrontend() {
+    window.location.reload();
 }
 
 /* ------------------------------------------------------------------ */
@@ -275,6 +297,24 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     if (rail || document.getElementById('st-rail')) return;
 
     /* 1. 首页导航栏（桌面左栏 / 手机底栏） */
+    const showTtTools = isTauriTavern();
+    const showTtSync = showTtTools && globalThis.__TAURITAVERN__?.iosPolicy?.sync?.lan !== false;
+    const ttTailBtns = showTtTools
+        ? `${
+              showTtSync
+                  ? `
+            <button type="button" class="st-rail-item is-tt-act" data-act="tt-sync" title="同步面板（TauriTavern）" aria-label="同步面板">
+                <i class="fa-solid fa-rotate"></i>
+                <span class="st-rail-text">同步</span>
+            </button>`
+                  : ''
+          }
+            <button type="button" class="st-rail-item is-tt-act" data-act="tt-reload" title="刷新前端（TauriTavern）" aria-label="刷新前端">
+                <i class="fa-solid fa-rotate-right"></i>
+                <span class="st-rail-text">刷新</span>
+            </button>`
+        : '';
+
     rail = document.createElement('nav');
     rail.id = 'st-rail';
     rail.setAttribute('aria-label', '主导航');
@@ -288,6 +328,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         <div class="st-rail-sep" aria-hidden="true"></div>
         <div class="st-rail-drawers" aria-label="酒馆功能模块"></div>
         <div class="st-rail-tail">
+            ${ttTailBtns}
             <button type="button" class="st-rail-item" data-act="settings" title="界面设置" aria-label="界面设置">
                 <i class="fa-solid fa-gear"></i>
                 <span class="st-rail-text">设置</span>
@@ -369,6 +410,8 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     });
 
     railSettingsBtn.addEventListener('click', () => openWorkspace('st-ui-settings'));
+    rail.querySelector('[data-act="tt-sync"]')?.addEventListener('click', () => void openTauriSyncPanel());
+    rail.querySelector('[data-act="tt-reload"]')?.addEventListener('click', () => reloadTauriFrontend());
     readSettingsBtn.addEventListener('click', () => {
         if (edgeMode) setEdgeCollapsed(true);
         openWorkspace('st-ui-settings');

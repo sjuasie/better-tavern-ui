@@ -715,6 +715,7 @@ body.st-modern .st-wi-ed-scroll {
 
 /* 现代卡片深度 */
 body.st-modern .st-wi-card {
+    flex: 0 0 auto;
     padding: 15px 16px;
     border-radius: var(--st-r-md);
     border: 1px solid var(--sh-line);
@@ -891,8 +892,11 @@ body.st-modern .st-wi-content-wrap {
 
 body.st-modern .st-wi-textarea {
     width: 100%;
+    min-width: 100%;
+    max-width: 100%;
     min-height: 180px;
-    padding: 13px 14px;
+    max-height: none !important;
+    padding: 13px 14px 20px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-main);
@@ -901,16 +905,29 @@ body.st-modern .st-wi-textarea {
     font-size: 14px;
     line-height: 1.8;
     resize: none;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
     outline: 0;
     box-sizing: border-box;
     display: block;
+}
+
+body.st-modern .st-wi-content-wrap:not(.is-collapsed) .st-wi-textarea {
+    field-sizing: content;
+    height: auto;
 }
 
 body.st-modern .st-wi-content-wrap.is-collapsed {
     max-height: 360px;
     overflow: hidden;
     border-radius: var(--st-r-sm);
+}
+
+body.st-modern .st-wi-content-wrap.is-collapsed .st-wi-textarea {
+    field-sizing: fixed;
+    height: 360px !important;
+    max-height: 360px !important;
+    overflow: hidden !important;
 }
 
 body.st-modern .st-wi-expand-bar {
