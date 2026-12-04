@@ -1,0 +1,18 @@
+{
+    "display_name": "BetterTavern UI",
+    "loading_order": 100,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "",
+    "author": "ASH",
+    "version": "0.1",
+    "homePage": "",
+    "hooks": {
+        "activate": "activate",
+        "enable": "onEnable",
+        "disable": "onDisable",
+        "clean": "onClean"
+    },
+    "description": "阅读器化双层交互工作台：首页角色卡书架与存档分支选择、游玩与字数统计、全局拖拽批量导入（同名改名）、无手风琴现代多级设置工作台与三栏世界书编辑器。"
+}

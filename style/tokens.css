@@ -1,0 +1,415 @@
+/* ------------------------------------------------------------------
+ * BetterTavern UI · 现代层次设计令牌、皮肤全覆盖与自定义 CSS 隔离层
+ *
+ * 关键原则：
+ *   1. --sh-* 作用于首页书架、工作台、世界书、详情与导入器，支持 theme / light / paper 皮肤。
+ *   2. 在 light / paper 皮肤下，同时重映射酒馆原生 --SmartTheme* 与 --black* / --grey* / --white*
+ *      以及常见主题自定义变量（如 --main-text-color / --chat-tint-color），确保托管进工作台的
+ *      酒馆原生控件完整适配浅色/羊皮纸，绝不残留原生暗黑底色或白字看不清。
+ *   3. --rd-* 仅作用于阅读页左上/右下控件，永远跟随酒馆主题与自定义 CSS 色彩，
+ *      绝不随首页 light/paper 皮肤改变；#chat / .mes / #form_sheld 同样保持 100% 原生自定义 CSS 兼容。
+ * ------------------------------------------------------------------ */
+
+/* 修复酒馆原生 style.css 在 html 上写 -webkit-transform: translateZ(0) 导致的致命问题：
+ * 在 <= 1000px 窄屏/手机端，#sheld 变为 fixed 后 html 高度会塌陷为 0px，
+ * 连带把所有 position: fixed 且使用 inset: 0 / bottom: 0 的面板全部压扁或推出屏幕外！ */
+html:has(body.st-modern) {
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 100dvh !important;
+    transform: none !important;
+    -webkit-transform: none !important;
+    perspective: none !important;
+    -webkit-perspective: none !important;
+    backface-visibility: visible !important;
+    -webkit-backface-visibility: visible !important;
+}
+
+body.st-modern {
+    --st-rail-w: 64px;
+    --st-topbar-h: 52px;
+    --st-col-w: 236px;
+    --st-wi-books-w: 224px;
+    --st-wi-entries-w: 284px;
+    --st-ws-sub-w: 236px;
+
+    --st-r-xs: 5px;
+    --st-r-sm: 7px;
+    --st-r-md: 10px;
+    --st-r-lg: 14px;
+    --st-r-pill: 999px;
+
+    --st-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+
+    /* 首页与工作台默认暗色兜底（运行时由 applyThemePalette 动态合成） */
+    --sh-bg-solid: #1f2027;
+    --sh-bg-rail: #16171d;
+    --sh-bg-side: #1a1b22;
+    --sh-bg-main: #1f2027;
+    --sh-bg-card: #272832;
+    --sh-bg-card-hover: #2e303c;
+    --sh-bg-input: #17181f;
+
+    --sh-fg: #ececf2;
+    --sh-fg2: rgba(236, 236, 242, 0.72);
+    --sh-fg3: rgba(236, 236, 242, 0.48);
+
+    --sh-line: rgba(255, 255, 255, 0.085);
+    --sh-line-strong: rgba(255, 255, 255, 0.16);
+    --sh-hover: rgba(255, 255, 255, 0.07);
+    --sh-inset-hi: rgba(255, 255, 255, 0.06);
+
+    --sh-accent: #4e94ff;
+    --sh-accent-fg: #66a3ff;
+    --sh-ring: rgba(78, 148, 255, 0.28);
+    --sh-sel-bg: rgba(78, 148, 255, 0.15);
+    --sh-sel-line: rgba(78, 148, 255, 0.44);
+    --sh-sel-fg: #ececf2;
+
+    --sh-primary: #2d74e7;
+    --sh-primary-fg: #ffffff;
+    --sh-primary-hover: #3b82f6;
+
+    --sh-danger: #ef5a57;
+    --sh-danger-bg: rgba(239, 90, 87, 0.14);
+    --sh-danger-line: rgba(239, 90, 87, 0.36);
+    --sh-warn: #e5a03b;
+
+    --sh-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.34);
+    --sh-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    --sh-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --sh-backdrop: rgba(8, 10, 16, 0.56);
+
+    /* 阅读页控件独立配色（由 applyThemePalette 实时从自定义 CSS 采集，不接受主页皮肤覆写） */
+    --rd-surface: rgba(34, 35, 42, 0.94);
+    --rd-hover: rgba(46, 48, 58, 0.98);
+    --rd-fg: #f0f0f0;
+    --rd-fg-muted: rgba(240, 240, 240, 0.72);
+    --rd-border: rgba(255, 255, 255, 0.14);
+    --rd-accent: #e6aa64;
+    --rd-accent-bg: rgba(230, 170, 100, 0.2);
+    --rd-accent-border: rgba(230, 170, 100, 0.52);
+    --rd-shadow: 0 4px 16px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* 跟随酒馆主题模式时，让原生表单控件（复选框/滚动条等）自动同步明暗配色方案 */
+body.st-modern[data-st-theme-tone='dark'] #st-rail,
+body.st-modern[data-st-theme-tone='dark'] #st-shelf,
+body.st-modern[data-st-theme-tone='dark'] #st-workspace,
+body.st-modern[data-st-theme-tone='dark'] #st-detail,
+body.st-modern[data-st-theme-tone='dark'] #st-tag-manager,
+body.st-modern[data-st-theme-tone='dark'] #st-import-modal,
+body.st-modern[data-st-theme-tone='dark'] #st-drop-veil {
+    color-scheme: dark;
+}
+
+body.st-modern[data-st-theme-tone='light'] #st-rail,
+body.st-modern[data-st-theme-tone='light'] #st-shelf,
+body.st-modern[data-st-theme-tone='light'] #st-workspace,
+body.st-modern[data-st-theme-tone='light'] #st-detail,
+body.st-modern[data-st-theme-tone='light'] #st-tag-manager,
+body.st-modern[data-st-theme-tone='light'] #st-import-modal,
+body.st-modern[data-st-theme-tone='light'] #st-drop-veil {
+    color-scheme: light;
+    --sh-warn: #b8640b;
+}
+
+/* ---------- 皮肤：小幻阅读浅色（不含阅读页控件与 #chat，全面覆写酒馆原生变量） ---------- */
+
+body.st-modern[data-sh-skin='light'] #st-rail,
+body.st-modern[data-sh-skin='light'] #st-shelf,
+body.st-modern[data-sh-skin='light'] #st-workspace,
+body.st-modern[data-sh-skin='light'] #st-detail,
+body.st-modern[data-sh-skin='light'] #st-tag-manager,
+body.st-modern[data-sh-skin='light'] #st-import-modal,
+body.st-modern[data-sh-skin='light'] #st-drop-veil {
+    color-scheme: light;
+
+    --sh-bg-solid: #f7f8fa;
+    --sh-bg-rail: #eff1f5;
+    --sh-bg-side: #f5f7fa;
+    --sh-bg-main: #ffffff;
+    --sh-bg-card: #ffffff;
+    --sh-bg-card-hover: #f7f9fc;
+    --sh-bg-input: #f1f4f9;
+
+    --sh-fg: #181c24;
+    --sh-fg2: #525a68;
+    --sh-fg3: #838c9c;
+
+    --sh-line: #e3e7ef;
+    --sh-line-strong: #cdd3df;
+    --sh-hover: #eceff5;
+    --sh-inset-hi: rgba(255, 255, 255, 0.96);
+
+    --sh-accent: #0066cc;
+    --sh-accent-fg: #005bb8;
+    --sh-ring: rgba(0, 102, 204, 0.2);
+    --sh-sel-bg: #ebf3ff;
+    --sh-sel-line: #7ab3ef;
+    --sh-sel-fg: #181c24;
+
+    --sh-primary: #0066cc;
+    --sh-primary-fg: #ffffff;
+    --sh-primary-hover: #0054ad;
+
+    --sh-danger: #d9383a;
+    --sh-danger-bg: rgba(217, 56, 58, 0.09);
+    --sh-danger-line: rgba(217, 56, 58, 0.3);
+    --sh-warn: #b8640b;
+
+    --sh-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --sh-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --sh-shadow-md: 0 10px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    --sh-backdrop: rgba(15, 23, 42, 0.28);
+
+    /* 同步重映射酒馆原生与常见第三方主题变量，杜绝托管控件漏黑/漏白 */
+    --SmartThemeBodyColor: #181c24;
+    --SmartThemeEmColor: #525a68;
+    --SmartThemeUnderlineColor: #0066cc;
+    --SmartThemeQuoteColor: #005bb8;
+    --SmartThemeBorderColor: #cdd3df;
+    --SmartThemeBlurTintColor: #ffffff;
+    --SmartThemeChatTintColor: #f5f7fa;
+    --SmartThemeUserMesBlurTintColor: #f1f4f9;
+    --SmartThemeBotMesBlurTintColor: #ffffff;
+    --SmartThemeShadowColor: transparent;
+    --SmartThemeCheckboxTickColor: #ffffff;
+    --active: #0066cc;
+    --black30a: rgba(15, 23, 42, 0.045);
+    --black50a: rgba(15, 23, 42, 0.075);
+    --black70a: rgba(15, 23, 42, 0.12);
+    --black90a: rgba(15, 23, 42, 0.18);
+    --grey10: #e5e8ef;
+    --grey30: #d0d5e0;
+    --grey30a: rgba(15, 23, 42, 0.08);
+    --grey50: #9aa3b2;
+    --grey70: #6b7280;
+    --grey7070a: rgba(15, 23, 42, 0.14);
+    --greyCAIbg: #f1f4f9;
+    --white20a: rgba(15, 23, 42, 0.05);
+    --white30a: rgba(15, 23, 42, 0.09);
+    --white50a: rgba(15, 23, 42, 0.48);
+    --white70a: rgba(15, 23, 42, 0.72);
+    --white100: #181c24;
+    --main-text-color: #181c24;
+    --italics-text-color: #525a68;
+    --quote-text-color: #005bb8;
+    --code-bg-color: #f1f4f9;
+    --code-text-shadow: transparent;
+    --chat-tint-color: #ffffff;
+    --blur-tint-color: #f5f7fa;
+    --border-color: #cdd3df;
+    --button-hover-bg: #eceff5;
+    --button-hover-border: #0066cc;
+    --extensions_settings-box-shadow: transparent;
+}
+
+/* ---------- 皮肤：羊皮纸阅读风（同样完整覆盖酒馆原生变量，不含阅读页控件） ---------- */
+
+body.st-modern[data-sh-skin='paper'] #st-rail,
+body.st-modern[data-sh-skin='paper'] #st-shelf,
+body.st-modern[data-sh-skin='paper'] #st-workspace,
+body.st-modern[data-sh-skin='paper'] #st-detail,
+body.st-modern[data-sh-skin='paper'] #st-tag-manager,
+body.st-modern[data-sh-skin='paper'] #st-import-modal,
+body.st-modern[data-sh-skin='paper'] #st-drop-veil {
+    color-scheme: light;
+
+    --sh-bg-solid: #f5f0e5;
+    --sh-bg-rail: #e8e1d0;
+    --sh-bg-side: #efe9da;
+    --sh-bg-main: #f7f3e9;
+    --sh-bg-card: #fcf9f2;
+    --sh-bg-card-hover: #f3ecd9;
+    --sh-bg-input: #eae2d1;
+
+    --sh-fg: #2b261e;
+    --sh-fg2: #615849;
+    --sh-fg3: #8c806d;
+
+    --sh-line: #dcd3be;
+    --sh-line-strong: #c8bda5;
+    --sh-hover: #e6dec8;
+    --sh-inset-hi: rgba(255, 253, 247, 0.92);
+
+    --sh-accent: #8c5a2b;
+    --sh-accent-fg: #78491e;
+    --sh-ring: rgba(140, 90, 43, 0.22);
+    --sh-sel-bg: #eee2cd;
+    --sh-sel-line: #c49b6c;
+    --sh-sel-fg: #2b261e;
+
+    --sh-primary: #8c5a2b;
+    --sh-primary-fg: #ffffff;
+    --sh-primary-hover: #734820;
+
+    --sh-danger: #c63b36;
+    --sh-danger-bg: rgba(198, 59, 54, 0.09);
+    --sh-danger-line: rgba(198, 59, 54, 0.3);
+    --sh-warn: #a65b08;
+
+    --sh-shadow-xs: 0 1px 2px rgba(43, 38, 30, 0.08);
+    --sh-shadow-sm: 0 2px 8px rgba(43, 38, 30, 0.09), inset 0 1px 0 rgba(255, 253, 247, 0.85);
+    --sh-shadow-md: 0 10px 28px rgba(43, 38, 30, 0.14), inset 0 1px 0 rgba(255, 253, 247, 0.9);
+    --sh-backdrop: rgba(43, 38, 30, 0.32);
+
+    /* 同步重映射酒馆原生与第三方主题变量 */
+    --SmartThemeBodyColor: #2b261e;
+    --SmartThemeEmColor: #615849;
+    --SmartThemeUnderlineColor: #8c5a2b;
+    --SmartThemeQuoteColor: #78491e;
+    --SmartThemeBorderColor: #c8bda5;
+    --SmartThemeBlurTintColor: #fcf9f2;
+    --SmartThemeChatTintColor: #f7f3e9;
+    --SmartThemeUserMesBlurTintColor: #efe9da;
+    --SmartThemeBotMesBlurTintColor: #fcf9f2;
+    --SmartThemeShadowColor: transparent;
+    --SmartThemeCheckboxTickColor: #ffffff;
+    --active: #8c5a2b;
+    --black30a: rgba(43, 38, 30, 0.05);
+    --black50a: rgba(43, 38, 30, 0.085);
+    --black70a: rgba(43, 38, 30, 0.13);
+    --black90a: rgba(43, 38, 30, 0.19);
+    --grey10: #e6dfd0;
+    --grey30: #cdc3ae;
+    --grey30a: rgba(43, 38, 30, 0.085);
+    --grey50: #9c917d;
+    --grey70: #6b6151;
+    --grey7070a: rgba(43, 38, 30, 0.15);
+    --greyCAIbg: #eae2d1;
+    --white20a: rgba(43, 38, 30, 0.055);
+    --white30a: rgba(43, 38, 30, 0.095);
+    --white50a: rgba(43, 38, 30, 0.48);
+    --white70a: rgba(43, 38, 30, 0.72);
+    --white100: #2b261e;
+    --main-text-color: #2b261e;
+    --italics-text-color: #615849;
+    --quote-text-color: #78491e;
+    --code-bg-color: #eae2d1;
+    --code-text-shadow: transparent;
+    --chat-tint-color: #fcf9f2;
+    --blur-tint-color: #efe9da;
+    --border-color: #c8bda5;
+    --button-hover-bg: #e6dec8;
+    --button-hover-border: #8c5a2b;
+    --extensions_settings-box-shadow: transparent;
+}
+
+/* ---------- 全局外壳级自定义 CSS 屏蔽（只保护插件自身外壳，不碰 #chat / #form_sheld） ---------- */
+
+body.st-modern #st-rail,
+body.st-modern #st-shelf,
+body.st-modern #st-workspace,
+body.st-modern #st-detail,
+body.st-modern #st-tag-manager,
+body.st-modern #st-import-modal {
+    font-family: var(--st-font) !important;
+    text-shadow: none !important;
+    scrollbar-color: var(--sh-line-strong) transparent !important;
+    scrollbar-width: thin !important;
+}
+
+body.st-modern #st-rail *,
+body.st-modern #st-shelf *,
+body.st-modern #st-workspace *,
+body.st-modern #st-detail *,
+body.st-modern #st-tag-manager *,
+body.st-modern #st-import-modal * {
+    scrollbar-color: var(--sh-line-strong) transparent;
+}
+
+/* 屏蔽第三方主题（如嘎嘎白/简约灰）对裸 p / h1-h6 / strong / em / span / button 的字体与间距污染 */
+body.st-modern #st-shelf button,
+body.st-modern #st-shelf input,
+body.st-modern #st-shelf select,
+body.st-modern #st-detail button,
+body.st-modern #st-detail input,
+body.st-modern #st-detail select,
+body.st-modern #st-detail textarea,
+body.st-modern #st-tag-manager button,
+body.st-modern #st-tag-manager input,
+body.st-modern #st-tag-manager select,
+body.st-modern #st-import-modal button,
+body.st-modern #st-import-modal input,
+body.st-modern #st-import-modal select,
+body.st-modern #st-import-modal textarea {
+    font-family: var(--st-font) !important;
+    text-shadow: none !important;
+    box-shadow: none;
+}
+
+/* 屏蔽社区主题（如简约灰）对裸 i（斜体）与 strong 的全局着色，避免把插件外壳里的 FontAwesome <i> 图标全部染成灰色 */
+body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-import-modal, #st-drop-veil) i,
+body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-import-modal, #st-drop-veil) strong {
+    color: inherit;
+}
+
+/* 屏蔽 ST 原生 input[type='checkbox'] 的 appearance:none + background: var(--SmartThemeBodyColor) 污染
+ * （否则在浅色/羊皮纸皮肤下未勾选复选框会变成一整块黑/深棕方块，且 accent-color 完全失效） */
+body.st-modern #st-shelf input[type='checkbox'],
+body.st-modern #st-workspace input[type='checkbox'],
+body.st-modern #st-detail input[type='checkbox'],
+body.st-modern #st-tag-manager input[type='checkbox'],
+body.st-modern #st-import-modal input[type='checkbox'] {
+    appearance: auto !important;
+    -webkit-appearance: checkbox !important;
+    display: inline-block !important;
+    color-scheme: inherit !important;
+    accent-color: var(--sh-accent);
+    background: transparent !important;
+    border: none !important;
+    outline: none !important;
+    box-shadow: none !important;
+    filter: none !important;
+    transform: none !important;
+    overflow: visible !important;
+    cursor: pointer;
+}
+
+body.st-modern #st-shelf input[type='checkbox']:focus-visible,
+body.st-modern #st-workspace input[type='checkbox']:focus-visible,
+body.st-modern #st-detail input[type='checkbox']:focus-visible,
+body.st-modern #st-tag-manager input[type='checkbox']:focus-visible,
+body.st-modern #st-import-modal input[type='checkbox']:focus-visible {
+    outline: 2px solid var(--sh-ring) !important;
+    outline-offset: 2px;
+}
+
+body.st-modern #st-shelf input[type='checkbox']::before,
+body.st-modern #st-shelf input[type='checkbox']::after,
+body.st-modern #st-workspace input[type='checkbox']::before,
+body.st-modern #st-workspace input[type='checkbox']::after,
+body.st-modern #st-detail input[type='checkbox']::before,
+body.st-modern #st-detail input[type='checkbox']::after,
+body.st-modern #st-tag-manager input[type='checkbox']::before,
+body.st-modern #st-tag-manager input[type='checkbox']::after,
+body.st-modern #st-import-modal input[type='checkbox']::before,
+body.st-modern #st-import-modal input[type='checkbox']::after {
+    display: none !important;
+    content: none !important;
+}
+
+body.st-modern #st-shelf input[type='radio'],
+body.st-modern #st-workspace input[type='radio'],
+body.st-modern #st-detail input[type='radio'],
+body.st-modern #st-tag-manager input[type='radio'],
+body.st-modern #st-import-modal input[type='radio'],
+body.st-modern #st-shelf input[type='range'],
+body.st-modern #st-workspace input[type='range'],
+body.st-modern #st-detail input[type='range'],
+body.st-modern #st-tag-manager input[type='range'],
+body.st-modern #st-import-modal input[type='range'] {
+    color-scheme: inherit !important;
+    accent-color: var(--sh-accent);
+    filter: none !important;
+}
+
+body.st-modern #st-shelf select option,
+body.st-modern #st-workspace select option,
+body.st-modern #st-detail select option,
+body.st-modern #st-tag-manager select option,
+body.st-modern #st-import-modal select option {
+    background-color: var(--sh-bg-card);
+    color: var(--sh-fg);
+}

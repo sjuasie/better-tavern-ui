@@ -1,0 +1,1767 @@
+/**
+ * 角色卡详情与全功能管理居中弹窗（#st-detail v0.1）
+ *
+ * 与批量导入器 / 工作台统一居中弹窗视觉语言，完整覆盖酒馆原生角色管理功能：
+ *   - 收藏切换、标签增删与即时新建标签（直连酒馆 ctx.tags + ctx.tagMap）
+ *   - 主世界书绑定、附加世界书（charLore）绑定、当前聊天世界书（chat_metadata.world_info）绑定与直达编辑
+ *   - 关联用户设定（Connected Personas）绑定与快速切换
+ *   - 导出 PNG / JSON、复制、重命名、替换为新文件/URL、转为 Persona、导入内嵌标签/世界书、
+ *     来源链接、设为欢迎页助理、角色设置覆盖、打开图库与原生编辑面板
+ *   - 安全删除角色卡弹窗：支持勾选连带删除全部聊天记录与绑定的世界书（附跨角色共用风险提醒）
+ */
+
+import { esc, coverUrl, getCtx, isFav, relTime, getCharacterTags, getEmbeddedCharacterTags } from './util.js';
+import {
+    getCharStats,
+    formatWordCount,
+    formatPlayTime,
+    fetchCharacterChats,
+    computeChatWordStats,
+} from './stats.js';
+
+const DETAIL_ID = 'st-detail';
+const TABS = [
+    { id: 'chats', label: '存档与统计' },
+    { id: 'world', label: '世界书与绑定' },
+    { id: 'personas', label: '用户设定' },
+    { id: 'overview', label: '概览' },
+    { id: 'greetings', label: '开场白' },
+    { id: 'example', label: '示例' },
+    { id: 'notes', label: '作者注释' },
+];
+
+let root = null;
+let refs = null;
+let currentIdx = null;
+let currentTab = 'chats';
+let cachedChats = [];
+let chatsLoading = false;
+let statsComputing = false;
+let chatFilterQuery = '';
+let openPopover = null; // 'tags' | 'export' | 'more' | null
+let tagSearchQuery = '';
+let deleteConfirmOpen = false;
+let deleteBusy = false;
+
+let wiModCache = null;
+let tagsModCache = null;
+let personasModCache = null;
+let scriptModCache = null;
+
+let onOpenChat = null;
+let onNewChat = null;
+let onOpenWorldInfo = null;
+let onOpenNativeChars = null;
+let onChanged = null;
+
+async function getWiMod() {
+    if (!wiModCache) wiModCache = await import('/scripts/world-info.js');
+    return wiModCache;
+}
+async function getTagsMod() {
+    if (!tagsModCache) tagsModCache = await import('/scripts/tags.js');
+    return tagsModCache;
+}
+async function getPersonasMod() {
+    if (!personasModCache) personasModCache = await import('/scripts/personas.js');
+    return personasModCache;
+}
+async function getScriptMod() {
+    if (!scriptModCache) scriptModCache = await import('/script.js');
+    return scriptModCache;
+}
+
+function toast(level, msg) {
+    try {
+        globalThis.toastr?.[level]?.(msg);
+    } catch {
+        /* 忽略 */
+    }
+}
+
+function notifyChanged() {
+    onChanged?.();
+}
+
+function getChar() {
+    if (currentIdx === null) return null;
+    return getCtx()?.characters?.[currentIdx] ?? null;
+}
+
+function getCharFileBase(ch) {
+    return String(ch?.avatar ?? '').replace(/\.[^.]+$/, '');
+}
+
+function isCurrentActiveChar(idx = currentIdx) {
+    const raw = getCtx()?.characterId;
+    if (raw === undefined || raw === null || raw === '') return false;
+    return Number(raw) === Number(idx);
+}
+
+export function getField(ch, ctx = getCtx()) {
+    const d = ch?.data ?? {};
+    return {
+        name: ch?.name ?? d.name ?? '未命名',
+        creator: d.creator ?? ch?.creator ?? '',
+        version: d.character_version ?? '',
+        description: ch?.description ?? d.description ?? '',
+        personality: ch?.personality ?? d.personality ?? '',
+        scenario: ch?.scenario ?? d.scenario ?? '',
+        firstMes: ch?.first_mes ?? d.first_mes ?? '',
+        example: ch?.mes_example ?? d.mes_example ?? '',
+        notes: d.creator_notes ?? ch?.creatorcomment ?? '',
+        systemPrompt: d.system_prompt ?? '',
+        postHistory: d.post_history_instructions ?? '',
+        greetings: Array.isArray(d.alternate_greetings) ? d.alternate_greetings : [],
+        tags: getCharacterTags(ch, ctx),
+        world: d.extensions?.world ?? '',
+        characterBook: d.character_book ?? null,
+    };
+}
+
+function getWorldNames() {
+    return Array.isArray(wiModCache?.world_names) ? wiModCache.world_names : [];
+}
+
+function getAuxWorlds(ch) {
+    const base = getCharFileBase(ch);
+    const list = wiModCache?.world_info?.charLore;
+    if (!Array.isArray(list) || !base) return [];
+    const hit = list.find(e => e?.name === base);
+    return Array.isArray(hit?.extraBooks) ? [...hit.extraBooks] : [];
+}
+
+function findOtherCharsUsingWorld(bookName, excludeAvatar) {
+    if (!bookName) return [];
+    const chars = getCtx()?.characters ?? [];
+    const charLore = Array.isArray(wiModCache?.world_info?.charLore) ? wiModCache.world_info.charLore : [];
+    const shared = [];
+    for (const c of chars) {
+        if (!c || c.avatar === excludeAvatar) continue;
+        const primary = c?.data?.extensions?.world === bookName;
+        const base = getCharFileBase(c);
+        const aux = charLore.find(e => e?.name === base)?.extraBooks?.includes(bookName);
+        if (primary || aux) shared.push(c.name || c.avatar);
+    }
+    return shared;
+}
+
+/* ------------------------------------------------------------------ */
+/* 酒馆原生写操作（全部兼容首页未载入聊天状态与阅读页活跃状态）            */
+/* ------------------------------------------------------------------ */
+
+async function mergeCharacterAttributes(avatar, attrs) {
+    const ctx = getCtx();
+    const headers = typeof ctx?.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+    const res = await fetch('/api/characters/merge-attributes', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ avatar, ...attrs }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+}
+
+async function toggleFavorite() {
+    const ch = getChar();
+    if (!ch) return;
+    const nextFav = !isFav(ch);
+    try {
+        await mergeCharacterAttributes(ch.avatar, { fav: nextFav });
+        ch.fav = nextFav;
+        if (isCurrentActiveChar()) {
+            const favBtn = document.getElementById('favorite_button');
+            favBtn?.classList.toggle('fav_on', nextFav);
+            favBtn?.classList.toggle('fav_off', !nextFav);
+        }
+        renderHead();
+        notifyChanged();
+        toast('success', nextFav ? `已收藏「${ch.name}」` : `已取消收藏「${ch.name}」`);
+    } catch (err) {
+        toast('error', `切换收藏失败：${err.message}`);
+    }
+}
+
+async function setPrimaryWorld(worldName) {
+    const ch = getChar();
+    if (!ch) return;
+    try {
+        await mergeCharacterAttributes(ch.avatar, {
+            data: { extensions: { world: worldName || '' } },
+        });
+        ch.data = ch.data || {};
+        ch.data.extensions = ch.data.extensions || {};
+        ch.data.extensions.world = worldName || '';
+        renderHead();
+        renderBody();
+        notifyChanged();
+        toast('success', worldName ? `已绑定主世界书「${worldName}」` : '已解除主世界书绑定');
+    } catch (err) {
+        toast('error', `绑定主世界书失败：${err.message}`);
+    }
+}
+
+async function createAndBindPrimaryWorld() {
+    const ch = getChar();
+    if (!ch) return;
+    const ctx = getCtx();
+    const defaultName = `${ch.name || '角色'} 世界书`;
+    let name = '';
+    if (typeof ctx?.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
+        const res = await ctx.callGenericPopup('输入要新建并绑定的世界书名称：', ctx.POPUP_TYPE.INPUT, defaultName, {
+            okButton: '创建并绑定',
+            cancelButton: '取消',
+        });
+        name = typeof res === 'string' ? res.trim() : '';
+    } else {
+        name = String(window.prompt('输入要新建并绑定的世界书名称：', defaultName) ?? '').trim();
+    }
+    if (!name) return;
+
+    try {
+        const wi = await getWiMod();
+        if (typeof wi.createNewWorldInfo === 'function') {
+            await wi.createNewWorldInfo(name, { interactive: false });
+        }
+        if (typeof wi.updateWorldInfoList === 'function') {
+            await wi.updateWorldInfoList();
+        }
+        await setPrimaryWorld(name);
+    } catch (err) {
+        toast('error', `新建世界书失败：${err.message}`);
+    }
+}
+
+async function updateAuxWorldList(nextBooks) {
+    const ch = getChar();
+    if (!ch) return;
+    try {
+        const wi = await getWiMod();
+        const base = getCharFileBase(ch);
+        if (typeof wi.charSetAuxWorlds === 'function') {
+            wi.charSetAuxWorlds(base, nextBooks);
+        }
+        renderBody();
+        notifyChanged();
+    } catch (err) {
+        toast('error', `更新附加世界书失败：${err.message}`);
+    }
+}
+
+async function setChatWorld(worldName) {
+    const ctx = getCtx();
+    if (!ctx || !isCurrentActiveChar()) return;
+    try {
+        const wi = await getWiMod();
+        const key = wi.METADATA_KEY || 'world_info';
+        if (worldName) {
+            ctx.chatMetadata[key] = worldName;
+            document.querySelectorAll('.chat_lorebook_button').forEach(el => el.classList.add('world_set'));
+        } else {
+            delete ctx.chatMetadata[key];
+            document.querySelectorAll('.chat_lorebook_button').forEach(el => el.classList.remove('world_set'));
+        }
+        await ctx.saveMetadata?.();
+        renderHead();
+        renderBody();
+        toast('success', worldName ? `已绑定当前聊天世界书「${worldName}」` : '已解除当前聊天世界书绑定');
+    } catch (err) {
+        toast('error', `绑定聊天世界书失败：${err.message}`);
+    }
+}
+
+async function toggleTagOnChar(tagObj, attached) {
+    const ch = getChar();
+    if (!ch || !tagObj) return;
+    try {
+        const tagsMod = await getTagsMod();
+        if (attached) {
+            tagsMod.removeTagFromEntity?.(tagObj, ch.avatar);
+        } else {
+            tagsMod.addTagsToEntity?.(tagObj, ch.avatar);
+        }
+        renderHead();
+        renderTagPopover();
+        notifyChanged();
+    } catch (err) {
+        toast('error', `更新标签失败：${err.message}`);
+    }
+}
+
+async function createAndAttachTag(rawName) {
+    const name = String(rawName ?? '').trim();
+    const ch = getChar();
+    const ctx = getCtx();
+    if (!name || !ch || !ctx || !Array.isArray(ctx.tags)) return;
+
+    let tagObj = ctx.tags.find(t => t?.name?.toLowerCase() === name.toLowerCase());
+    if (!tagObj) {
+        tagObj = {
+            id: typeof ctx.uuidv4 === 'function' ? ctx.uuidv4() : `tag-${Date.now()}`,
+            name,
+            folder_type: 'NONE',
+            filter_state: 'UNDEFINED',
+            sort_order: Math.max(0, ...ctx.tags.map(t => Number(t?.sort_order) || 0)) + 1,
+            is_hidden_on_character_card: false,
+            color: '',
+            color2: '',
+            create_date: Date.now(),
+        };
+        ctx.tags.push(tagObj);
+    }
+
+    try {
+        const tagsMod = await getTagsMod();
+        tagsMod.addTagsToEntity?.(tagObj, ch.avatar);
+        ctx.saveSettingsDebounced?.();
+        tagSearchQuery = '';
+        renderHead();
+        renderTagPopover();
+        notifyChanged();
+        toast('success', `已添加标签「${tagObj.name}」`);
+    } catch (err) {
+        toast('error', `创建标签失败：${err.message}`);
+    }
+}
+
+async function exportCharacterFile(format) {
+    const ch = getChar();
+    const ctx = getCtx();
+    if (!ch || !ctx) return;
+    setPopover(null);
+    try {
+        const headers = typeof ctx.getRequestHeaders === 'function'
+            ? ctx.getRequestHeaders()
+            : { 'Content-Type': 'application/json' };
+        const res = await fetch('/api/characters/export', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ format, avatar_url: ch.avatar }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const filename = ch.avatar.replace(/\.png$/i, `.${format}`);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        URL.revokeObjectURL(a.href);
+        a.remove();
+        toast('success', `已导出 ${filename}`);
+    } catch (err) {
+        toast('error', `导出角色卡失败：${err.message}`);
+    }
+}
+
+async function duplicateCurrentChar() {
+    const ch = getChar();
+    if (!ch) return;
+    try {
+        const mod = await getScriptMod();
+        if (typeof mod.duplicateCharacter === 'function') {
+            await mod.duplicateCharacter({ avatar: ch.avatar });
+            notifyChanged();
+        }
+    } catch (err) {
+        toast('error', `复制角色卡失败：${err.message}`);
+    }
+}
+
+async function renameCurrentChar() {
+    const ch = getChar();
+    const ctx = getCtx();
+    if (!ch || !ctx) return;
+    setPopover(null);
+
+    let nextName = '';
+    if (typeof ctx.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
+        const res = await ctx.callGenericPopup(`重命名角色「${ch.name}」：`, ctx.POPUP_TYPE.INPUT, ch.name, {
+            okButton: '确认重命名',
+            cancelButton: '取消',
+        });
+        nextName = typeof res === 'string' ? res.trim() : '';
+    } else {
+        nextName = String(window.prompt('输入新角色名称：', ch.name) ?? '').trim();
+    }
+    if (!nextName || nextName === ch.name) return;
+
+    try {
+        const headers = typeof ctx.getRequestHeaders === 'function'
+            ? ctx.getRequestHeaders()
+            : { 'Content-Type': 'application/json' };
+        const res = await fetch('/api/characters/rename', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ avatar_url: ch.avatar, new_name: nextName }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const mod = await getScriptMod();
+        if (typeof mod.getCharacters === 'function') await mod.getCharacters();
+        const newIdx = (getCtx()?.characters ?? []).findIndex(c => c?.avatar === (data?.avatar || ch.avatar));
+        if (newIdx >= 0) currentIdx = newIdx;
+        renderHead();
+        renderBody();
+        notifyChanged();
+        toast('success', `已重命名为「${nextName}」`);
+    } catch (err) {
+        toast('error', `重命名失败：${err.message}`);
+    }
+}
+
+async function replaceCharWithFile() {
+    const ch = getChar();
+    if (!ch) return;
+    setPopover(null);
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.png,.json,.charx,.yaml,.yml';
+    input.addEventListener('change', async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+            const mod = await getScriptMod();
+            const map = new Map([[file, ch.avatar]]);
+            await mod.processDroppedFiles([file], map);
+            if (typeof mod.getCharacters === 'function') await mod.getCharacters();
+            renderHead();
+            renderBody();
+            notifyChanged();
+            toast('success', `已用新文件替换「${ch.name}」`);
+        } catch (err) {
+            toast('error', `替换角色卡失败：${err.message}`);
+        }
+    });
+    input.click();
+}
+
+async function replaceCharWithUrl() {
+    const ch = getChar();
+    const ctx = getCtx();
+    if (!ch || !ctx) return;
+    setPopover(null);
+    const existingUrl = getCharSourceUrl(ch);
+    let url = '';
+    if (typeof ctx.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
+        const res = await ctx.callGenericPopup('输入用于替换/更新此角色卡的 URL 链接（保留所有聊天记录）：', ctx.POPUP_TYPE.INPUT, existingUrl, {
+            okButton: '替换更新',
+            cancelButton: '取消',
+        });
+        url = typeof res === 'string' ? res.trim() : '';
+    } else {
+        url = String(window.prompt('输入角色卡 URL：', existingUrl) ?? '').trim();
+    }
+    if (!url) return;
+
+    try {
+        const mod = await getScriptMod();
+        await mod.importFromExternalUrl(url, { preserveFileName: ch.avatar });
+        if (typeof mod.getCharacters === 'function') await mod.getCharacters();
+        renderHead();
+        renderBody();
+        notifyChanged();
+    } catch (err) {
+        toast('error', `通过 URL 替换失败：${err.message}`);
+    }
+}
+
+function getCharSourceUrl(ch) {
+    const ext = ch?.data?.extensions ?? {};
+    const chubId = ext?.chub?.full_path;
+    if (chubId) return `https://chub.ai/characters/${chubId}`;
+    return String(ext?.source_url || ext?.url || '').trim();
+}
+
+async function importEmbeddedTags() {
+    const ch = getChar();
+    if (!ch) return;
+    setPopover(null);
+    try {
+        const tagsMod = await getTagsMod();
+        if (typeof tagsMod.importTags === 'function') {
+            await tagsMod.importTags(ch, { importSetting: tagsMod.tag_import_setting?.ASK ?? 1 });
+            renderHead();
+            notifyChanged();
+        }
+    } catch (err) {
+        toast('error', `导入标签失败：${err.message}`);
+    }
+}
+
+async function importEmbeddedLore() {
+    const ch = getChar();
+    if (!ch) return;
+    const book = ch?.data?.character_book;
+    if (!book || !book.entries || (Array.isArray(book.entries) ? book.entries.length === 0 : Object.keys(book.entries).length === 0)) {
+        toast('info', '该角色卡没有内嵌世界书。');
+        return;
+    }
+    setPopover(null);
+    try {
+        const wi = await getWiMod();
+        const bookName = String(book.name || `${ch.name} 内嵌世界书`).trim();
+        const converted = typeof wi.convertCharacterBook === 'function' ? wi.convertCharacterBook(book) : { entries: {} };
+        if (typeof wi.saveWorldInfo === 'function') {
+            await wi.saveWorldInfo(bookName, converted, true);
+            await wi.updateWorldInfoList?.();
+            await setPrimaryWorld(bookName);
+            toast('success', `已导入内嵌世界书「${bookName}」并绑定到当前角色`);
+        }
+    } catch (err) {
+        toast('error', `导入内嵌世界书失败：${err.message}`);
+    }
+}
+
+async function toggleWelcomeAssistant() {
+    const ch = getChar();
+    if (!ch) return;
+    setPopover(null);
+    try {
+        const { accountStorage } = await import('/scripts/util/AccountStorage.js');
+        const cur = accountStorage.getItem('assistant');
+        if (cur === ch.avatar) {
+            accountStorage.removeItem('assistant');
+            toast('info', `已取消「${ch.name}」的欢迎页面助理身份`);
+        } else {
+            accountStorage.setItem('assistant', ch.avatar);
+            toast('success', `已将「${ch.name}」设为欢迎页面助理`);
+        }
+        renderMorePopover();
+    } catch (err) {
+        toast('error', `设置欢迎页助理失败：${err.message}`);
+    }
+}
+
+async function convertToPersona() {
+    const idx = currentIdx;
+    if (idx === null) return;
+    setPopover(null);
+    try {
+        const mod = await getPersonasMod();
+        if (typeof mod.convertCharacterToPersona === 'function') {
+            await mod.convertCharacterToPersona(idx);
+            renderBody();
+        }
+    } catch (err) {
+        toast('error', `转换为用户设定失败：${err.message}`);
+    }
+}
+
+async function togglePersonaConnection(personaId) {
+    const ch = getChar();
+    const ctx = getCtx();
+    if (!ch || !ctx?.powerUserSettings) return;
+    const pu = ctx.powerUserSettings;
+    pu.persona_descriptions = pu.persona_descriptions || {};
+    pu.persona_descriptions[personaId] = pu.persona_descriptions[personaId] || {
+        description: '',
+        position: 0,
+        depth: 2,
+        role: 0,
+        lorebook: '',
+        title: '',
+        connections: [],
+    };
+    const conns = Array.isArray(pu.persona_descriptions[personaId].connections)
+        ? pu.persona_descriptions[personaId].connections
+        : [];
+    const exists = conns.some(c => c?.type === 'character' && c?.id === ch.avatar);
+    if (exists) {
+        pu.persona_descriptions[personaId].connections = conns.filter(
+            c => !(c?.type === 'character' && c?.id === ch.avatar),
+        );
+    } else {
+        pu.persona_descriptions[personaId].connections = [...conns, { type: 'character', id: ch.avatar }];
+    }
+    ctx.saveSettingsDebounced?.();
+    renderBody();
+}
+
+async function applyPersonaNow(personaId) {
+    try {
+        const mod = await getPersonasMod();
+        if (typeof mod.setUserAvatar === 'function') {
+            await mod.setUserAvatar(personaId);
+            renderBody();
+        }
+    } catch (err) {
+        toast('error', `切换用户设定失败：${err.message}`);
+    }
+}
+
+async function openNativeCharAction(actionId) {
+    const idx = currentIdx;
+    const ch = getChar();
+    if (idx === null || !ch) return;
+    setPopover(null);
+
+    if (actionId === 'native-edit') {
+        close();
+        if (isCurrentActiveChar(idx)) {
+            onOpenNativeChars?.();
+        } else {
+            onOpenNativeChars?.();
+            toast('info', `可在原生角色管理中点击「${ch.name}」进行完整字段编辑`);
+        }
+        return;
+    }
+
+    if (actionId === 'overrides' || actionId === 'gallery') {
+        const ctx = getCtx();
+        if (!isCurrentActiveChar(idx)) {
+            toast('info', `「${actionId === 'overrides' ? '角色设置覆盖' : '展示图库'}」需先进入该角色对话`);
+            return;
+        }
+        close();
+        if (actionId === 'overrides') {
+            const sel = document.getElementById('char-management-dropdown');
+            const opt = document.getElementById('set_chat_character_settings');
+            if (sel && opt) {
+                sel.value = opt.value;
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        } else {
+            await ctx?.eventSource?.emit?.(ctx.eventTypes?.CHARACTER_MANAGEMENT_DROPDOWN, 'gallery');
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 安全删除角色卡（可选连带删除全部聊天记录与绑定世界书）                 */
+/* ------------------------------------------------------------------ */
+
+function updateDeleteSummaryUI() {
+    if (!refs?.delOverlay) return;
+    const delChats = Boolean(refs.delOverlay.querySelector('input[name="del-chats"]')?.checked);
+    const delWorlds = [...refs.delOverlay.querySelectorAll('input[name="del-world"]:checked')];
+
+    for (const opt of refs.delOverlay.querySelectorAll('.st-del-opt')) {
+        const cb = opt.querySelector('input[type="checkbox"]');
+        opt.classList.toggle('is-checked', Boolean(cb?.checked));
+    }
+
+    const scopeParts = ['角色卡本体'];
+    if (delChats) scopeParts.push('全部聊天记录');
+    if (delWorlds.length > 0) scopeParts.push(`${delWorlds.length} 本绑定世界书`);
+
+    const scopeEl = refs.delOverlay.querySelector('.st-del-scope');
+    if (scopeEl) {
+        scopeEl.innerHTML = scopeParts
+            .map(p => `<span class="st-del-scope-pill">${esc(p)}</span>`)
+            .join('');
+    }
+
+    const confirmBtn = refs.delOverlay.querySelector('[data-del-act="confirm"]');
+    if (confirmBtn && !deleteBusy) {
+        const parts = ['角色卡'];
+        if (delChats) parts.push('聊天记录');
+        if (delWorlds.length > 0) parts.push(`${delWorlds.length}本世界书`);
+        const suffix = parts.length === 1 ? '仅删角色卡' : parts.join(' + ');
+        confirmBtn.innerHTML = `<i class="fa-solid fa-trash-can"></i> 确认删除（${esc(suffix)}）`;
+    }
+}
+
+function renderDeleteOverlay() {
+    const ch = getChar();
+    const ctx = getCtx();
+    if (!refs?.delOverlay) return;
+    if (!deleteConfirmOpen || !ch) {
+        refs.delOverlay.hidden = true;
+        refs.delOverlay.innerHTML = '';
+        return;
+    }
+
+    const f = getField(ch);
+    const allWorlds = getWorldNames();
+    const seenWorld = new Set();
+    const worldItems = [];
+    const pushWorld = (name, kind) => {
+        if (!name || seenWorld.has(name) || !allWorlds.includes(name)) return;
+        seenWorld.add(name);
+        worldItems.push({
+            name,
+            kind,
+            sharedWith: findOtherCharsUsingWorld(name, ch.avatar),
+        });
+    };
+
+    pushWorld(f.world, '主世界书');
+    for (const w of getAuxWorlds(ch)) pushWorld(w, '附加世界书');
+    if (isCurrentActiveChar()) {
+        const chatWorld = String(ctx?.chatMetadata?.world_info ?? '').trim();
+        pushWorld(chatWorld, '当前聊天世界书');
+    }
+
+    refs.delOverlay.hidden = false;
+    refs.delOverlay.innerHTML = `
+        <div class="st-del-card" role="alertdialog" aria-label="确认删除角色卡">
+            <div class="st-del-head">
+                <span class="st-del-ico"><i class="fa-solid fa-triangle-exclamation"></i></span>
+                <div class="st-del-head-txt">
+                    <h4>删除角色卡「${esc(f.name)}」？</h4>
+                    <p>默认仅删除角色卡本体。下方<strong>聊天记录</strong>与<strong>绑定世界书</strong>为完全独立的附加清理项，按需分别勾选。</p>
+                </div>
+            </div>
+
+            <div class="st-del-opts">
+                <div class="st-del-group">
+                    <div class="st-del-group-head">
+                        <span><i class="fa-regular fa-comments"></i> 聊天记录</span>
+                        <em>独立选项</em>
+                    </div>
+                    <label class="st-del-opt">
+                        <input type="checkbox" name="del-chats">
+                        <div>
+                            <span class="st-del-opt-t">同步删除该角色的全部聊天记录（${cachedChats.length} 个存档）</span>
+                            <span class="st-del-opt-s">不勾选则保留所有聊天存档文件在酒馆数据目录中</span>
+                        </div>
+                    </label>
+                </div>
+
+                <div class="st-del-group">
+                    <div class="st-del-group-head">
+                        <span><i class="fa-solid fa-book-atlas"></i> 绑定的世界书</span>
+                        <em>独立选项 · 互不联动</em>
+                    </div>
+                    ${
+                        worldItems.length > 0
+                            ? worldItems
+                                  .map(
+                                      w => `
+                        <label class="st-del-opt">
+                            <input type="checkbox" name="del-world" value="${esc(w.name)}">
+                            <div>
+                                <span class="st-del-opt-t">同步删除${w.kind}「${esc(w.name)}」</span>
+                                ${
+                                    w.sharedWith.length > 0
+                                        ? `<span class="st-del-opt-warn"><i class="fa-solid fa-circle-exclamation"></i> 注意：另有 ${w.sharedWith.length} 张角色卡（${esc(w.sharedWith.slice(0, 3).join('、'))}${w.sharedWith.length > 3 ? ' 等' : ''}）也绑定了此世界书</span>`
+                                        : `<span class="st-del-opt-s">仅此角色卡绑定 · 不勾选则保留在世界书库中</span>`
+                                }
+                            </div>
+                        </label>`,
+                                  )
+                                  .join('')
+                            : `<div class="st-del-note">该角色卡未绑定独立世界书。</div>`
+                    }
+                </div>
+            </div>
+
+            <div class="st-del-summary">
+                <span class="st-del-summary-lab">本次将删除：</span>
+                <div class="st-del-scope"></div>
+            </div>
+
+            <div class="st-del-acts">
+                <button type="button" class="st-btn st-btn-ghost" data-del-act="cancel"${deleteBusy ? ' disabled' : ''}>取消</button>
+                <button type="button" class="st-btn st-btn-danger" data-del-act="confirm"${deleteBusy ? ' disabled' : ''}>
+                    <i class="fa-solid ${deleteBusy ? 'fa-spinner fa-spin' : 'fa-trash-can'}"></i>
+                    ${deleteBusy ? '正在删除…' : '确认删除（仅删角色卡）'}
+                </button>
+            </div>
+        </div>`;
+
+    updateDeleteSummaryUI();
+}
+
+async function executeDeleteCharacter() {
+    const ch = getChar();
+    if (!ch || deleteBusy) return;
+
+    const deleteChats = Boolean(refs.delOverlay.querySelector('input[name="del-chats"]')?.checked);
+    const worldsToDelete = [...refs.delOverlay.querySelectorAll('input[name="del-world"]:checked')]
+        .map(el => el.value)
+        .filter(Boolean);
+
+    deleteBusy = true;
+    const confirmBtn = refs.delOverlay.querySelector('[data-del-act="confirm"]');
+    const cancelBtn = refs.delOverlay.querySelector('[data-del-act="cancel"]');
+    if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 正在删除…`;
+    }
+    if (cancelBtn) cancelBtn.disabled = true;
+
+    try {
+        const scriptMod = await getScriptMod();
+        if (typeof scriptMod.deleteCharacter === 'function') {
+            await scriptMod.deleteCharacter(ch.avatar, { deleteChats });
+        } else {
+            throw new Error('酒馆未暴露 deleteCharacter 接口');
+        }
+
+        if (worldsToDelete.length > 0) {
+            const wi = await getWiMod();
+            for (const w of worldsToDelete) {
+                try {
+                    if (typeof wi.deleteWorldInfo === 'function') {
+                        await wi.deleteWorldInfo(w);
+                    }
+                } catch (err) {
+                    console.warn('[BetterTavern UI] 删除绑定世界书失败:', w, err);
+                }
+            }
+            await wi.updateWorldInfoList?.();
+        }
+
+        const extra = [];
+        extra.push(deleteChats ? '已清理聊天记录' : '已保留聊天记录');
+        if (worldsToDelete.length > 0) extra.push(`已删除 ${worldsToDelete.length} 本绑定世界书`);
+        toast('success', `已删除角色「${ch.name}」（${extra.join('，')}）`);
+        deleteBusy = false;
+        deleteConfirmOpen = false;
+        close();
+        notifyChanged();
+    } catch (err) {
+        deleteBusy = false;
+        renderDeleteOverlay();
+        toast('error', `删除角色失败：${err.message}`);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 头部 Popover（标签选择/新建、导出、更多原生功能）                      */
+/* ------------------------------------------------------------------ */
+
+function setPopover(name) {
+    openPopover = name;
+    if (!refs) return;
+    refs.tagPop.hidden = name !== 'tags';
+    refs.exportPop.hidden = name !== 'export';
+    refs.morePop.hidden = name !== 'more';
+    if (name === 'tags') renderTagPopover();
+    if (name === 'more') renderMorePopover();
+}
+
+function renderTagPopover() {
+    const ch = getChar();
+    const ctx = getCtx();
+    if (!ch || !ctx || !refs?.tagPop || refs.tagPop.hidden) return;
+
+    const allTags = Array.isArray(ctx.tags) ? ctx.tags : [];
+    const mapped = new Set(Array.isArray(ctx.tagMap?.[ch.avatar]) ? ctx.tagMap[ch.avatar] : []);
+    const q = tagSearchQuery.trim().toLowerCase();
+    const filtered = q ? allTags.filter(t => t?.name?.toLowerCase().includes(q)) : allTags;
+    const exactMatch = q && allTags.some(t => t?.name?.toLowerCase() === q);
+
+    refs.tagPop.innerHTML = `
+        <div class="st-tpop-head">
+            <input type="search" class="st-tpop-in" placeholder="搜索或输入新标签名回车创建…" value="${esc(tagSearchQuery)}" autocomplete="off" spellcheck="false">
+        </div>
+        ${
+            q && !exactMatch
+                ? `<button type="button" class="st-tpop-create" data-create-tag="${esc(tagSearchQuery.trim())}">
+                       <i class="fa-solid fa-plus"></i> 新建并添加标签「${esc(tagSearchQuery.trim())}」
+                   </button>`
+                : ''
+        }
+        <div class="st-tpop-list">
+            ${
+                filtered.length === 0
+                    ? `<div class="st-tpop-empty">暂无已有标签，可直接输入名称后回车创建</div>`
+                    : filtered
+                          .map(t => {
+                              const on = mapped.has(t.id);
+                              return `
+                                <button type="button" class="st-tpop-item${on ? ' is-on' : ''}" data-toggle-tag-id="${esc(t.id)}">
+                                    <span class="st-tpop-dot"${t.color ? ` style="background:${esc(t.color)}"` : ''}></span>
+                                    <span class="st-tpop-name">${esc(t.name)}</span>
+                                    <i class="fa-solid ${on ? 'fa-check' : 'fa-plus'} st-tpop-ico"></i>
+                                </button>`;
+                          })
+                          .join('')
+            }
+        </div>`;
+
+    const input = refs.tagPop.querySelector('.st-tpop-in');
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
+    input?.addEventListener('input', () => {
+        tagSearchQuery = input.value;
+        renderTagPopover();
+    });
+    input?.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && tagSearchQuery.trim()) {
+            e.preventDefault();
+            void createAndAttachTag(tagSearchQuery.trim());
+        }
+    });
+}
+
+function renderMorePopover() {
+    const ch = getChar();
+    if (!ch || !refs?.morePop || refs.morePop.hidden) return;
+    const hasEmbedLore = Boolean(
+        ch?.data?.character_book?.entries &&
+            (Array.isArray(ch.data.character_book.entries)
+                ? ch.data.character_book.entries.length > 0
+                : Object.keys(ch.data.character_book.entries).length > 0),
+    );
+    const sourceUrl = getCharSourceUrl(ch);
+    const embedTagCount = getEmbeddedCharacterTags(ch).length;
+    const inChat = isCurrentActiveChar();
+
+    refs.morePop.innerHTML = `
+        <button type="button" data-more-act="world-tab"><i class="fa-solid fa-globe"></i>链接到世界书 / 聊天世界书</button>
+        <button type="button" data-more-act="personas-tab"><i class="fa-regular fa-face-smile"></i>关联用户设定 (Persona)</button>
+        <button type="button" data-more-act="rename"><i class="fa-solid fa-pen"></i>重命名角色卡</button>
+        <button type="button" data-more-act="duplicate"><i class="fa-regular fa-clone"></i>复制角色卡</button>
+        <div class="st-pop-sep"></div>
+        <button type="button" data-more-act="replace-file"><i class="fa-solid fa-file-arrow-up"></i>替换 / 更新（本地文件）</button>
+        <button type="button" data-more-act="replace-url"><i class="fa-solid fa-link"></i>替换 / 更新（外部 URL）</button>
+        <button type="button" data-more-act="convert-persona"><i class="fa-solid fa-user-plus"></i>转换为用户设定 (Persona)</button>
+        <button type="button" data-more-act="import-tags"><i class="fa-solid fa-tags"></i>导入卡内嵌标签${embedTagCount > 0 ? `（${embedTagCount}）` : ''}</button>
+        ${hasEmbedLore ? `<button type="button" data-more-act="import-lore"><i class="fa-solid fa-book-bookmark"></i>导入卡内嵌世界书</button>` : ''}
+        <button type="button" data-more-act="assistant"><i class="fa-solid fa-wand-magic-sparkles"></i>设为 / 取消设为欢迎页助理</button>
+        ${sourceUrl ? `<button type="button" data-more-act="source"><i class="fa-solid fa-arrow-up-right-from-square"></i>打开来源链接</button>` : ''}
+        <div class="st-pop-sep"></div>
+        <button type="button" data-more-act="overrides"${inChat ? '' : ' title="需先进入该角色对话"'}><i class="fa-solid fa-sliders"></i>角色设置覆盖${inChat ? '' : '（对话中可用）'}</button>
+        <button type="button" data-more-act="gallery"${inChat ? '' : ' title="需先进入该角色对话"'}><i class="fa-regular fa-images"></i>展示图库${inChat ? '' : '（对话中可用）'}</button>
+        <button type="button" data-more-act="native-edit"><i class="fa-solid fa-address-card"></i>打开原生完整编辑</button>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* 各标签页内容渲染                                                    */
+/* ------------------------------------------------------------------ */
+
+function section(title, body, { empty = '（未填写）' } = {}) {
+    const text = String(body ?? '').trim();
+    return `
+        <section class="st-d-section">
+            <h4 class="st-d-h">${esc(title)}</h4>
+            ${text ? `<div class="st-d-text">${esc(text)}</div>` : `<div class="st-d-empty">${esc(empty)}</div>`}
+        </section>`;
+}
+
+function renderStatsCard(ch) {
+    const st = getCharStats(ch.avatar);
+    const playText = formatPlayTime(st?.playSeconds) || '0分钟';
+    const totalText = formatWordCount(st?.totalChars) || '未统计';
+    const msgText = st?.msgCount ? `${st.msgCount} 条消息` : '—';
+    const hasWords = (st?.totalChars ?? 0) > 0;
+    const charPct = st?.charPct ?? 0;
+    const userPct = st?.userPct ?? 0;
+
+    return `
+        <div class="st-stats-box">
+            <div class="st-stats-head">
+                <span class="st-stats-title"><i class="fa-solid fa-chart-simple"></i> 游玩与字数统计</span>
+                <button type="button" class="st-d-link" data-act="recalc-stats"${statsComputing ? ' disabled' : ''}>
+                    <i class="fa-solid fa-rotate${statsComputing ? ' fa-spin' : ''}"></i>
+                    ${statsComputing ? '统计中…' : '扫描统计'}
+                </button>
+            </div>
+            <div class="st-stats-kpis">
+                <div class="st-kpi">
+                    <span class="st-kpi-val">${esc(playText)}</span>
+                    <span class="st-kpi-lab">累计游玩时长</span>
+                </div>
+                <div class="st-kpi">
+                    <span class="st-kpi-val">${esc(totalText)}</span>
+                    <span class="st-kpi-lab">聊天总字数</span>
+                </div>
+                <div class="st-kpi">
+                    <span class="st-kpi-val">${esc(msgText)}</span>
+                    <span class="st-kpi-lab">互动消息数</span>
+                </div>
+            </div>
+            ${
+                hasWords
+                    ? `
+            <div class="st-ratio">
+                <div class="st-ratio-bar" title="角色 ${charPct}% / 用户 ${userPct}%">
+                    <span class="st-ratio-char" style="width:${charPct}%"></span>
+                    <span class="st-ratio-user" style="width:${userPct}%"></span>
+                </div>
+                <div class="st-ratio-legend">
+                    <span><i class="st-r-dot is-char"></i>角色 ${charPct}%（${esc(formatWordCount(st.charChars) || '0字')}）</span>
+                    <span><i class="st-r-dot is-user"></i>用户 ${userPct}%（${esc(formatWordCount(st.userChars) || '0字')}）</span>
+                </div>
+            </div>`
+                    : `<div class="st-ratio-empty">点击右上角「扫描统计」或进入对话后，将自动汇总角色/用户消息字数与占比。</div>`
+            }
+        </div>`;
+}
+
+function tabChats(ch) {
+    const activeFile = String(ch.chat ?? '').replace(/\.jsonl$/i, '');
+    const st = getCharStats(ch.avatar);
+    const q = chatFilterQuery.trim().toLowerCase();
+    const filtered = q
+        ? cachedChats.filter(c => c.fileName.toLowerCase().includes(q) || c.preview.toLowerCase().includes(q))
+        : cachedChats;
+
+    let listHtml = '';
+    if (chatsLoading) {
+        listHtml = `<div class="st-d-empty st-chats-loading"><i class="fa-solid fa-spinner fa-spin"></i> 正在加载历史聊天与分支…</div>`;
+    } else if (filtered.length === 0) {
+        listHtml = `<div class="st-d-empty">${cachedChats.length === 0 ? '该角色还没有保存的聊天记录，点击下方「进入最新对话」自动新建。' : '没有匹配的聊天记录。'}</div>`;
+    } else {
+        listHtml = filtered
+            .map(item => {
+                const isLatest = item.fileName === activeFile;
+                const cStat = st?.chats?.[item.fileName];
+                const wordBadge = cStat?.totalChars ? `<span>${esc(formatWordCount(cStat.totalChars))}</span>` : '';
+                return `
+                    <button type="button" class="st-chat-item${isLatest ? ' is-active' : ''}" data-chat-file="${esc(item.fileName)}">
+                        <div class="st-chat-top">
+                            <span class="st-chat-name">
+                                ${item.isBranch ? '<i class="fa-solid fa-code-branch st-branch-ico" title="分支/检查点"></i>' : '<i class="fa-regular fa-comments st-chat-ico"></i>'}
+                                <span>${esc(item.fileName)}</span>
+                            </span>
+                            ${isLatest ? '<span class="st-chat-pill">默认最新</span>' : ''}
+                            ${item.isBranch ? '<span class="st-chat-pill is-branch">分支</span>' : ''}
+                        </div>
+                        ${item.preview ? `<div class="st-chat-preview">${esc(item.preview)}</div>` : ''}
+                        <div class="st-chat-meta">
+                            <span>${item.messageCount} 条消息</span>
+                            ${wordBadge}
+                            ${item.fileSize ? `<span>${esc(item.fileSize)}</span>` : ''}
+                            ${item.lastMes ? `<span class="st-chat-date">${esc(item.lastMes)}</span>` : ''}
+                        </div>
+                    </button>`;
+            })
+            .join('');
+    }
+
+    return `
+        ${renderStatsCard(ch)}
+        <section class="st-d-section st-chats-sec">
+            <div class="st-chats-head">
+                <h4 class="st-d-h">全部聊天记录 / 分支（${cachedChats.length}）</h4>
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="new-chat">
+                    <i class="fa-solid fa-plus"></i> 新开对话
+                </button>
+            </div>
+            ${
+                cachedChats.length > 3
+                    ? `<input type="search" class="st-chat-search" placeholder="筛选存档名或消息预览…" value="${esc(chatFilterQuery)}">`
+                    : ''
+            }
+            <div class="st-chat-list">${listHtml}</div>
+        </section>`;
+}
+
+function tabWorld(ch) {
+    const f = getField(ch);
+    const ctx = getCtx();
+    const isCurrent = isCurrentActiveChar();
+    const chatWorld = isCurrent ? String(ctx?.chatMetadata?.world_info ?? '') : '';
+    const allWorlds = getWorldNames();
+    const auxWorlds = getAuxWorlds(ch);
+    const availAux = allWorlds.filter(w => !auxWorlds.includes(w) && w !== f.world);
+
+    const bookEntries = Array.isArray(f.characterBook?.entries)
+        ? f.characterBook.entries.length
+        : f.characterBook?.entries && typeof f.characterBook.entries === 'object'
+          ? Object.keys(f.characterBook.entries).length
+          : 0;
+
+    const optionsHtml = selected =>
+        `<option value="">（未绑定）</option>` +
+        allWorlds
+            .map(w => `<option value="${esc(w)}"${w === selected ? ' selected' : ''}>${esc(w)}</option>`)
+            .join('');
+
+    return `
+        <div class="st-d-card">
+            <div class="st-d-card-head">
+                <div>
+                    <h4 class="st-d-card-t"><i class="fa-solid fa-globe"></i> 角色主世界书</h4>
+                    <p class="st-d-card-s">每当与此角色对话时自动激活的主世界书</p>
+                </div>
+                <div class="st-d-card-ops">
+                    ${f.world ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-open-world="${esc(f.world)}"><i class="fa-solid fa-book-open"></i> 打开编辑</button>` : ''}
+                    <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="new-primary-world"><i class="fa-solid fa-plus"></i> 新建并绑定</button>
+                </div>
+            </div>
+            <select class="st-d-select" data-bind="primary-world">
+                ${optionsHtml(f.world)}
+            </select>
+        </div>
+
+        <div class="st-d-card">
+            <div class="st-d-card-head">
+                <div>
+                    <h4 class="st-d-card-t"><i class="fa-solid fa-layer-group"></i> 附加世界书（Auxiliary）</h4>
+                    <p class="st-d-card-s">与主世界书同时生效的额外绑定世界书，可多选</p>
+                </div>
+            </div>
+            <div class="st-d-aux-chips">
+                ${
+                    auxWorlds.length === 0
+                        ? `<span class="st-d-empty-inline">暂未绑定附加世界书</span>`
+                        : auxWorlds
+                              .map(
+                                  w => `
+                        <span class="st-d-aux-chip">
+                            <button type="button" class="st-d-aux-open" data-open-world="${esc(w)}" title="打开世界书">${esc(w)}</button>
+                            <button type="button" class="st-d-aux-rm" data-rm-aux="${esc(w)}" title="移除绑定"><i class="fa-solid fa-xmark"></i></button>
+                        </span>`,
+                              )
+                              .join('')
+                }
+            </div>
+            ${
+                availAux.length > 0
+                    ? `<select class="st-d-select" data-bind="add-aux-world">
+                           <option value="">+ 选择并添加一本附加世界书…</option>
+                           ${availAux.map(w => `<option value="${esc(w)}">${esc(w)}</option>`).join('')}
+                       </select>`
+                    : ''
+            }
+        </div>
+
+        <div class="st-d-card">
+            <div class="st-d-card-head">
+                <div>
+                    <h4 class="st-d-card-t"><i class="fa-solid fa-passport"></i> 当前聊天世界书（Chat Lorebook）</h4>
+                    <p class="st-d-card-s">仅对当前这一条聊天存档生效的专属世界书</p>
+                </div>
+                ${
+                    isCurrent && chatWorld
+                        ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-open-world="${esc(chatWorld)}"><i class="fa-solid fa-book-open"></i> 打开编辑</button>`
+                        : ''
+                }
+            </div>
+            ${
+                isCurrent
+                    ? `<select class="st-d-select" data-bind="chat-world">${optionsHtml(chatWorld)}</select>`
+                    : `<div class="st-d-inline-note">
+                           <span>聊天世界书绑定在具体对话存档上。进入该角色对话后即可在此直接切换或解绑。</span>
+                           <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="enter-for-chat-world">进入最新对话</button>
+                       </div>`
+            }
+        </div>
+
+        <div class="st-d-card">
+            <div class="st-d-card-head">
+                <div>
+                    <h4 class="st-d-card-t"><i class="fa-solid fa-book-bookmark"></i> 角色卡内嵌世界书</h4>
+                    <p class="st-d-card-s">${bookEntries > 0 ? `内含「${esc(f.characterBook?.name || '未命名')}」· 共 ${bookEntries} 条设定` : '该角色卡未携带内嵌世界书'}</p>
+                </div>
+                ${
+                    bookEntries > 0
+                        ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="import-embed-lore"><i class="fa-solid fa-download"></i> 导入并绑定</button>`
+                        : ''
+                }
+            </div>
+        </div>`;
+}
+
+function tabPersonas(ch) {
+    const ctx = getCtx();
+    const pu = ctx?.powerUserSettings;
+    const personas = pu?.personas && typeof pu.personas === 'object' ? Object.entries(pu.personas) : [];
+    const descs = pu?.persona_descriptions ?? {};
+    const curUserAvatar = ctx?.userAvatar || '';
+
+    if (personas.length === 0) {
+        return `<div class="st-d-empty">尚未创建任何用户设定（Persona），可在酒馆「用户设定」模块中添加，或点右上角「更多操作 → 转换为用户设定」。</div>`;
+    }
+
+    const rows = personas
+        .map(([pid, name]) => {
+            const meta = descs[pid] ?? {};
+            const conns = Array.isArray(meta.connections) ? meta.connections : [];
+            const linked = conns.some(c => c?.type === 'character' && c?.id === ch.avatar);
+            const isCurrentUser = pid === curUserAvatar;
+            const title = meta.title ? ` · ${meta.title}` : '';
+            const desc = String(meta.description ?? '').trim();
+
+            return `
+                <div class="st-p-row${linked ? ' is-linked' : ''}">
+                    <img class="st-p-avatar" src="/User Avatars/${encodeURIComponent(pid)}" alt="" loading="lazy">
+                    <div class="st-p-info">
+                        <div class="st-p-name">
+                            <span>${esc(name)}${esc(title)}</span>
+                            ${isCurrentUser ? '<span class="st-chat-pill">当前使用</span>' : ''}
+                            ${linked ? '<span class="st-chat-pill is-branch">已关联此卡</span>' : ''}
+                        </div>
+                        ${desc ? `<div class="st-p-desc">${esc(desc)}</div>` : ''}
+                    </div>
+                    <div class="st-p-ops">
+                        <button type="button" class="st-btn ${linked ? 'st-btn-primary' : 'st-btn-ghost'} st-btn-xs" data-toggle-persona="${esc(pid)}">
+                            ${linked ? '取消关联' : '关联到此卡'}
+                        </button>
+                        ${
+                            !isCurrentUser
+                                ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-use-persona="${esc(pid)}">立即使用</button>`
+                                : ''
+                        }
+                    </div>
+                </div>`;
+        })
+        .join('');
+
+    return `
+        <section class="st-d-section">
+            <div class="st-chats-head">
+                <h4 class="st-d-h">关联用户设定（锁定角色后进入该角色将自动切换）</h4>
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="convert-to-persona">
+                    <i class="fa-solid fa-user-plus"></i> 转为新 Persona
+                </button>
+            </div>
+            <div class="st-p-list">${rows}</div>
+        </section>`;
+}
+
+function tabOverview(ch) {
+    const f = getField(ch);
+    return [
+        section('描述', f.description),
+        section('性格', f.personality),
+        section('场景', f.scenario),
+        section('系统提示', f.systemPrompt),
+    ].join('');
+}
+
+function tabGreetings(ch) {
+    const f = getField(ch);
+    const alt = f.greetings
+        .map(
+            (g, i) => `
+            <section class="st-d-section">
+                <h4 class="st-d-h">备选开场白 ${i + 1}</h4>
+                <div class="st-d-text">${esc(g)}</div>
+            </section>`,
+        )
+        .join('');
+    return `
+        <section class="st-d-section">
+            <h4 class="st-d-h">默认开场白</h4>
+            ${f.firstMes.trim() ? `<div class="st-d-text">${esc(f.firstMes)}</div>` : '<div class="st-d-empty">（未填写）</div>'}
+        </section>
+        ${alt}`;
+}
+
+function tabExample(ch) {
+    const f = getField(ch);
+    return section('示例对话', f.example, { empty: '（无示例对话）' });
+}
+
+function tabNotes(ch) {
+    const f = getField(ch);
+    return [
+        section('作者注释', f.notes, { empty: '（作者没有留下说明）' }),
+        section('后置提示', f.postHistory),
+    ].join('');
+}
+
+function renderBody() {
+    const ch = getChar();
+    if (!ch || !refs) return;
+
+    const map = {
+        chats: tabChats,
+        world: tabWorld,
+        personas: tabPersonas,
+        overview: tabOverview,
+        greetings: tabGreetings,
+        example: tabExample,
+        notes: tabNotes,
+    };
+
+    refs.body.innerHTML = (map[currentTab] ?? tabChats)(ch);
+
+    for (const btn of refs.tabs) {
+        btn.classList.toggle('is-active', btn.dataset.tab === currentTab);
+    }
+
+    const searchInput = refs.body.querySelector('.st-chat-search');
+    if (searchInput) {
+        searchInput.addEventListener('input', () => {
+            chatFilterQuery = searchInput.value;
+            renderBody();
+            const restored = refs.body.querySelector('.st-chat-search');
+            if (restored) {
+                restored.focus();
+                restored.setSelectionRange(restored.value.length, restored.value.length);
+            }
+        });
+    }
+}
+
+function renderHead() {
+    const ctx = getCtx();
+    const ch = getChar();
+    if (!ch || !refs) return;
+
+    const f = getField(ch, ctx);
+    const fav = isFav(ch);
+    const sub = [f.creator ? `作者 ${f.creator}` : '', f.version ? `v${f.version}` : '', relTime(ch.date_last_chat)]
+        .filter(Boolean)
+        .join(' · ');
+
+    refs.cover.innerHTML = `<img src="${esc(coverUrl(ch))}" alt="">`;
+    refs.title.textContent = f.name;
+    refs.sub.textContent = sub || '未开始阅读';
+
+    const mappedTagIds = new Set(Array.isArray(ctx?.tagMap?.[ch.avatar]) ? ctx.tagMap[ch.avatar] : []);
+    const tagPillsHtml = f.tags
+        .map(t => {
+            const removable = mappedTagIds.has(t.id);
+            return `<span class="st-d-tag"${t.color ? ` style="border-color:${esc(t.color)}"` : ''}>
+                ${t.color ? `<i class="st-d-tag-dot" style="background:${esc(t.color)}"></i>` : ''}
+                <span>${esc(t.name)}</span>
+                ${
+                    removable
+                        ? `<button type="button" class="st-d-tag-rm" data-rm-tag-id="${esc(t.id)}" title="移除标签"><i class="fa-solid fa-xmark"></i></button>`
+                        : ''
+                }
+            </span>`;
+        })
+        .join('');
+
+    refs.tags.innerHTML = `${tagPillsHtml}<button type="button" class="st-d-tag-add" data-head-act="tags"><i class="fa-solid fa-plus"></i> 标签</button>`;
+
+    refs.favBtn.classList.toggle('is-fav', fav);
+    refs.favBtn.title = fav ? '取消收藏' : '加入收藏';
+    refs.favBtn.innerHTML = `<i class="${fav ? 'fa-solid' : 'fa-regular'} fa-star"></i><span>${fav ? '已收藏' : '收藏'}</span>`;
+
+    const hasWorld = Boolean(f.world || (isCurrentActiveChar() && ctx?.chatMetadata?.world_info));
+    refs.worldBtn.classList.toggle('is-bound', hasWorld);
+
+    const onShelf = document.body.classList.contains('st-shelf-open');
+    refs.openBtn.textContent = onShelf ? '进入最新对话' : '返回阅读';
+}
+
+/* ------------------------------------------------------------------ */
+/* 异步数据加载                                                        */
+/* ------------------------------------------------------------------ */
+
+async function loadChatsForCurrent(ch) {
+    const targetAvatar = ch.avatar;
+    chatsLoading = true;
+    cachedChats = [];
+    renderBody();
+
+    try {
+        const list = await fetchCharacterChats(ch);
+        if (getChar()?.avatar !== targetAvatar) return;
+        cachedChats = list;
+    } catch {
+        cachedChats = [];
+    } finally {
+        chatsLoading = false;
+        if (currentIdx !== null && currentTab === 'chats') renderBody();
+    }
+
+    const st = getCharStats(targetAvatar);
+    if ((!st || st.totalChars === 0) && cachedChats.length > 0 && !statsComputing) {
+        await triggerStatsCompute(ch);
+    }
+}
+
+async function triggerStatsCompute(ch) {
+    if (statsComputing || !ch) return;
+    statsComputing = true;
+    if (currentTab === 'chats') renderBody();
+    try {
+        await computeChatWordStats(ch, cachedChats.length ? cachedChats : null);
+    } finally {
+        statsComputing = false;
+        if (currentIdx !== null && currentTab === 'chats') renderBody();
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 公开 API                                                            */
+/* ------------------------------------------------------------------ */
+
+export async function open(idx, { tab = 'chats' } = {}) {
+    if (!refs) return;
+    const n = Number(idx);
+    const ch = getCtx()?.characters?.[n];
+    if (!Number.isFinite(n) || !ch) return;
+
+    currentIdx = n;
+    currentTab = tab;
+    chatFilterQuery = '';
+    tagSearchQuery = '';
+    deleteConfirmOpen = false;
+    deleteBusy = false;
+    setPopover(null);
+    renderDeleteOverlay();
+
+    root.classList.add('is-open');
+    root.setAttribute('aria-hidden', 'false');
+    renderHead();
+    renderBody();
+
+    // 静默预载 world-info 模块，让世界书绑定与删除检测拥有最新书目列表
+    getWiMod()
+        .then(() => {
+            if (currentIdx === n && (currentTab === 'world' || deleteConfirmOpen)) {
+                renderBody();
+                renderDeleteOverlay();
+            }
+        })
+        .catch(() => {});
+
+    void loadChatsForCurrent(ch);
+}
+
+export function openCurrent(opts = {}) {
+    const idx = Number(getCtx()?.characterId);
+    if (Number.isFinite(idx) && getCtx()?.characters?.[idx]) {
+        void open(idx, opts);
+    }
+}
+
+export function close() {
+    if (!root) return;
+    setPopover(null);
+    deleteConfirmOpen = false;
+    deleteBusy = false;
+    renderDeleteOverlay();
+    root.classList.remove('is-open');
+    root.setAttribute('aria-hidden', 'true');
+    currentIdx = null;
+}
+
+export function isOpen() {
+    return !!root?.classList.contains('is-open');
+}
+
+/* ------------------------------------------------------------------ */
+/* 挂载与事件绑定                                                      */
+/* ------------------------------------------------------------------ */
+
+export function mount({
+    onOpenChat: openChat,
+    onNewChat: newChat,
+    onOpenWorldInfo: openWI,
+    onOpenNativeChars: openNative,
+    onChanged: changed,
+} = {}) {
+    if (root || document.getElementById(DETAIL_ID)) return;
+
+    onOpenChat = openChat ?? null;
+    onNewChat = newChat ?? null;
+    onOpenWorldInfo = openWI ?? null;
+    onOpenNativeChars = openNative ?? null;
+    onChanged = changed ?? null;
+
+    root = document.createElement('div');
+    root.id = DETAIL_ID;
+    root.setAttribute('aria-hidden', 'true');
+    root.innerHTML = `
+        <div class="st-d-veil"></div>
+        <div class="st-d-modal" role="dialog" aria-label="角色卡详情与管理">
+            <header class="st-d-head">
+                <div class="st-d-head-main">
+                    <div class="st-d-cover"></div>
+                    <div class="st-d-id">
+                        <div class="st-d-title-row">
+                            <h3 class="st-d-name"></h3>
+                            <button type="button" class="st-icon-btn st-d-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <div class="st-d-sub"></div>
+                        <div class="st-d-tags-wrap">
+                            <div class="st-d-tags"></div>
+                            <div class="st-d-pop st-d-tag-pop" hidden></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="st-d-actions">
+                    <button type="button" class="st-d-act-btn st-d-fav-btn" data-head-act="fav" title="收藏角色卡">
+                        <i class="fa-regular fa-star"></i><span>收藏</span>
+                    </button>
+                    <button type="button" class="st-d-act-btn st-d-world-btn" data-head-act="world-tab" title="世界书与聊天世界书绑定">
+                        <i class="fa-solid fa-globe"></i><span>世界书</span>
+                    </button>
+                    <div class="st-d-pop-wrap">
+                        <button type="button" class="st-d-act-btn" data-head-act="export" title="导出角色卡">
+                            <i class="fa-solid fa-file-export"></i><span>导出</span><i class="fa-solid fa-chevron-down st-d-caret"></i>
+                        </button>
+                        <div class="st-d-pop st-d-export-pop" hidden>
+                            <button type="button" data-export-fmt="png"><i class="fa-regular fa-image"></i>导出为 PNG 角色卡</button>
+                            <button type="button" data-export-fmt="json"><i class="fa-solid fa-file-code"></i>导出为 JSON 角色卡</button>
+                        </div>
+                    </div>
+                    <button type="button" class="st-d-act-btn" data-head-act="duplicate" title="复制角色卡">
+                        <i class="fa-regular fa-clone"></i><span>复制</span>
+                    </button>
+                    <div class="st-d-pop-wrap">
+                        <button type="button" class="st-d-act-btn" data-head-act="more" title="更多原生角色操作">
+                            <i class="fa-solid fa-ellipsis"></i><span>更多</span><i class="fa-solid fa-chevron-down st-d-caret"></i>
+                        </button>
+                        <div class="st-d-pop st-d-more-pop" hidden></div>
+                    </div>
+                    <button type="button" class="st-d-act-btn is-danger" data-head-act="delete" title="删除角色卡（可附带删除世界书与聊天记录）">
+                        <i class="fa-solid fa-trash-can"></i><span>删除</span>
+                    </button>
+                </div>
+            </header>
+
+            <nav class="st-d-tabs">
+                ${TABS.map(t => `<button type="button" class="st-d-tab" data-tab="${t.id}">${t.label}</button>`).join('')}
+            </nav>
+
+            <div class="st-d-body"></div>
+
+            <footer class="st-d-foot">
+                <button type="button" class="st-btn st-btn-ghost" data-act="close">关闭</button>
+                <button type="button" class="st-btn st-btn-primary" data-act="open-chat">进入最新对话</button>
+            </footer>
+
+            <div class="st-del-overlay" hidden></div>
+        </div>`;
+
+    document.body.appendChild(root);
+
+    refs = {
+        modal: root.querySelector('.st-d-modal'),
+        body: root.querySelector('.st-d-body'),
+        cover: root.querySelector('.st-d-cover'),
+        title: root.querySelector('.st-d-name'),
+        sub: root.querySelector('.st-d-sub'),
+        tags: root.querySelector('.st-d-tags'),
+        favBtn: root.querySelector('.st-d-fav-btn'),
+        worldBtn: root.querySelector('.st-d-world-btn'),
+        tagPop: root.querySelector('.st-d-tag-pop'),
+        exportPop: root.querySelector('.st-d-export-pop'),
+        morePop: root.querySelector('.st-d-more-pop'),
+        tabs: [...root.querySelectorAll('.st-d-tab')],
+        openBtn: root.querySelector('[data-act="open-chat"]'),
+        delOverlay: root.querySelector('.st-del-overlay'),
+    };
+
+    root.querySelector('.st-d-veil').addEventListener('click', close);
+    root.querySelector('.st-d-close').addEventListener('click', close);
+    root.querySelector('[data-act="close"]').addEventListener('click', close);
+    refs.openBtn.addEventListener('click', () => {
+        const idx = currentIdx;
+        close();
+        if (idx !== null && document.body.classList.contains('st-shelf-open')) {
+            onOpenChat?.(idx, null);
+        }
+    });
+
+    /* 点击弹窗内非 popover 区域关闭展开的菜单 */
+    refs.modal.addEventListener('click', event => {
+        if (!openPopover) return;
+        if (event.target.closest('.st-d-pop, [data-head-act="tags"], [data-head-act="export"], [data-head-act="more"]')) {
+            return;
+        }
+        setPopover(null);
+    });
+
+    /* 头部快捷按钮与标签操作 */
+    root.querySelector('.st-d-head').addEventListener('click', event => {
+        const rmTag = event.target.closest('[data-rm-tag-id]');
+        if (rmTag) {
+            event.stopPropagation();
+            const tagObj = (getCtx()?.tags ?? []).find(t => t?.id === rmTag.dataset.rmTagId);
+            if (tagObj) void toggleTagOnChar(tagObj, true);
+            return;
+        }
+
+        const headAct = event.target.closest('[data-head-act]')?.dataset.headAct;
+        if (headAct === 'fav') return void toggleFavorite();
+        if (headAct === 'world-tab') {
+            setPopover(null);
+            currentTab = 'world';
+            renderBody();
+            return;
+        }
+        if (headAct === 'duplicate') {
+            setPopover(null);
+            return void duplicateCurrentChar();
+        }
+        if (headAct === 'delete') {
+            setPopover(null);
+            deleteConfirmOpen = true;
+            getWiMod()
+                .then(() => renderDeleteOverlay())
+                .catch(() => renderDeleteOverlay());
+            return;
+        }
+        if (headAct === 'tags' || headAct === 'export' || headAct === 'more') {
+            event.stopPropagation();
+            setPopover(openPopover === headAct ? null : headAct);
+        }
+    });
+
+    /* 标签 Popover 交互 */
+    refs.tagPop.addEventListener('click', event => {
+        const createBtn = event.target.closest('[data-create-tag]');
+        if (createBtn) {
+            void createAndAttachTag(createBtn.dataset.createTag);
+            return;
+        }
+        const item = event.target.closest('[data-toggle-tag-id]');
+        if (item) {
+            const ctx = getCtx();
+            const ch = getChar();
+            const tagObj = (ctx?.tags ?? []).find(t => t?.id === item.dataset.toggleTagId);
+            const attached = Boolean(ctx?.tagMap?.[ch?.avatar]?.includes(item.dataset.toggleTagId));
+            if (tagObj) void toggleTagOnChar(tagObj, attached);
+        }
+    });
+
+    /* 导出 Popover */
+    refs.exportPop.addEventListener('click', event => {
+        const btn = event.target.closest('[data-export-fmt]');
+        if (btn) void exportCharacterFile(btn.dataset.exportFmt);
+    });
+
+    /* 更多操作 Popover */
+    refs.morePop.addEventListener('click', event => {
+        const act = event.target.closest('[data-more-act]')?.dataset.moreAct;
+        if (!act) return;
+        if (act === 'world-tab') {
+            setPopover(null);
+            currentTab = 'world';
+            renderBody();
+        } else if (act === 'personas-tab') {
+            setPopover(null);
+            currentTab = 'personas';
+            renderBody();
+        } else if (act === 'rename') {
+            void renameCurrentChar();
+        } else if (act === 'duplicate') {
+            setPopover(null);
+            void duplicateCurrentChar();
+        } else if (act === 'replace-file') {
+            void replaceCharWithFile();
+        } else if (act === 'replace-url') {
+            void replaceCharWithUrl();
+        } else if (act === 'convert-persona') {
+            void convertToPersona();
+        } else if (act === 'import-tags') {
+            void importEmbeddedTags();
+        } else if (act === 'import-lore') {
+            void importEmbeddedLore();
+        } else if (act === 'assistant') {
+            void toggleWelcomeAssistant();
+        } else if (act === 'source') {
+            const url = getCharSourceUrl(getChar());
+            setPopover(null);
+            if (url) window.open(url, '_blank', 'noopener');
+        } else if (act === 'overrides' || act === 'gallery' || act === 'native-edit') {
+            void openNativeCharAction(act);
+        }
+    });
+
+    /* 确认删除弹窗事件 */
+    refs.delOverlay.addEventListener('change', event => {
+        if (event.target.matches('input[type="checkbox"]')) {
+            updateDeleteSummaryUI();
+        }
+    });
+
+    refs.delOverlay.addEventListener('click', event => {
+        if (event.target === refs.delOverlay && !deleteBusy) {
+            deleteConfirmOpen = false;
+            renderDeleteOverlay();
+            return;
+        }
+        const act = event.target.closest('[data-del-act]')?.dataset.delAct;
+        if (act === 'cancel' && !deleteBusy) {
+            deleteConfirmOpen = false;
+            renderDeleteOverlay();
+        } else if (act === 'confirm') {
+            void executeDeleteCharacter();
+        }
+    });
+
+    for (const btn of refs.tabs) {
+        btn.addEventListener('click', () => {
+            currentTab = btn.dataset.tab;
+            renderBody();
+        });
+    }
+
+    /* 主体区域事件委托 */
+    refs.body.addEventListener('click', event => {
+        const chatBtn = event.target.closest('[data-chat-file]');
+        if (chatBtn && currentIdx !== null) {
+            const idx = currentIdx;
+            const fileName = chatBtn.dataset.chatFile;
+            close();
+            onOpenChat?.(idx, fileName);
+            return;
+        }
+
+        const worldBtn = event.target.closest('[data-open-world]');
+        if (worldBtn) {
+            const name = worldBtn.dataset.openWorld;
+            close();
+            onOpenWorldInfo?.(name);
+            return;
+        }
+
+        const rmAux = event.target.closest('[data-rm-aux]');
+        if (rmAux) {
+            const ch = getChar();
+            if (ch) {
+                const next = getAuxWorlds(ch).filter(w => w !== rmAux.dataset.rmAux);
+                void updateAuxWorldList(next);
+            }
+            return;
+        }
+
+        const togglePersona = event.target.closest('[data-toggle-persona]');
+        if (togglePersona) {
+            void togglePersonaConnection(togglePersona.dataset.togglePersona);
+            return;
+        }
+
+        const usePersona = event.target.closest('[data-use-persona]');
+        if (usePersona) {
+            void applyPersonaNow(usePersona.dataset.usePersona);
+            return;
+        }
+
+        const act = event.target.closest('[data-act]')?.dataset.act;
+        if (act === 'recalc-stats' && currentIdx !== null) {
+            const ch = getChar();
+            if (ch) void triggerStatsCompute(ch);
+        } else if (act === 'new-chat' && currentIdx !== null) {
+            const idx = currentIdx;
+            close();
+            onNewChat?.(idx);
+        } else if (act === 'new-primary-world') {
+            void createAndBindPrimaryWorld();
+        } else if (act === 'import-embed-lore') {
+            void importEmbeddedLore();
+        } else if (act === 'enter-for-chat-world' && currentIdx !== null) {
+            const idx = currentIdx;
+            close();
+            onOpenChat?.(idx, null);
+        } else if (act === 'convert-to-persona') {
+            void convertToPersona();
+        }
+    });
+
+    /* 下拉框绑定（主世界书 / 附加世界书 / 当前聊天世界书） */
+    refs.body.addEventListener('change', event => {
+        const sel = event.target.closest('[data-bind]');
+        if (!sel) return;
+        const kind = sel.dataset.bind;
+        if (kind === 'primary-world') {
+            void setPrimaryWorld(sel.value);
+        } else if (kind === 'add-aux-world') {
+            const val = sel.value;
+            const ch = getChar();
+            if (val && ch) {
+                const cur = getAuxWorlds(ch);
+                if (!cur.includes(val)) void updateAuxWorldList([...cur, val]);
+            }
+        } else if (kind === 'chat-world') {
+            void setChatWorld(sel.value);
+        }
+    });
+}
+
+export function unmount() {
+    root?.remove();
+    root = null;
+    refs = null;
+    currentIdx = null;
+    cachedChats = [];
+}

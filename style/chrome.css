@@ -1,0 +1,748 @@
+/* ------------------------------------------------------------------
+ * 双层页面外壳（Chrome v2.2）
+ *   - 首页（body.st-shelf-open）：桌面端最左导航栏 #st-rail / 手机端底部固定导航栏
+ *   - 阅读次页：紧贴 #sheld 左上与右下外沿的磁吸控件 #st-read-left / #st-read-right
+ *   - 手机/窄屏阅读页：可贴边收起为半透明渐隐耳标，并带首次引导提示
+ * ------------------------------------------------------------------ */
+
+body.st-modern {
+    --topBarBlockSize: 0px;
+}
+
+body.st-modern #top-bar {
+    display: none !important;
+}
+
+/* ==================================================================
+ * 一、首页主导航栏（#st-rail：桌面左栏 / 手机底栏）
+ * ================================================================== */
+
+body.st-modern #st-rail {
+    position: fixed;
+    left: 0;
+    top: var(--st-topbar-h);
+    bottom: 0;
+    width: var(--st-rail-w);
+    z-index: 3015;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    padding: 10px 0 12px;
+    background: var(--sh-bg-rail);
+    border-right: 1px solid var(--sh-line);
+    color: var(--sh-fg);
+    font-family: var(--st-font);
+    text-shadow: none;
+    box-sizing: border-box;
+    user-select: none;
+}
+
+body.st-modern.st-shelf-open #st-rail {
+    display: flex;
+}
+
+body.st-modern #st-rail .st-rail-head {
+    flex: 0 0 auto;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+body.st-modern #st-rail .st-rail-sep {
+    flex: 0 0 auto;
+    width: 30px;
+    height: 1px;
+    margin: 8px 0;
+    background: var(--sh-line);
+}
+
+body.st-modern #st-rail .st-rail-drawers {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none;
+}
+
+body.st-modern #st-rail .st-rail-drawers::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+}
+
+body.st-modern #st-rail .st-rail-tail {
+    flex: 0 0 auto;
+    width: 100%;
+    padding-top: 8px;
+    margin-top: 6px;
+    border-top: 1px solid var(--sh-line);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+body.st-modern #st-rail .st-rail-item {
+    position: relative;
+    width: 50px;
+    padding: 8px 0 7px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border: 0;
+    border-radius: var(--st-r-md);
+    background: transparent;
+    color: var(--sh-fg2);
+    font-family: inherit;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+body.st-modern #st-rail .st-rail-item i {
+    font-size: 18px;
+    line-height: 1;
+}
+
+body.st-modern #st-rail .st-rail-text {
+    font-size: 11px;
+    line-height: 1.1;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+body.st-modern #st-rail .st-rail-item:hover {
+    background: var(--sh-hover);
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-rail .st-rail-item.is-active {
+    background: var(--sh-bg-main);
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-rail .st-rail-item.is-active::before {
+    content: '';
+    position: absolute;
+    left: -7px;
+    top: 9px;
+    bottom: 9px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--sh-accent);
+}
+
+body.st-modern #st-rail #top-settings-holder {
+    position: static;
+    width: 100%;
+    height: auto;
+    max-height: none;
+    min-width: 0;
+    margin: 0;
+    padding: 2px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 4px;
+    overflow: visible;
+    background: transparent !important;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+body.st-modern #st-rail #top-settings-holder > .drawer {
+    position: static;
+    width: 100%;
+    display: flex;
+    flex-flow: column nowrap;
+    align-items: center;
+    justify-content: center;
+}
+
+body.st-modern #st-rail #top-settings-holder > .drawer > .drawer-toggle {
+    position: relative;
+    width: 100%;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+body.st-modern #st-rail #top-settings-holder .drawer-icon {
+    position: relative;
+    width: 42px;
+    height: 38px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    margin: 0;
+    border-radius: var(--st-r-md);
+    font-size: 16px;
+    line-height: 1;
+    color: var(--sh-fg2);
+    opacity: 0.82;
+    background: transparent;
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+body.st-modern #st-rail #top-settings-holder .drawer-icon:hover {
+    background: var(--sh-hover);
+    color: var(--sh-fg);
+    opacity: 1;
+}
+
+body.st-modern #st-rail #top-settings-holder .drawer-icon.openIcon {
+    background: var(--sh-bg-main);
+    color: var(--sh-accent-fg);
+    opacity: 1;
+}
+
+body.st-modern #st-rail #top-settings-holder .drawer-toggle:has(.drawer-icon.openIcon)::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--sh-accent);
+}
+
+/* ---------- 手机端首页底部导航栏（<= 768px） ---------- */
+
+@media (max-width: 768px) {
+    body.st-modern #st-rail {
+        left: 0;
+        right: 0;
+        top: auto;
+        bottom: 0;
+        width: 100%;
+        height: 58px;
+        flex-direction: row;
+        align-items: center;
+        padding: 0 6px;
+        border-right: 0;
+        border-top: 1px solid var(--sh-line-strong);
+        box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.14);
+    }
+
+    body.st-modern #st-rail .st-rail-head {
+        width: auto;
+        flex-direction: row;
+        padding-right: 4px;
+    }
+
+    body.st-modern #st-rail .st-rail-sep {
+        width: 1px;
+        height: 28px;
+        margin: 0 4px;
+    }
+
+    body.st-modern #st-rail .st-rail-drawers {
+        width: auto;
+        min-width: 0;
+        height: 100%;
+        flex-direction: row;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 0 2px;
+    }
+
+    body.st-modern #st-rail .st-rail-tail {
+        width: auto;
+        padding-top: 0;
+        margin-top: 0;
+        padding-left: 4px;
+        margin-left: 4px;
+        border-top: 0;
+        border-left: 1px solid var(--sh-line);
+        flex-direction: row;
+    }
+
+    body.st-modern #st-rail .st-rail-item {
+        width: 52px;
+        height: 46px;
+        padding: 4px 2px;
+        gap: 3px;
+    }
+
+    body.st-modern #st-rail .st-rail-item i {
+        font-size: 16px;
+    }
+
+    body.st-modern #st-rail .st-rail-text {
+        font-size: 10.5px;
+    }
+
+    body.st-modern #st-rail .st-rail-item.is-active::before {
+        left: 10px;
+        right: 10px;
+        top: -6px;
+        bottom: auto;
+        width: auto;
+        height: 3px;
+        border-radius: 0 0 3px 3px;
+    }
+
+    body.st-modern #st-rail #top-settings-holder {
+        width: auto;
+        flex-direction: row;
+        gap: 2px;
+        padding: 0;
+    }
+
+    body.st-modern #st-rail #top-settings-holder > .drawer {
+        width: auto;
+        flex: 0 0 auto;
+    }
+
+    body.st-modern #st-rail #top-settings-holder > .drawer > .drawer-toggle {
+        width: 44px;
+        height: 46px;
+    }
+
+    body.st-modern #st-rail #top-settings-holder .drawer-icon {
+        width: 40px;
+        height: 40px;
+        font-size: 15.5px;
+    }
+
+    body.st-modern #st-rail #top-settings-holder .drawer-toggle:has(.drawer-icon.openIcon)::before {
+        left: 8px;
+        right: 8px;
+        top: -6px;
+        bottom: auto;
+        width: auto;
+        height: 3px;
+        border-radius: 0 0 3px 3px;
+    }
+}
+
+/* ==================================================================
+ * 二、阅读页紧贴书页左上 & 右下控件（颜色严格绑定 --rd-* 自定义 CSS 主题色）
+ * ================================================================== */
+
+body.st-modern #st-read-left {
+    position: fixed;
+    top: 12px;
+    left: var(--st-read-left-x, 12px);
+    z-index: 3006;
+    display: flex;
+    align-items: flex-start;
+    color: var(--rd-fg);
+    font-family: var(--st-font);
+    text-shadow: none;
+    user-select: none;
+}
+
+body.st-modern.st-shelf-open #st-read-left,
+body.st-modern.st-shelf-open #st-read-right,
+body.st-modern.st-shelf-open #st-read-hint {
+    display: none !important;
+}
+
+body.st-modern #st-read-left .st-rl-panel {
+    width: 54px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    background: var(--rd-surface);
+    border: 1px solid var(--rd-border);
+    border-radius: var(--st-r-md);
+    overflow: hidden;
+    box-sizing: border-box;
+    box-shadow: var(--rd-shadow);
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+
+body.st-modern #st-read-left .st-rl-btn {
+    width: 100%;
+    padding: 9px 4px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border: 0;
+    border-bottom: 1px solid var(--rd-border);
+    background: transparent;
+    color: var(--rd-fg-muted);
+    font-family: inherit;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+body.st-modern #st-read-left .st-rl-btn:last-child {
+    border-bottom: 0;
+}
+
+body.st-modern #st-read-left .st-rl-btn i {
+    font-size: 13px;
+    line-height: 1;
+}
+
+body.st-modern #st-read-left .st-rl-btn span {
+    font-size: 10.5px;
+    line-height: 1.1;
+    font-weight: 500;
+}
+
+body.st-modern #st-read-left .st-rl-btn:hover {
+    background: var(--rd-hover);
+    color: var(--rd-fg);
+}
+
+/* 桌面宽屏不显示折叠按钮与贴边耳标 */
+body.st-modern #st-read-left .st-rl-collapse,
+body.st-modern #st-read-right .st-rr-collapse,
+body.st-modern .st-edge-tab {
+    display: none;
+}
+
+body.st-modern #st-read-right {
+    position: fixed;
+    bottom: 14px;
+    left: var(--st-read-right-x, calc(100vw - 56px));
+    z-index: 3006;
+    display: flex;
+    align-items: flex-end;
+    color: var(--rd-fg);
+    font-family: var(--st-font);
+    text-shadow: none;
+    user-select: none;
+}
+
+body.st-modern #st-read-right .st-rr-panel {
+    width: 42px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+
+body.st-modern #st-read-right .st-rr-drawers {
+    width: 100%;
+    max-height: calc(100dvh - 120px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    overflow-y: auto;
+    overflow-x: visible;
+    scrollbar-width: none;
+}
+
+body.st-modern #st-read-right .st-rr-drawers::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+}
+
+body.st-modern #st-read-right .st-rr-sep {
+    width: 22px;
+    height: 1px;
+    background: var(--rd-border);
+}
+
+body.st-modern #st-read-right #top-settings-holder {
+    position: static;
+    width: 100%;
+    height: auto;
+    max-height: none;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    overflow: visible;
+    background: transparent !important;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+body.st-modern #st-read-right #top-settings-holder > .drawer {
+    position: static;
+    width: 100%;
+    display: flex;
+    flex-flow: column nowrap;
+    align-items: center;
+    justify-content: center;
+}
+
+body.st-modern #st-read-right #top-settings-holder > .drawer > .drawer-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    cursor: pointer;
+}
+
+body.st-modern #st-read-right #top-settings-holder .drawer-icon,
+body.st-modern #st-read-right .st-rr-btn {
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    margin: 0;
+    border: 1px solid var(--rd-border);
+    border-radius: var(--st-r-pill);
+    background: var(--rd-surface);
+    color: var(--rd-fg-muted);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: var(--rd-shadow);
+    opacity: 0.88;
+    transition: opacity 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+body.st-modern #st-read-right #top-settings-holder .drawer-icon:hover,
+body.st-modern #st-read-right .st-rr-btn:hover {
+    opacity: 1;
+    background: var(--rd-hover);
+    color: var(--rd-fg);
+    transform: translateY(-1px);
+}
+
+body.st-modern #st-read-right #top-settings-holder .drawer-icon.openIcon,
+body.st-modern #st-read-right .st-rr-btn.is-active {
+    opacity: 1;
+    background: var(--rd-accent-bg);
+    border-color: var(--rd-accent-border);
+    color: var(--rd-accent);
+}
+
+/* ==================================================================
+ * 二-B、PC 窄屏与手机端统一贴边同步隐藏与渐隐耳标（body.st-read-edge-mode）
+ *   - 左侧耳标与左侧「收起」按钮同步控制左右两栏的显示与隐藏
+ * ================================================================== */
+
+body.st-modern.st-read-edge-mode #st-read-left {
+    left: 8px;
+    top: 14px;
+    z-index: 3008;
+}
+
+body.st-modern.st-read-edge-mode #st-read-right {
+    left: auto !important;
+    right: 8px !important;
+    bottom: 72px !important;
+    z-index: 3008;
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left .st-rl-panel {
+    width: 50px;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left .st-rl-collapse {
+    display: flex;
+    color: var(--rd-accent);
+}
+
+body.st-modern.st-read-edge-mode #st-read-right #top-settings-holder .drawer-icon,
+body.st-modern.st-read-edge-mode #st-read-right .st-rr-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 13px;
+}
+
+/* 同步收起态：左侧变为半透明贴边耳标，右侧同步平滑隐出屏幕外 */
+body.st-modern.st-read-edge-mode #st-read-left.is-collapsed {
+    left: 0;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-rl-panel {
+    display: none;
+}
+
+body.st-modern.st-read-edge-mode #st-read-right.is-collapsed {
+    transform: translateX(calc(100% + 18px));
+    opacity: 0;
+    pointer-events: none;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    width: 24px;
+    height: 60px;
+    padding: 0;
+    border: 1px solid var(--rd-border);
+    border-left: 0;
+    border-radius: 0 12px 12px 0;
+    background: var(--rd-surface);
+    color: var(--rd-fg);
+    font-size: 11px;
+    cursor: pointer;
+    box-shadow: var(--rd-shadow);
+    opacity: 0.78;
+    transition: opacity 600ms ease, width 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+body.st-modern.st-read-edge-mode .st-edge-bar {
+    width: 3px;
+    height: 20px;
+    border-radius: 3px;
+    background: var(--rd-accent);
+    opacity: 0.8;
+}
+
+/* 静置 2.5s 后逐渐透明，阅读正文零打扰 */
+body.st-modern.st-read-edge-mode #st-read-left.is-collapsed.is-idle .st-edge-tab-left {
+    opacity: 0.34;
+    width: 19px;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left:hover,
+body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left:active {
+    opacity: 1;
+    width: 28px;
+    background: var(--rd-hover);
+    border-color: var(--rd-accent-border);
+}
+
+/* 首次引导期间柔和呼吸脉冲，明确指示耳标所在位置 */
+@keyframes stEdgePulse {
+    0%, 100% {
+        box-shadow: 0 0 0 0 var(--rd-accent-bg), var(--rd-shadow);
+        opacity: 0.92;
+    }
+    50% {
+        box-shadow: 0 0 0 7px var(--rd-accent-bg), var(--rd-shadow);
+        opacity: 1;
+    }
+}
+
+body.st-modern.st-read-edge-mode #st-read-left.is-guided .st-edge-tab-left {
+    opacity: 0.96 !important;
+    width: 26px !important;
+    border-color: var(--rd-accent-border);
+    animation: stEdgePulse 1.5s ease-in-out 3;
+}
+
+/* 首次阅读引导浮条 */
+body.st-modern #st-read-hint {
+    position: fixed;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-14px);
+    z-index: 3008;
+    max-width: min(350px, calc(100vw - 72px));
+    padding: 8px 10px 8px 13px;
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--rd-accent-border);
+    background: var(--rd-surface);
+    color: var(--rd-fg);
+    font-family: var(--st-font);
+    font-size: 12px;
+    line-height: 1.4;
+    box-shadow: var(--rd-shadow);
+    display: none;
+    align-items: center;
+    gap: 8px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 220ms ease, transform 220ms ease;
+}
+
+body.st-modern #st-read-hint.is-show {
+    display: flex;
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+    pointer-events: auto;
+}
+
+body.st-modern #st-read-hint > i {
+    color: var(--rd-accent);
+    font-size: 13px;
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-read-hint .st-read-hint-ok {
+    flex: 0 0 auto;
+    height: 24px;
+    padding: 0 10px;
+    border: 1px solid var(--rd-accent-border);
+    border-radius: var(--st-r-pill);
+    background: var(--rd-accent-bg);
+    color: var(--rd-accent);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+/* ==================================================================
+ * 三、扩展管理面板卡片（与竖向 flex 容器兼容）
+ * ================================================================== */
+
+body.st-modern .st-modern-card {
+    flex: 0 0 auto;
+    align-self: stretch;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: var(--st-r-md);
+}
+
+body.st-modern .st-modern-card-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+body.st-modern .st-modern-card-title {
+    font-weight: 600;
+}
+
+body.st-modern .st-modern-card-ver {
+    font-size: 11px;
+    opacity: 0.6;
+}
+
+body.st-modern .st-modern-card-desc {
+    margin: 0 0 10px;
+    font-size: 12.5px;
+    line-height: 1.6;
+    opacity: 0.8;
+}
+
+body.st-modern .st-modern-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+body.st-modern .st-modern-card-actions .menu_button {
+    flex: 1 1 auto;
+    justify-content: center;
+    white-space: nowrap;
+    min-width: 88px;
+}
