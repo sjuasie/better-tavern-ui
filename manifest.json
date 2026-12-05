@@ -1,12 +1,12 @@
 {
     "display_name": "BetterTavern UI",
-    "loading_order": 100,
+    "loading_order": 1,
     "requires": [],
     "optional": [],
     "js": "index.js",
     "css": "",
     "author": "ASH",
-    "version": "0.3",
+    "version": "0.4",
     "homePage": "",
     "hooks": {
         "activate": "activate",

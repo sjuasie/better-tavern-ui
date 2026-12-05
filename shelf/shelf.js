@@ -21,10 +21,15 @@ import {
     onStatsChange,
 } from './stats.js';
 import * as detail from './detail.js';
+import { pruneDeletedBooksFromGroups } from './sync-store.js';
 import { setChromeMode, closeActiveWorkspace } from '../ui/chrome.js';
 
 const SHELF_ID = 'st-shelf';
 const TAG_MGR_ID = 'st-tag-manager';
+const BATCH_TAG_ID = 'st-batch-tag-modal';
+const BATCH_DEL_ID = 'st-batch-del-modal';
+const LONG_PRESS_MS = 420;
+const LONG_PRESS_MOVE_TOL = 8;
 const TAG_COLORS = [
     '#4f8cff',
     '#34c38f',
@@ -64,6 +69,8 @@ const state = {
     mounted: false,
     els: null,
     tagMgrEl: null,
+    batchTagEl: null,
+    batchDelEl: null,
     filter: 'all', // all | fav | recent | tag
     tag: null,
     query: '',
@@ -71,11 +78,28 @@ const state = {
     randomRanks: new Map(),
     openMenu: null, // 'sort' | 'import' | 'width' | null
     enteringRead: false,
-    draggingCharIdx: null,
+    draggingCharAvatars: [],
+    draggingTagIds: [],
+    charSelectMode: false,
+    selectedCharAvatars: new Set(),
+    lastSelectedCharAvatar: null,
+    suppressCardClickUntil: 0,
+    tagSelectMode: false,
+    selectedTagIds: new Set(),
+    lastSelectedTagId: null,
+    tagBatchColorOpen: false,
+    suppressTagClickUntil: 0,
     tagMgrOpen: false,
     tagMgrQuery: '',
     tagMgrSelected: new Set(),
     tagMgrColorId: null,
+    batchTagOpen: false,
+    batchTagQuery: '',
+    batchTagChanges: new Map(), // tagId -> 'add' | 'remove'
+    batchDelOpen: false,
+    batchDelBusy: false,
+    batchDelAvatars: [],
+    batchDelWorlds: [],
     onSkinCycle: null,
     onOpenWorldInfo: null,
     onOpenBatchImport: null,
@@ -321,6 +345,36 @@ function renderTopbar() {
 /* 左侧书架分组列                                                      */
 /* ------------------------------------------------------------------ */
 
+function getSelectedCharacters() {
+    const list = getCharacters();
+    const validAvatars = new Set();
+    const out = [];
+    for (const ch of list) {
+        if (!ch?.avatar) continue;
+        validAvatars.add(ch.avatar);
+        if (state.selectedCharAvatars.has(ch.avatar)) out.push(ch);
+    }
+    for (const av of [...state.selectedCharAvatars]) {
+        if (!validAvatars.has(av)) state.selectedCharAvatars.delete(av);
+    }
+    return out;
+}
+
+function getSelectedTagObjects() {
+    const tags = Array.isArray(getCtx()?.tags) ? getCtx().tags : [];
+    const validIds = new Set();
+    const out = [];
+    for (const t of tags) {
+        if (!t?.id) continue;
+        validIds.add(t.id);
+        if (state.selectedTagIds.has(t.id)) out.push(t);
+    }
+    for (const id of [...state.selectedTagIds]) {
+        if (!validIds.has(id)) state.selectedTagIds.delete(id);
+    }
+    return out;
+}
+
 function renderSidebar() {
     const els = state.els;
     if (!els) return;
@@ -330,6 +384,13 @@ function renderSidebar() {
     const favCount = list.filter(isFav).length;
     const recentCount = list.filter(ch => Number(ch?.date_last_chat) > 0).length;
     const tagList = collectShelfTags(list, ctx);
+    getSelectedTagObjects(); // 清理已失效标签 ID
+
+    els.shelf.classList.toggle('is-tag-selecting', state.tagSelectMode);
+
+    const dragCharCount = state.draggingCharAvatars.length;
+    const favDropText = dragCharCount > 1 ? `+ 收藏 ${dragCharCount} 张` : '+ 收藏';
+    const tagDropText = dragCharCount > 1 ? `+ 打标 ${dragCharCount} 张` : '+ 添加';
 
     let html = `
         <div class="st-col-group">
@@ -340,7 +401,7 @@ function renderSidebar() {
             <button type="button" class="st-shelf-item${state.filter === 'fav' ? ' is-active' : ''}" data-filter="fav" data-drop-fav="1">
                 <i class="fa-solid fa-star st-shelf-item-ico is-star"></i>
                 <span class="st-shelf-item-name">我的收藏</span>
-                <span class="st-shelf-drop-badge">+ 收藏</span>
+                <span class="st-shelf-drop-badge">${favDropText}</span>
                 <span class="st-shelf-item-count">${favCount}</span>
             </button>
             <button type="button" class="st-shelf-item${state.filter === 'recent' ? ' is-active' : ''}" data-filter="recent">
@@ -353,19 +414,32 @@ function renderSidebar() {
     html += `
         <div class="st-col-tags-zone">
             <div class="st-col-label-row">
-                <span class="st-col-label">标签分类</span>
-                <span class="st-drag-tag-tip"><i class="fa-solid fa-tags"></i> 拖到此处打标</span>
-            </div>`;
+                <span class="st-col-label">${state.tagSelectMode ? `已选 ${state.selectedTagIds.size}` : '标签'}</span>
+                <div class="st-col-tag-ops">
+                    <button type="button" class="st-col-add st-col-select-btn${state.tagSelectMode ? ' is-active' : ''}" data-act="toggle-tag-select" title="${state.tagSelectMode ? '退出标签多选' : '多选标签（也可长按任意标签进入）'}">
+                        <i class="fa-regular fa-square-check"></i><span>${state.tagSelectMode ? '退出' : '多选'}</span>
+                    </button>
+                    <button type="button" class="st-col-add" data-act="create-tag" data-drop-create-tag="1" title="新建标签（也可把角色卡拖到这里新建并打标）">
+                        <i class="fa-solid fa-plus"></i><span>新建</span>
+                    </button>
+                    <button type="button" class="st-col-add st-col-manage" data-act="manage-tags" title="一键管理、改名、改色或删除标签">
+                        <i class="fa-solid fa-sliders"></i><span>管理</span>
+                    </button>
+                </div>
+            </div>
+            <div class="st-drag-tag-tip"><i class="fa-solid fa-tags"></i> ${dragCharCount > 1 ? `拖到下方标签给 ${dragCharCount} 张卡打标` : '拖到下方标签或「新建」打标'}</div>`;
 
     if (tagList.length > 0) {
         html += `<div class="st-col-group">`;
         for (const tag of tagList) {
             const active = state.filter === 'tag' && state.tag === tag.name;
+            const selected = state.tagSelectMode && state.selectedTagIds.has(tag.id);
             html += `
-                <div class="st-shelf-item st-shelf-tag-item${active ? ' is-active' : ''}" role="button" tabindex="0" data-tag="${esc(tag.name)}" data-tag-id="${esc(tag.id)}" data-drop-tag="${esc(tag.name)}" title="${esc(tag.name)}（可拖入角色卡快捷打标）">
+                <div class="st-shelf-item st-shelf-tag-item${active ? ' is-active' : ''}${selected ? ' is-tag-selected' : ''}" role="button" tabindex="0" draggable="true" data-tag="${esc(tag.name)}" data-tag-id="${esc(tag.id)}" data-drop-tag="${esc(tag.name)}" data-drop-tag-order="${esc(tag.id)}" title="${esc(tag.name)}（可拖入角色卡打标，或长按进入多选、拖动排序）">
+                    <span class="st-sel-chk st-tag-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
                     <span class="st-tag-dot"${tag.color ? ` style="background:${esc(tag.color)}"` : ''}></span>
                     <span class="st-shelf-item-name">${esc(tag.name)}</span>
-                    <span class="st-shelf-drop-badge">+ 添加</span>
+                    <span class="st-shelf-drop-badge">${tagDropText}</span>
                     <span class="st-shelf-item-count">${tag.count}</span>
                     <button type="button" class="st-tag-quick-del" data-quick-del-tag="${esc(tag.id)}" title="删除标签「${esc(tag.name)}」">
                         <i class="fa-solid fa-trash-can"></i>
@@ -398,6 +472,73 @@ function renderSidebar() {
         ];
         els.mobChips.innerHTML = chips.join('');
     }
+
+    renderTagBatchBar(tagList);
+}
+
+function renderTagBatchBar(tagList = collectShelfTags(getCharacters(), getCtx())) {
+    const bar = state.els?.tagBatchBar;
+    if (!bar) return;
+
+    const showBar = state.tagSelectMode || state.draggingTagIds.length > 0;
+    bar.hidden = !showBar;
+    if (!showBar) return;
+
+    const selCount = state.selectedTagIds.size;
+    const allSelected = tagList.length > 0 && tagList.every(t => state.selectedTagIds.has(t.id));
+    const charSelCount = state.charSelectMode ? state.selectedCharAvatars.size : 0;
+
+    const paletteHtml = state.tagBatchColorOpen && selCount > 0
+        ? `<div class="st-tbar-palette">
+               ${TAG_COLORS.map(
+                   c => `<button type="button" class="st-tbar-swatch" data-tbar-color="${c}" style="background:${c}" title="设为 ${c}"></button>`,
+               ).join('')}
+               <button type="button" class="st-tbar-clear-color" data-tbar-color="">无色</button>
+           </div>`
+        : '';
+
+    const dragDelZone = state.draggingTagIds.length > 0
+        ? `<div class="st-drop-trash is-tag-trash" data-drop-delete-tags="1">
+               <i class="fa-solid fa-trash-can"></i>
+               <span>拖到此处删除 ${state.draggingTagIds.length} 个标签</span>
+           </div>`
+        : '';
+
+    bar.innerHTML = `
+        ${dragDelZone}
+        ${paletteHtml}
+        ${
+            state.tagSelectMode
+                ? `<div class="st-tbar-top">
+                       <span class="st-tbar-count">已选 <strong>${selCount}</strong> 个</span>
+                       <div class="st-tbar-top-ops">
+                           <button type="button" class="st-tbar-link" data-tbar="toggle-all">${allSelected ? '取消全选' : '全选'}</button>
+                           <button type="button" class="st-tbar-link" data-tbar="exit">完成</button>
+                       </div>
+                   </div>
+                   <div class="st-tbar-actions">
+                       ${
+                           charSelCount > 0
+                               ? `<button type="button" class="st-tbar-btn is-accent" data-tbar="apply-to-chars"${selCount === 0 ? ' disabled' : ''} title="将已选标签批量打到已选中的 ${charSelCount} 张角色卡">
+                                      <i class="fa-solid fa-tags"></i><span>打给已选(${charSelCount})</span>
+                                  </button>`
+                               : ''
+                       }
+                       <button type="button" class="st-tbar-btn${state.tagBatchColorOpen ? ' is-active' : ''}" data-tbar="color"${selCount === 0 ? ' disabled' : ''} title="批量设置颜色">
+                           <i class="fa-solid fa-palette"></i><span>改色</span>
+                       </button>
+                       <button type="button" class="st-tbar-btn" data-tbar="merge"${selCount < 2 ? ' disabled' : ''} title="合并选中的多个标签">
+                           <i class="fa-solid fa-code-merge"></i><span>合并</span>
+                       </button>
+                       <button type="button" class="st-tbar-btn" data-tbar="unbind"${selCount === 0 ? ' disabled' : ''} title="移除选中标签上的全部角色关联">
+                           <i class="fa-solid fa-link-slash"></i><span>解绑</span>
+                       </button>
+                       <button type="button" class="st-tbar-btn is-danger" data-tbar="delete"${selCount === 0 ? ' disabled' : ''} title="批量删除选中的标签">
+                           <i class="fa-solid fa-trash-can"></i><span>删除</span>
+                       </button>
+                   </div>`
+                : ''
+        }`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -432,9 +573,12 @@ function coverCardHtml({ ch, idx, tags, stats }, lastAvatar, prefs) {
     const ratioHint =
         stats?.totalChars > 0 ? ` · 角色 ${stats.charPct}% / 用户 ${stats.userPct}%` : '';
 
+    const selected = state.charSelectMode && Boolean(ch.avatar) && state.selectedCharAvatars.has(ch.avatar);
+
     return `
-        <article class="st-book-card${isLast ? ' is-last' : ''}" data-idx="${idx}" draggable="true">
+        <article class="st-book-card${isLast ? ' is-last' : ''}${selected ? ' is-selected' : ''}" data-idx="${idx}" data-avatar="${esc(ch.avatar ?? '')}" draggable="true">
             <div class="st-book" role="button" tabindex="0" data-act="card" title="${esc(name)}">
+                <span class="st-sel-chk st-card-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
                 <span class="st-book-fallback">${esc(String(name).slice(0, 1))}</span>
                 <img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">
                 <span class="st-book-scrim" aria-hidden="true"></span>
@@ -484,8 +628,11 @@ function detailCardHtml({ ch, idx, tags, stats }, lastAvatar) {
         .map(t => `<span class="st-chip">${esc(t.name)}</span>`)
         .join('');
 
+    const selected = state.charSelectMode && Boolean(ch.avatar) && state.selectedCharAvatars.has(ch.avatar);
+
     return `
-        <div class="st-gcard${ch.avatar === lastAvatar ? ' is-current' : ''}" role="button" tabindex="0" data-idx="${idx}" data-act="card" draggable="true">
+        <div class="st-gcard${ch.avatar === lastAvatar ? ' is-current' : ''}${selected ? ' is-selected' : ''}" role="button" tabindex="0" data-idx="${idx}" data-avatar="${esc(ch.avatar ?? '')}" data-act="card" draggable="true">
+            <span class="st-sel-chk st-gcard-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
             <span class="st-gcard-thumb">
                 <img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">
             </span>
@@ -523,8 +670,11 @@ function listRowHtml({ ch, idx, tags, stats }, lastAvatar) {
         .join('');
     const meta = [creator, recent, wordText, playText].filter(Boolean).join(' · ');
 
+    const selected = state.charSelectMode && Boolean(ch.avatar) && state.selectedCharAvatars.has(ch.avatar);
+
     return `
-        <div class="st-row${ch.avatar === lastAvatar ? ' is-current' : ''}" data-idx="${idx}" data-act="card" draggable="true">
+        <div class="st-row${ch.avatar === lastAvatar ? ' is-current' : ''}${selected ? ' is-selected' : ''}" data-idx="${idx}" data-avatar="${esc(ch.avatar ?? '')}" data-act="card" draggable="true">
+            <span class="st-sel-chk st-row-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
             <span class="st-row-cover">
                 <img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">
             </span>
@@ -601,6 +751,85 @@ function renderMain() {
     for (const btn of els.sortMenu.querySelectorAll('[data-sort]')) {
         btn.classList.toggle('is-active', btn.dataset.sort === state.sort);
     }
+
+    els.shelf.classList.toggle('is-char-selecting', state.charSelectMode);
+    if (els.charSelectBtn) {
+        els.charSelectBtn.classList.toggle('is-active', state.charSelectMode);
+        els.charSelectBtn.innerHTML = state.charSelectMode
+            ? `<i class="fa-solid fa-check-double"></i><span>退出多选</span>`
+            : `<i class="fa-regular fa-square-check"></i><span>多选</span>`;
+    }
+
+    renderCharBatchBar(rows);
+}
+
+function renderCharDragTrashDock() {
+    const dock = state.els?.dragTrashDock;
+    if (!dock) return;
+    const count = state.draggingCharAvatars.length;
+    dock.hidden = count === 0;
+    if (count === 0) {
+        dock.classList.remove('is-drop-over');
+        return;
+    }
+    let label = `松手删除已拖动的 ${count} 张角色卡（支持二次确认）`;
+    if (count === 1) {
+        const ch = getCharacters().find(c => c?.avatar === state.draggingCharAvatars[0]);
+        label = ch?.name ? `松手删除「${ch.name}」（支持二次确认）` : '松手删除此角色卡（支持二次确认）';
+    }
+    dock.innerHTML = `
+        <span class="st-trash-dock-ico"><i class="fa-solid fa-trash-can"></i></span>
+        <span class="st-trash-dock-txt">${esc(label)}</span>`;
+}
+
+function renderCharBatchBar(visibleRows = getVisibleRows()) {
+    renderCharDragTrashDock();
+
+    const bar = state.els?.charBatchBar;
+    if (!bar) return;
+
+    const show = state.charSelectMode;
+    bar.hidden = !show;
+    if (!show) return;
+
+    const selectedChars = getSelectedCharacters();
+    const selCount = selectedChars.length;
+    const visibleAvatars = visibleRows.map(r => r.ch?.avatar).filter(Boolean);
+    const allVisibleSelected =
+        visibleAvatars.length > 0 && visibleAvatars.every(av => state.selectedCharAvatars.has(av));
+    const allFav = selCount > 0 && selectedChars.every(isFav);
+    const inTagFilter = state.filter === 'tag' && Boolean(state.tag);
+
+    bar.innerHTML = `
+        <div class="st-cbar-left">
+            <span class="st-cbar-badge">
+                <i class="fa-solid fa-check-double"></i>
+                已选 <strong>${selCount}</strong> 张
+            </span>
+            <button type="button" class="st-cbar-link" data-cbar="select-all">${allVisibleSelected ? '取消全选' : `全选(${visibleAvatars.length})`}</button>
+            <button type="button" class="st-cbar-link" data-cbar="invert">反选</button>
+            ${selCount > 0 ? `<button type="button" class="st-cbar-link" data-cbar="clear">清空</button>` : ''}
+            <span class="st-cbar-drag-hint"><i class="fa-solid fa-up-down-left-right"></i> 拖动已选卡片到左侧标签/收藏或上方红框删除</span>
+        </div>
+        <div class="st-cbar-ops">
+            <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="tags"${selCount === 0 ? ' disabled' : ''}>
+                <i class="fa-solid fa-tags"></i><span>打标签</span>
+            </button>
+            ${
+                inTagFilter
+                    ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="remove-cur-tag"${selCount === 0 ? ' disabled' : ''} title="将已选角色卡移出当前标签「${esc(state.tag)}」">
+                           <i class="fa-solid fa-tag"></i><span>移出此标签</span>
+                       </button>`
+                    : ''
+            }
+            <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="fav"${selCount === 0 ? ' disabled' : ''}>
+                <i class="fa-${allFav ? 'regular' : 'solid'} fa-star"></i><span>${allFav ? '取消收藏' : '收藏'}</span>
+            </button>
+            <button type="button" class="st-btn st-btn-danger st-btn-xs" data-cbar="delete"${selCount === 0 ? ' disabled' : ''}>
+                <i class="fa-solid fa-trash-can"></i><span>删除${selCount > 0 ? `(${selCount})` : ''}</span>
+            </button>
+            <button type="button" class="st-btn st-btn-primary st-btn-xs" data-cbar="exit">完成</button>
+        </div>`;
 }
 
 function render() {
@@ -731,18 +960,27 @@ function createTagObject(name, ctx = getCtx()) {
     return { tag: newTagObj, created: true };
 }
 
-async function promptCreateTag({ attachToChar = null } = {}) {
+async function promptCreateTag({ attachToChar = null, attachToChars = null } = {}) {
     const ctx = getCtx();
     if (!ctx) return;
 
-    const promptMsg = attachToChar
-        ? `为「${attachToChar.name}」新建并添加标签：`
-        : '输入新标签（书架分组）名称：';
+    const targets = Array.isArray(attachToChars)
+        ? attachToChars.filter(Boolean)
+        : attachToChar
+          ? [attachToChar]
+          : [];
+
+    const promptMsg =
+        targets.length > 1
+            ? `为选中的 ${targets.length} 张角色卡新建并添加标签：`
+            : targets.length === 1
+              ? `为「${targets[0].name}」新建并添加标签：`
+              : '输入新标签（书架分组）名称：';
 
     let name = '';
     if (typeof ctx.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
         const res = await ctx.callGenericPopup(promptMsg, ctx.POPUP_TYPE.INPUT, '', {
-            okButton: attachToChar ? '创建并添加' : '创建',
+            okButton: targets.length > 0 ? '创建并添加' : '创建',
             cancelButton: '取消',
         });
         name = typeof res === 'string' ? res.trim() : '';
@@ -754,8 +992,8 @@ async function promptCreateTag({ attachToChar = null } = {}) {
     const res = createTagObject(name, ctx);
     if (!res?.tag) return;
 
-    if (attachToChar) {
-        await attachTagToCharacter(res.tag, attachToChar);
+    if (targets.length > 0) {
+        await batchAttachTagsToCharacters([res.tag], targets);
         return;
     }
 
@@ -803,6 +1041,7 @@ function deleteTagsByIds(ids) {
 
     for (const id of idSet) {
         state.tagMgrSelected.delete(id);
+        state.selectedTagIds.delete(id);
         if (state.tagMgrColorId === id) state.tagMgrColorId = null;
         try {
             document.querySelectorAll(`.tag[id="${CSS.escape(id)}"]`).forEach(el => el.remove());
@@ -851,70 +1090,945 @@ async function confirmQuickDeleteTag(tagId) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 拖拽角色卡到左侧标签 / 收藏 / 新建标签快捷打标                        */
+/* 多选模式控制（角色卡主区 & 左侧标签栏）与通用长按手势                  */
 /* ------------------------------------------------------------------ */
 
-async function attachTagToCharacter(tagObj, ch) {
-    const ctx = getCtx();
-    if (!ctx || !tagObj || !ch?.avatar) return;
+function enterCharSelectMode(initialAvatar = null) {
+    state.charSelectMode = true;
+    if (initialAvatar) {
+        state.selectedCharAvatars.add(initialAvatar);
+        state.lastSelectedCharAvatar = initialAvatar;
+    }
+    renderMain();
+    renderTagBatchBar();
+}
 
-    const cur = Array.isArray(ctx.tagMap?.[ch.avatar]) ? ctx.tagMap[ch.avatar] : [];
-    if (cur.includes(tagObj.id)) {
-        toast('info', `「${ch.name}」已有标签「${tagObj.name}」`);
+function exitCharSelectMode() {
+    if (!state.charSelectMode && state.selectedCharAvatars.size === 0) return;
+    state.charSelectMode = false;
+    state.selectedCharAvatars.clear();
+    state.lastSelectedCharAvatar = null;
+    closeBatchTagModal();
+    closeBatchDeleteModal();
+    renderMain();
+    renderTagBatchBar();
+}
+
+function toggleCharSelect(avatar, { shiftKey = false } = {}) {
+    if (!avatar) return;
+    if (!state.charSelectMode) state.charSelectMode = true;
+
+    if (shiftKey && state.lastSelectedCharAvatar && state.lastSelectedCharAvatar !== avatar) {
+        const rows = getVisibleRows();
+        const a = rows.findIndex(r => r.ch?.avatar === state.lastSelectedCharAvatar);
+        const b = rows.findIndex(r => r.ch?.avatar === avatar);
+        if (a >= 0 && b >= 0) {
+            const [lo, hi] = a < b ? [a, b] : [b, a];
+            const willSelect = !state.selectedCharAvatars.has(avatar);
+            for (let i = lo; i <= hi; i++) {
+                const av = rows[i]?.ch?.avatar;
+                if (!av) continue;
+                if (willSelect) state.selectedCharAvatars.add(av);
+                else state.selectedCharAvatars.delete(av);
+            }
+            state.lastSelectedCharAvatar = avatar;
+            renderMain();
+            renderTagBatchBar();
+            return;
+        }
+    }
+
+    if (state.selectedCharAvatars.has(avatar)) {
+        state.selectedCharAvatars.delete(avatar);
+    } else {
+        state.selectedCharAvatars.add(avatar);
+    }
+    state.lastSelectedCharAvatar = avatar;
+    renderMain();
+    renderTagBatchBar();
+}
+
+function enterTagSelectMode(initialTagId = null) {
+    state.tagSelectMode = true;
+    state.tagBatchColorOpen = false;
+    if (initialTagId) {
+        state.selectedTagIds.add(initialTagId);
+        state.lastSelectedTagId = initialTagId;
+    }
+    renderSidebar();
+}
+
+function exitTagSelectMode() {
+    if (!state.tagSelectMode && state.selectedTagIds.size === 0) return;
+    state.tagSelectMode = false;
+    state.selectedTagIds.clear();
+    state.lastSelectedTagId = null;
+    state.tagBatchColorOpen = false;
+    renderSidebar();
+}
+
+function toggleTagSelect(tagId, { shiftKey = false } = {}) {
+    if (!tagId) return;
+    if (!state.tagSelectMode) state.tagSelectMode = true;
+
+    if (shiftKey && state.lastSelectedTagId && state.lastSelectedTagId !== tagId) {
+        const tagList = collectShelfTags(getCharacters(), getCtx());
+        const a = tagList.findIndex(t => t.id === state.lastSelectedTagId);
+        const b = tagList.findIndex(t => t.id === tagId);
+        if (a >= 0 && b >= 0) {
+            const [lo, hi] = a < b ? [a, b] : [b, a];
+            const willSelect = !state.selectedTagIds.has(tagId);
+            for (let i = lo; i <= hi; i++) {
+                if (willSelect) state.selectedTagIds.add(tagList[i].id);
+                else state.selectedTagIds.delete(tagList[i].id);
+            }
+            state.lastSelectedTagId = tagId;
+            renderSidebar();
+            return;
+        }
+    }
+
+    if (state.selectedTagIds.has(tagId)) {
+        state.selectedTagIds.delete(tagId);
+    } else {
+        state.selectedTagIds.add(tagId);
+    }
+    state.lastSelectedTagId = tagId;
+    renderSidebar();
+}
+
+function bindLongPress(container, { selector, ignoreSelector = 'button, input, a, label', onTrigger }) {
+    let timer = 0;
+    let pointerId = null;
+    let startX = 0;
+    let startY = 0;
+    let activeTarget = null;
+    let lastTriggeredAt = 0;
+
+    const cancel = () => {
+        if (timer) {
+            window.clearTimeout(timer);
+            timer = 0;
+        }
+        pointerId = null;
+        activeTarget = null;
+    };
+
+    container.addEventListener('pointerdown', event => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        if (ignoreSelector && event.target.closest(ignoreSelector)) return;
+        const item = event.target.closest(selector);
+        if (!item) return;
+
+        cancel();
+        pointerId = event.pointerId;
+        startX = event.clientX;
+        startY = event.clientY;
+        activeTarget = item;
+        timer = window.setTimeout(() => {
+            const target = activeTarget;
+            cancel();
+            if (!target || !target.isConnected) return;
+            lastTriggeredAt = Date.now();
+            try {
+                navigator.vibrate?.(16);
+            } catch {
+                /* 忽略 */
+            }
+            onTrigger(target);
+        }, LONG_PRESS_MS);
+    });
+
+    container.addEventListener(
+        'pointermove',
+        event => {
+            if (!timer || event.pointerId !== pointerId) return;
+            if (Math.hypot(event.clientX - startX, event.clientY - startY) > LONG_PRESS_MOVE_TOL) {
+                cancel();
+            }
+        },
+        { passive: true },
+    );
+
+    container.addEventListener('pointerup', cancel);
+    container.addEventListener('pointercancel', cancel);
+    container.addEventListener('dragstart', cancel);
+
+    container.addEventListener('contextmenu', event => {
+        if (Date.now() - lastTriggeredAt < 700) {
+            event.preventDefault();
+        }
+    });
+}
+
+/* ------------------------------------------------------------------ */
+/* 拖拽角色卡 / 标签（支持单选与多选批量拖动：打标 / 收藏 / 排序 / 删除）  */
+/* ------------------------------------------------------------------ */
+
+function createDragGhost(text) {
+    const ghost = document.createElement('div');
+    ghost.className = 'st-drag-ghost';
+    ghost.textContent = text;
+    document.body.appendChild(ghost);
+    window.setTimeout(() => ghost.remove(), 0);
+    return ghost;
+}
+
+async function batchAttachTagsToCharacters(tagObjs, chars) {
+    const ctx = getCtx();
+    const validTags = (tagObjs ?? []).filter(t => t?.id);
+    const validChars = (chars ?? []).filter(c => c?.avatar);
+    if (!ctx || validTags.length === 0 || validChars.length === 0) return;
+
+    let tagsMod = null;
+    try {
+        tagsMod = await import('/scripts/tags.js');
+    } catch {
+        tagsMod = null;
+    }
+
+    ctx.tagMap = ctx.tagMap || {};
+    let addedPairs = 0;
+    let touchedChars = 0;
+
+    for (const ch of validChars) {
+        let cur = Array.isArray(ctx.tagMap[ch.avatar]) ? ctx.tagMap[ch.avatar] : [];
+        let charChanged = false;
+        for (const tagObj of validTags) {
+            if (cur.includes(tagObj.id)) continue;
+            if (typeof tagsMod?.addTagsToEntity === 'function') {
+                tagsMod.addTagsToEntity(tagObj, ch.avatar);
+                cur = Array.isArray(ctx.tagMap[ch.avatar]) ? ctx.tagMap[ch.avatar] : [...cur, tagObj.id];
+            } else {
+                cur = [...cur, tagObj.id];
+                ctx.tagMap[ch.avatar] = cur;
+            }
+            addedPairs += 1;
+            charChanged = true;
+        }
+        if (charChanged) touchedChars += 1;
+    }
+
+    if (addedPairs === 0) {
+        toast(
+            'info',
+            validChars.length === 1 && validTags.length === 1
+                ? `「${validChars[0].name}」已有标签「${validTags[0].name}」`
+                : '选中的角色卡均已拥有这些标签',
+        );
         return;
     }
 
-    try {
-        const tagsMod = await import('/scripts/tags.js');
-        if (typeof tagsMod.addTagsToEntity === 'function') {
-            tagsMod.addTagsToEntity(tagObj, ch.avatar);
-        } else {
-            ctx.tagMap = ctx.tagMap || {};
-            ctx.tagMap[ch.avatar] = [...cur, tagObj.id];
-        }
-    } catch {
-        ctx.tagMap = ctx.tagMap || {};
-        ctx.tagMap[ch.avatar] = [...cur, tagObj.id];
-    }
-
     ctx.saveSettingsDebounced?.();
-    toast('success', `已为「${ch.name}」添加标签「${tagObj.name}」`);
+    if (validChars.length === 1 && validTags.length === 1) {
+        toast('success', `已为「${validChars[0].name}」添加标签「${validTags[0].name}」`);
+    } else if (validTags.length === 1) {
+        toast('success', `已为 ${touchedChars} 张角色卡添加标签「${validTags[0].name}」`);
+    } else {
+        toast('success', `已为 ${touchedChars} 张角色卡批量添加 ${validTags.length} 个标签`);
+    }
     render();
     if (state.tagMgrOpen) renderTagManager();
 }
 
-async function addFavoriteToCharacter(ch) {
+function batchRemoveTagFromCharacters(tagObj, chars) {
     const ctx = getCtx();
-    if (!ctx || !ch?.avatar) return;
-    if (isFav(ch)) {
-        toast('info', `「${ch.name}」已在收藏夹中`);
+    if (!ctx?.tagMap || !tagObj?.id) return 0;
+    const validChars = (chars ?? []).filter(c => c?.avatar);
+    let removed = 0;
+    for (const ch of validChars) {
+        const cur = ctx.tagMap[ch.avatar];
+        if (Array.isArray(cur) && cur.includes(tagObj.id)) {
+            ctx.tagMap[ch.avatar] = cur.filter(id => id !== tagObj.id);
+            removed += 1;
+        }
+    }
+    if (removed > 0) {
+        ctx.saveSettingsDebounced?.();
+        toast('success', `已将 ${removed} 张角色卡移出标签「${tagObj.name}」`);
+        render();
+        if (state.tagMgrOpen) renderTagManager();
+    } else {
+        toast('info', '选中的角色卡均不在此标签中');
+    }
+    return removed;
+}
+
+async function batchSetFavoriteCharacters(chars, favValue = true) {
+    const ctx = getCtx();
+    const validChars = (chars ?? []).filter(c => c?.avatar);
+    if (!ctx || validChars.length === 0) return;
+
+    const todo = validChars.filter(ch => isFav(ch) !== Boolean(favValue));
+    if (todo.length === 0) {
+        toast('info', favValue ? '选中的角色卡均已在收藏夹中' : '选中的角色卡均未收藏');
         return;
     }
-    try {
-        const res = await fetch('/api/characters/merge-attributes', {
-            method: 'POST',
-            headers: ctx.getRequestHeaders(),
-            body: JSON.stringify({
-                avatar: ch.avatar,
-                fav: true,
-                data: { extensions: { fav: true } },
-            }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        ch.fav = true;
-        if (ch.data?.extensions) ch.data.extensions.fav = true;
-        toast('success', `已将「${ch.name}」加入收藏`);
+
+    let okCount = 0;
+    const headers = typeof ctx.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+
+    for (const ch of todo) {
+        try {
+            const res = await fetch('/api/characters/merge-attributes', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    avatar: ch.avatar,
+                    fav: Boolean(favValue),
+                    data: { extensions: { fav: Boolean(favValue) } },
+                }),
+            });
+            if (!res.ok) continue;
+            ch.fav = Boolean(favValue);
+            if (ch.data?.extensions) ch.data.extensions.fav = Boolean(favValue);
+            okCount += 1;
+        } catch {
+            /* 忽略单项失败 */
+        }
+    }
+
+    if (okCount > 0) {
+        toast(
+            'success',
+            okCount === 1 && validChars.length === 1
+                ? favValue
+                    ? `已将「${todo[0].name}」加入收藏`
+                    : `已取消收藏「${todo[0].name}」`
+                : favValue
+                  ? `已将 ${okCount} 张角色卡加入收藏`
+                  : `已取消收藏 ${okCount} 张角色卡`,
+        );
         render();
-    } catch (err) {
-        toast('error', `加入收藏失败：${err.message}`);
+    } else {
+        toast('error', favValue ? '批量加入收藏失败' : '批量取消收藏失败');
     }
 }
 
+function batchSetTagsColor(tagIds, color) {
+    const ctx = getCtx();
+    if (!ctx || !Array.isArray(ctx.tags)) return 0;
+    const idSet = new Set((tagIds ?? []).filter(Boolean));
+    let changed = 0;
+    for (const t of ctx.tags) {
+        if (t?.id && idSet.has(t.id)) {
+            t.color = String(color ?? '').trim();
+            changed += 1;
+        }
+    }
+    if (changed > 0) {
+        ctx.saveSettingsDebounced?.();
+        render();
+        if (state.tagMgrOpen) renderTagManager();
+    }
+    return changed;
+}
+
+function batchUnbindTagsFromAllChars(tagIds) {
+    const ctx = getCtx();
+    if (!ctx?.tagMap) return 0;
+    const idSet = new Set((tagIds ?? []).filter(Boolean));
+    if (idSet.size === 0) return 0;
+    let affected = 0;
+    for (const key of Object.keys(ctx.tagMap)) {
+        const arr = ctx.tagMap[key];
+        if (!Array.isArray(arr)) continue;
+        const next = arr.filter(id => !idSet.has(id));
+        if (next.length !== arr.length) {
+            ctx.tagMap[key] = next;
+            affected += 1;
+        }
+    }
+    ctx.saveSettingsDebounced?.();
+    render();
+    if (state.tagMgrOpen) renderTagManager();
+    return affected;
+}
+
+async function batchMergeTags(tagIds) {
+    const ctx = getCtx();
+    if (!ctx || !Array.isArray(ctx.tags)) return;
+    const tags = ctx.tags.filter(t => t?.id && tagIds.includes(t.id));
+    if (tags.length < 2) return;
+
+    const defaultName = tags[0].name;
+    let targetName = '';
+    const promptMsg = `将选中的 ${tags.length} 个标签合并为一个标签，请输入合并后的名称：`;
+    if (typeof ctx.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
+        const res = await ctx.callGenericPopup(promptMsg, ctx.POPUP_TYPE.INPUT, defaultName, {
+            okButton: '确认合并',
+            cancelButton: '取消',
+        });
+        targetName = typeof res === 'string' ? res.trim() : '';
+    } else {
+        targetName = String(window.prompt(promptMsg, defaultName) ?? '').trim();
+    }
+    if (!targetName) return;
+
+    let targetTag = ctx.tags.find(t => t?.name?.toLowerCase() === targetName.toLowerCase());
+    if (!targetTag) {
+        targetTag = tags[0];
+        targetTag.name = targetName;
+    }
+
+    const sourceIds = new Set(tags.map(t => t.id).filter(id => id !== targetTag.id));
+    ctx.tagMap = ctx.tagMap || {};
+    for (const key of Object.keys(ctx.tagMap)) {
+        const arr = ctx.tagMap[key];
+        if (!Array.isArray(arr)) continue;
+        const hadSource = arr.some(id => sourceIds.has(id));
+        if (!hadSource) continue;
+        const next = arr.filter(id => !sourceIds.has(id));
+        if (!next.includes(targetTag.id)) next.push(targetTag.id);
+        ctx.tagMap[key] = next;
+    }
+
+    for (let i = ctx.tags.length - 1; i >= 0; i--) {
+        if (sourceIds.has(ctx.tags[i]?.id)) ctx.tags.splice(i, 1);
+    }
+
+    state.selectedTagIds.clear();
+    state.selectedTagIds.add(targetTag.id);
+    if (state.filter === 'tag' && tags.some(t => t.name === state.tag)) {
+        state.tag = targetTag.name;
+    }
+
+    ctx.saveSettingsDebounced?.();
+    toast('success', `已将 ${tags.length} 个标签合并为「${targetTag.name}」`);
+    render();
+    if (state.tagMgrOpen) renderTagManager();
+}
+
+function reorderShelfTags(draggedIds, targetTagId, position = 'before') {
+    const ctx = getCtx();
+    if (!ctx || !Array.isArray(ctx.tags)) return false;
+    const dragSet = new Set((draggedIds ?? []).filter(Boolean));
+    if (dragSet.size === 0 || !targetTagId || dragSet.has(targetTagId)) return false;
+
+    const ordered = collectShelfTags(getCharacters(), ctx).map(t => t.id);
+    const moving = ordered.filter(id => dragSet.has(id));
+    if (moving.length === 0) return false;
+    const rest = ordered.filter(id => !dragSet.has(id));
+    const idx = rest.indexOf(targetTagId);
+    if (idx < 0) return false;
+    rest.splice(position === 'after' ? idx + 1 : idx, 0, ...moving);
+
+    const rankMap = new Map(rest.map((id, i) => [id, i + 1]));
+    for (const t of ctx.tags) {
+        if (t?.id && rankMap.has(t.id)) {
+            t.sort_order = rankMap.get(t.id);
+        }
+    }
+    ctx.saveSettingsDebounced?.();
+    renderSidebar();
+    return true;
+}
+
 function clearCardDragState() {
-    state.draggingCharIdx = null;
+    const had = state.draggingCharAvatars.length > 0;
+    state.draggingCharAvatars = [];
     document.body.classList.remove('st-dragging-card');
     state.els?.shelf?.querySelectorAll('.is-dragging').forEach(el => el.classList.remove('is-dragging'));
     state.els?.shelf?.querySelectorAll('.is-drop-over').forEach(el => el.classList.remove('is-drop-over'));
+    if (had) {
+        renderSidebar();
+        renderCharBatchBar();
+    }
+}
+
+function clearTagDragState() {
+    const had = state.draggingTagIds.length > 0;
+    state.draggingTagIds = [];
+    document.body.classList.remove('st-dragging-tag');
+    state.els?.shelf
+        ?.querySelectorAll('.is-dragging, .is-drop-over, .is-drop-before, .is-drop-after, .is-tag-drop-target')
+        .forEach(el =>
+            el.classList.remove('is-dragging', 'is-drop-over', 'is-drop-before', 'is-drop-after', 'is-tag-drop-target'),
+        );
+    if (had) renderTagBatchBar();
+}
+
+/* ------------------------------------------------------------------ */
+/* 角色卡批量打标签 / 移标签居中弹窗（#st-batch-tag-modal）               */
+/* ------------------------------------------------------------------ */
+
+function openBatchTagModal() {
+    const chars = getSelectedCharacters();
+    if (chars.length === 0) return;
+    if (!state.batchTagEl) buildBatchTagModalDom();
+    state.batchTagOpen = true;
+    state.batchTagQuery = '';
+    state.batchTagChanges.clear();
+    const searchIn = state.batchTagEl.querySelector('.st-bt-search');
+    if (searchIn) searchIn.value = '';
+    state.batchTagEl.classList.add('is-open');
+    state.batchTagEl.setAttribute('aria-hidden', 'false');
+    renderBatchTagModal();
+}
+
+function closeBatchTagModal() {
+    if (!state.batchTagEl) return;
+    state.batchTagOpen = false;
+    state.batchTagChanges.clear();
+    state.batchTagEl.classList.remove('is-open');
+    state.batchTagEl.setAttribute('aria-hidden', 'true');
+}
+
+function computeTagCoverage(tagId, chars, ctx) {
+    let count = 0;
+    for (const ch of chars) {
+        const mapped = ctx?.tagMap?.[ch.avatar];
+        if (Array.isArray(mapped) && mapped.includes(tagId)) count += 1;
+    }
+    if (count === 0) return { state: 'none', count };
+    if (count === chars.length) return { state: 'all', count };
+    return { state: 'partial', count };
+}
+
+function renderBatchTagModal() {
+    const root = state.batchTagEl;
+    if (!root || !state.batchTagOpen) return;
+
+    const ctx = getCtx();
+    const chars = getSelectedCharacters();
+    const allTags = collectShelfTags(getCharacters(), ctx);
+    const q = state.batchTagQuery.trim().toLowerCase();
+    const filtered = q ? allTags.filter(t => t.name.toLowerCase().includes(q)) : allTags;
+
+    const sub = root.querySelector('.st-bt-sub');
+    if (sub) sub.textContent = `已选 ${chars.length} 张角色卡`;
+
+    const applyBtn = root.querySelector('[data-bt="apply"]');
+    if (applyBtn) {
+        const n = state.batchTagChanges.size;
+        applyBtn.disabled = n === 0;
+        applyBtn.textContent = n > 0 ? `应用更改（${n} 项）` : '应用更改';
+    }
+
+    const listEl = root.querySelector('.st-bt-list');
+    if (!listEl) return;
+
+    if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="st-tm-empty">${
+            allTags.length === 0 ? '还没有标签，在上方新建并自动勾选。' : '没有匹配的标签。'
+        }</div>`;
+        return;
+    }
+
+    listEl.innerHTML = filtered
+        .map(tag => {
+            const cov = computeTagCoverage(tag.id, chars, ctx);
+            const change = state.batchTagChanges.get(tag.id) || null;
+            const effective = change === 'add' ? 'all' : change === 'remove' ? 'none' : cov.state;
+            const badge =
+                change === 'add'
+                    ? `<span class="st-bt-diff is-add">+ 批量添加</span>`
+                    : change === 'remove'
+                      ? `<span class="st-bt-diff is-rm">- 批量移除</span>`
+                      : cov.state === 'partial'
+                        ? `<span class="st-bt-diff is-mix">${cov.count}/${chars.length} 已有</span>`
+                        : cov.state === 'all'
+                          ? `<span class="st-bt-diff is-done">全部已有</span>`
+                          : '';
+
+            return `
+                <button type="button" class="st-bt-row${effective === 'all' ? ' is-all' : effective === 'partial' ? ' is-partial' : ''}" data-bt-tag="${esc(tag.id)}">
+                    <span class="st-bt-box">
+                        ${
+                            effective === 'all'
+                                ? '<i class="fa-solid fa-check"></i>'
+                                : effective === 'partial'
+                                  ? '<i class="fa-solid fa-minus"></i>'
+                                  : ''
+                        }
+                    </span>
+                    <span class="st-tag-dot"${tag.color ? ` style="background:${esc(tag.color)}"` : ''}></span>
+                    <span class="st-bt-name">${esc(tag.name)}</span>
+                    ${badge}
+                </button>`;
+        })
+        .join('');
+}
+
+function buildBatchTagModalDom() {
+    document.getElementById(BATCH_TAG_ID)?.remove();
+    const root = document.createElement('div');
+    root.id = BATCH_TAG_ID;
+    root.setAttribute('aria-hidden', 'true');
+    root.innerHTML = `
+        <div class="st-bt-card" role="dialog" aria-label="批量管理角色卡标签">
+            <header class="st-tm-head">
+                <div class="st-tm-title-wrap">
+                    <i class="fa-solid fa-tags"></i>
+                    <h3>批量打标签</h3>
+                    <span class="st-tm-total st-bt-sub">已选 0 张</span>
+                </div>
+                <button type="button" class="st-icon-btn" data-bt="close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+            </header>
+            <div class="st-tm-toolbar">
+                <div class="st-tm-create-row">
+                    <input type="text" class="st-tm-new-in st-bt-new-in" placeholder="输入新标签名，回车创建并勾选…" autocomplete="off" spellcheck="false">
+                    <button type="button" class="st-btn st-btn-primary st-btn-xs" data-bt="create">
+                        <i class="fa-solid fa-plus"></i> 新建
+                    </button>
+                </div>
+                <input type="search" class="st-tm-search st-bt-search" placeholder="筛选已有标签…" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="st-bt-list"></div>
+            <footer class="st-tm-foot">
+                <span class="st-tm-foot-hint">点击标签切换「批量添加 / 批量移除」，支持多标签一次生效</span>
+                <div class="st-bt-foot-ops">
+                    <button type="button" class="st-btn st-btn-ghost" data-bt="close">取消</button>
+                    <button type="button" class="st-btn st-btn-primary" data-bt="apply" disabled>应用更改</button>
+                </div>
+            </footer>
+        </div>`;
+
+    document.body.appendChild(root);
+    state.batchTagEl = root;
+
+    const newIn = root.querySelector('.st-bt-new-in');
+    const createAndCheck = () => {
+        const val = String(newIn?.value ?? '').trim();
+        if (!val) return;
+        const res = createTagObject(val);
+        if (res?.tag) {
+            newIn.value = '';
+            state.batchTagChanges.set(res.tag.id, 'add');
+            renderSidebar();
+            renderBatchTagModal();
+        }
+    };
+    newIn?.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            createAndCheck();
+        }
+    });
+
+    const searchIn = root.querySelector('.st-bt-search');
+    searchIn?.addEventListener('input', () => {
+        state.batchTagQuery = searchIn.value;
+        renderBatchTagModal();
+    });
+
+    root.addEventListener('click', async event => {
+        if (event.target === root) return closeBatchTagModal();
+        const act = event.target.closest('[data-bt]')?.dataset.bt;
+        if (act === 'close') return closeBatchTagModal();
+        if (act === 'create') return createAndCheck();
+        if (act === 'apply') {
+            const ctx = getCtx();
+            const chars = getSelectedCharacters();
+            if (!ctx || chars.length === 0) return closeBatchTagModal();
+            ctx.tagMap = ctx.tagMap || {};
+            let addOps = 0;
+            let rmOps = 0;
+            for (const [tagId, mode] of state.batchTagChanges.entries()) {
+                for (const ch of chars) {
+                    const cur = Array.isArray(ctx.tagMap[ch.avatar]) ? ctx.tagMap[ch.avatar] : [];
+                    if (mode === 'add') {
+                        if (!cur.includes(tagId)) {
+                            ctx.tagMap[ch.avatar] = [...cur, tagId];
+                            addOps += 1;
+                        }
+                    } else if (mode === 'remove') {
+                        if (cur.includes(tagId)) {
+                            ctx.tagMap[ch.avatar] = cur.filter(id => id !== tagId);
+                            rmOps += 1;
+                        }
+                    }
+                }
+            }
+            ctx.saveSettingsDebounced?.();
+            closeBatchTagModal();
+            const parts = [];
+            if (addOps > 0) parts.push(`新增 ${addOps} 处打标`);
+            if (rmOps > 0) parts.push(`移除 ${rmOps} 处打标`);
+            toast('success', parts.length > 0 ? `批量标签已生效（${parts.join('，')}）` : '标签无变更');
+            render();
+            if (state.tagMgrOpen) renderTagManager();
+            return;
+        }
+
+        const tagRow = event.target.closest('[data-bt-tag]');
+        if (tagRow) {
+            const tid = tagRow.dataset.btTag;
+            const chars = getSelectedCharacters();
+            const cov = computeTagCoverage(tid, chars, getCtx());
+            const cur = state.batchTagChanges.get(tid) || null;
+            if (cur === 'add') {
+                if (cov.state === 'none') state.batchTagChanges.delete(tid);
+                else state.batchTagChanges.set(tid, 'remove');
+            } else if (cur === 'remove') {
+                if (cov.state === 'all') state.batchTagChanges.delete(tid);
+                else state.batchTagChanges.set(tid, 'add');
+            } else {
+                if (cov.state === 'all') state.batchTagChanges.set(tid, 'remove');
+                else state.batchTagChanges.set(tid, 'add');
+            }
+            renderBatchTagModal();
+        }
+    });
+}
+
+/* ------------------------------------------------------------------ */
+/* 角色卡批量安全删除确认弹窗（#st-batch-del-modal）                      */
+/* ------------------------------------------------------------------ */
+
+function getCharFileBase(ch) {
+    return String(ch?.avatar ?? '').replace(/\.[^.]+$/, '');
+}
+
+async function openBatchDeleteModal(avatars) {
+    const uniqueAvatars = [...new Set((avatars ?? []).filter(Boolean))];
+    if (uniqueAvatars.length === 0) return;
+    if (!state.batchDelEl) buildBatchDeleteModalDom();
+
+    state.batchDelAvatars = uniqueAvatars;
+    state.batchDelOpen = true;
+    state.batchDelBusy = false;
+    state.batchDelWorlds = [];
+
+    const allChars = getCharacters();
+    const delSet = new Set(uniqueAvatars);
+    const targetChars = allChars.filter(c => c?.avatar && delSet.has(c.avatar));
+    if (targetChars.length === 0) return;
+
+    let wiMod = null;
+    try {
+        wiMod = await import('/scripts/world-info.js');
+    } catch {
+        wiMod = null;
+    }
+
+    const allWorldNames = Array.isArray(wiMod?.world_names) ? wiMod.world_names : [];
+    const charLore = Array.isArray(wiMod?.world_info?.charLore) ? wiMod.world_info.charLore : [];
+    const seenW = new Set();
+    const worldItems = [];
+
+    for (const ch of targetChars) {
+        const cand = [];
+        const primary = String(ch?.data?.extensions?.world ?? '').trim();
+        if (primary) cand.push(primary);
+        const base = getCharFileBase(ch);
+        const aux = charLore.find(e => e?.name === base)?.extraBooks ?? [];
+        for (const w of aux) {
+            if (w) cand.push(String(w).trim());
+        }
+        for (const w of cand) {
+            if (!w || seenW.has(w) || (allWorldNames.length > 0 && !allWorldNames.includes(w))) continue;
+            seenW.add(w);
+            const sharedWith = [];
+            for (const other of allChars) {
+                if (!other?.avatar || delSet.has(other.avatar)) continue;
+                const ob = getCharFileBase(other);
+                const used =
+                    other?.data?.extensions?.world === w ||
+                    charLore.find(e => e?.name === ob)?.extraBooks?.includes(w);
+                if (used) sharedWith.push(other.name || other.avatar);
+            }
+            worldItems.push({ name: w, sharedWith });
+        }
+    }
+
+    state.batchDelWorlds = worldItems;
+    state.batchDelEl.classList.add('is-open');
+    state.batchDelEl.setAttribute('aria-hidden', 'false');
+    renderBatchDeleteModal();
+}
+
+function closeBatchDeleteModal() {
+    if (!state.batchDelEl || state.batchDelBusy) return;
+    state.batchDelOpen = false;
+    state.batchDelAvatars = [];
+    state.batchDelWorlds = [];
+    state.batchDelEl.classList.remove('is-open');
+    state.batchDelEl.setAttribute('aria-hidden', 'true');
+}
+
+function renderBatchDeleteModal() {
+    const root = state.batchDelEl;
+    if (!root || !state.batchDelOpen) return;
+
+    const delSet = new Set(state.batchDelAvatars);
+    const targets = getCharacters().filter(c => c?.avatar && delSet.has(c.avatar));
+    const previewNames = targets.slice(0, 8).map(c => c.name || c.avatar);
+    const moreCount = Math.max(0, targets.length - previewNames.length);
+    const exclusiveWorlds = state.batchDelWorlds.filter(w => w.sharedWith.length === 0);
+
+    root.innerHTML = `
+        <div class="st-bd-card" role="alertdialog" aria-label="批量删除角色卡">
+            <div class="st-del-head">
+                <span class="st-del-ico"><i class="fa-solid fa-triangle-exclamation"></i></span>
+                <div class="st-del-head-txt">
+                    <h4>确认批量删除 ${targets.length} 张角色卡？</h4>
+                    <p>此操作不可撤销。默认仅删除角色卡本体，下方<strong>聊天记录</strong>与<strong>绑定世界书</strong>均为独立可选项。</p>
+                </div>
+            </div>
+
+            <div class="st-bd-preview">
+                ${previewNames.map(n => `<span class="st-bd-pill">${esc(n)}</span>`).join('')}
+                ${moreCount > 0 ? `<span class="st-bd-pill is-more">+ 其余 ${moreCount} 张</span>` : ''}
+            </div>
+
+            <div class="st-del-opts">
+                <div class="st-del-group">
+                    <div class="st-del-group-head">
+                        <span><i class="fa-regular fa-comments"></i> 聊天记录</span>
+                        <em>独立选项</em>
+                    </div>
+                    <label class="st-del-opt">
+                        <input type="checkbox" name="bdel-chats">
+                        <div>
+                            <span class="st-del-opt-t">同步删除这 ${targets.length} 个角色的全部聊天记录</span>
+                            <span class="st-del-opt-s">不勾选则保留聊天记录文件在数据目录中</span>
+                        </div>
+                    </label>
+                </div>
+
+                <div class="st-del-group">
+                    <div class="st-del-group-head">
+                        <span><i class="fa-solid fa-book-atlas"></i> 关联世界书（${state.batchDelWorlds.length} 本）</span>
+                        ${
+                            exclusiveWorlds.length > 0
+                                ? `<button type="button" class="st-bd-sel-exc" data-bd="select-exclusive">全选独占世界书 (${exclusiveWorlds.length})</button>`
+                                : `<em>无关联世界书</em>`
+                        }
+                    </div>
+                    ${
+                        state.batchDelWorlds.length > 0
+                            ? `<div class="st-bd-world-list">
+                                   ${state.batchDelWorlds
+                                       .map(
+                                           w => `
+                                       <label class="st-del-opt">
+                                           <input type="checkbox" name="bdel-world" value="${esc(w.name)}" data-exclusive="${w.sharedWith.length === 0 ? '1' : '0'}">
+                                           <div>
+                                               <span class="st-del-opt-t">同步删除世界书「${esc(w.name)}」</span>
+                                               ${
+                                                   w.sharedWith.length > 0
+                                                       ? `<span class="st-del-opt-warn"><i class="fa-solid fa-circle-exclamation"></i> 另有 ${w.sharedWith.length} 张未删角色（${esc(w.sharedWith.slice(0, 2).join('、'))}${w.sharedWith.length > 2 ? ' 等' : ''}）也在使用</span>`
+                                                       : `<span class="st-del-opt-s">仅待删角色绑定 · 不勾选则保留</span>`
+                                               }
+                                           </div>
+                                       </label>`,
+                                       )
+                                       .join('')}
+                               </div>`
+                            : `<div class="st-del-note">所选角色卡未绑定独立世界书。</div>`
+                    }
+                </div>
+            </div>
+
+            <div class="st-del-acts">
+                <span class="st-bd-progress"></span>
+                <button type="button" class="st-btn st-btn-ghost" data-bd="cancel">取消</button>
+                <button type="button" class="st-btn st-btn-danger" data-bd="confirm">
+                    <i class="fa-solid fa-trash-can"></i> 确认删除 ${targets.length} 张角色卡
+                </button>
+            </div>
+        </div>`;
+}
+
+async function executeBatchDeleteCharacters() {
+    const root = state.batchDelEl;
+    if (!root || state.batchDelBusy) return;
+
+    const avatars = [...state.batchDelAvatars];
+    if (avatars.length === 0) return closeBatchDeleteModal();
+
+    const deleteChats = Boolean(root.querySelector('input[name="bdel-chats"]')?.checked);
+    const worldsToDelete = [...root.querySelectorAll('input[name="bdel-world"]:checked')]
+        .map(el => el.value)
+        .filter(Boolean);
+
+    state.batchDelBusy = true;
+    const confirmBtn = root.querySelector('[data-bd="confirm"]');
+    const cancelBtn = root.querySelector('[data-bd="cancel"]');
+    const progressEl = root.querySelector('.st-bd-progress');
+    if (confirmBtn) confirmBtn.disabled = true;
+    if (cancelBtn) cancelBtn.disabled = true;
+
+    let deletedCount = 0;
+    let failedCount = 0;
+    const deletedWorlds = [];
+
+    try {
+        const scriptMod = await import('/script.js');
+        if (typeof scriptMod.deleteCharacter !== 'function') {
+            throw new Error('酒馆未暴露 deleteCharacter 接口');
+        }
+
+        for (let i = 0; i < avatars.length; i++) {
+            const av = avatars[i];
+            if (progressEl) progressEl.textContent = `正在删除角色 ${i + 1} / ${avatars.length}…`;
+            try {
+                await scriptMod.deleteCharacter(av, { deleteChats });
+                deletedCount += 1;
+                state.selectedCharAvatars.delete(av);
+            } catch (err) {
+                failedCount += 1;
+                log('批量删除单项失败:', av, err);
+            }
+        }
+
+        if (worldsToDelete.length > 0) {
+            try {
+                const wiMod = await import('/scripts/world-info.js');
+                for (let i = 0; i < worldsToDelete.length; i++) {
+                    const w = worldsToDelete[i];
+                    if (progressEl) progressEl.textContent = `正在清理世界书 ${i + 1} / ${worldsToDelete.length}…`;
+                    try {
+                        await wiMod.deleteWorldInfo(w);
+                        deletedWorlds.push(w);
+                    } catch (err) {
+                        log('删除世界书失败:', w, err);
+                    }
+                }
+                await wiMod.updateWorldInfoList?.();
+                if (deletedWorlds.length > 0) pruneDeletedBooksFromGroups(deletedWorlds);
+            } catch {
+                /* 忽略 */
+            }
+        }
+
+        const msgParts = [`已删除 ${deletedCount} 张角色卡`];
+        if (deleteChats) msgParts.push('已删聊天记录');
+        if (deletedWorlds.length > 0) msgParts.push(`已删 ${deletedWorlds.length} 本世界书`);
+        if (failedCount > 0) msgParts.push(`${failedCount} 张失败`);
+        toast(failedCount > 0 ? 'warning' : 'success', msgParts.join(' · '));
+    } catch (err) {
+        toast('error', `批量删除失败：${err.message}`);
+    } finally {
+        state.batchDelBusy = false;
+        closeBatchDeleteModal();
+        if (state.selectedCharAvatars.size === 0) state.charSelectMode = false;
+        render();
+    }
+}
+
+function buildBatchDeleteModalDom() {
+    document.getElementById(BATCH_DEL_ID)?.remove();
+    const root = document.createElement('div');
+    root.id = BATCH_DEL_ID;
+    root.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(root);
+    state.batchDelEl = root;
+
+    root.addEventListener('click', event => {
+        if (event.target === root) return closeBatchDeleteModal();
+        const act = event.target.closest('[data-bd]')?.dataset.bd;
+        if (act === 'cancel') return closeBatchDeleteModal();
+        if (act === 'confirm') return void executeBatchDeleteCharacters();
+        if (act === 'select-exclusive') {
+            const boxes = [...root.querySelectorAll('input[name="bdel-world"][data-exclusive="1"]')];
+            const allChecked = boxes.length > 0 && boxes.every(b => b.checked);
+            for (const b of boxes) b.checked = !allChecked;
+        }
+    });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1345,7 +2459,12 @@ export function closeShelf() {
     closeActiveWorkspace();
     detail.close();
     closeTagManager();
+    closeBatchTagModal();
+    closeBatchDeleteModal();
+    exitCharSelectMode();
+    exitTagSelectMode();
     clearCardDragState();
+    clearTagDragState();
     setOpenMenu(null);
     document.body.classList.remove('st-shelf-open');
     setChatHidden(false);
@@ -1379,6 +2498,61 @@ export function resetToLibrary() {
     state.tag = null;
     if (state.els) state.els.mainScroll.scrollTop = 0;
     render();
+}
+
+/** 供系统返回键优先关闭书架弹窗与菜单（可在首页或阅读页顶部触发） */
+export function handleShelfModalBack() {
+    if (!state.mounted) return false;
+    if (state.openMenu) {
+        setOpenMenu(null);
+        return true;
+    }
+    if (state.batchDelOpen) {
+        closeBatchDeleteModal();
+        return true;
+    }
+    if (state.batchTagOpen) {
+        closeBatchTagModal();
+        return true;
+    }
+    if (state.tagMgrOpen) {
+        closeTagManager();
+        return true;
+    }
+    if (detail.isOpen()) {
+        detail.close();
+        return true;
+    }
+    return false;
+}
+
+/** 供系统返回键逐层收起首页抽屉 / 多选 / 筛选状态 */
+export function handleShelfBack() {
+    if (!state.mounted || !isShelfOpen()) return false;
+    if (state.els?.shelf?.classList.contains('is-side-open')) {
+        setMobileSideOpen(false);
+        return true;
+    }
+    if (state.charSelectMode) {
+        exitCharSelectMode();
+        return true;
+    }
+    if (state.tagSelectMode) {
+        exitTagSelectMode();
+        return true;
+    }
+    if (state.query.trim()) {
+        state.query = '';
+        if (state.els?.search) state.els.search.value = '';
+        if (state.els?.searchClear) state.els.searchClear.hidden = true;
+        renderMain();
+        return true;
+    }
+    if (state.filter !== 'all') {
+        resetToLibrary();
+        return true;
+    }
+    return false;
 }
 
 function setChatHidden(hidden) {
@@ -1462,20 +2636,13 @@ function buildDom() {
             <div class="st-col-veil" aria-hidden="true"></div>
             <aside class="st-col" aria-label="角色卡分类">
                 <div class="st-col-head">
-                    <span class="st-col-title">分类与标签</span>
-                    <div class="st-col-head-ops">
-                        <button type="button" class="st-col-add" data-act="create-tag" data-drop-create-tag="1" title="新建标签分组（也可把角色卡拖到这里新建并打标）">
-                            <i class="fa-solid fa-plus"></i><span>新建</span>
-                        </button>
-                        <button type="button" class="st-col-add st-col-manage" data-act="manage-tags" title="一键管理、改名、改色或删除标签">
-                            <i class="fa-solid fa-sliders"></i><span>管理</span>
-                        </button>
-                        <button type="button" class="st-icon-btn st-col-close" data-act="close-side" title="收起侧栏">
-                            <i class="fa-solid fa-xmark"></i>
-                        </button>
-                    </div>
+                    <span class="st-col-title">书架分类</span>
+                    <button type="button" class="st-icon-btn st-col-close" data-act="close-side" title="收起侧栏">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
                 </div>
                 <div class="st-col-scroll"></div>
+                <div class="st-col-batch-bar" hidden></div>
                 <div class="st-col-resizer" title="拖动调整侧栏宽度" aria-hidden="true"><span></span></div>
             </aside>
 
@@ -1487,6 +2654,10 @@ function buildDom() {
                         </button>
                         <h1 class="st-main-title">角色卡</h1>
                         <span class="st-main-count"></span>
+                        <button type="button" class="st-char-select-btn" data-act="toggle-char-select" title="批量多选角色卡（也可长按任意卡片进入）">
+                            <i class="fa-regular fa-square-check"></i>
+                            <span>多选</span>
+                        </button>
                     </div>
 
                     <div class="st-tools">
@@ -1562,6 +2733,8 @@ function buildDom() {
                 </header>
 
                 <div class="st-mob-chips" aria-label="快捷筛选"></div>
+                <div class="st-char-batch-bar" hidden></div>
+                <div class="st-drag-trash-dock" data-drop-delete-chars="1" hidden></div>
 
                 <div class="st-main-scroll">
                     <div class="st-grid" data-view="cover"></div>
@@ -1582,6 +2755,10 @@ function buildDom() {
         col: shelf.querySelector('.st-col'),
         sideScroll: shelf.querySelector('.st-col-scroll'),
         sideVeil: shelf.querySelector('.st-col-veil'),
+        tagBatchBar: shelf.querySelector('.st-col-batch-bar'),
+        charSelectBtn: shelf.querySelector('.st-char-select-btn'),
+        charBatchBar: shelf.querySelector('.st-char-batch-bar'),
+        dragTrashDock: shelf.querySelector('.st-drag-trash-dock'),
         mobChips: shelf.querySelector('.st-mob-chips'),
         resizer: shelf.querySelector('.st-col-resizer'),
         title: shelf.querySelector('.st-main-title'),
@@ -1639,15 +2816,43 @@ function buildDom() {
         renderTopbar();
     });
 
-    /* 侧栏分组 + 手机快捷芯片 + 临时聊天 + 标签管理交互 */
-    shelf.querySelector('[data-act="create-tag"]').addEventListener('click', () => void promptCreateTag());
-    shelf.querySelector('[data-act="manage-tags"]')?.addEventListener('click', () => openTagManager());
+    /* 侧栏分组 + 手机快捷芯片 + 临时聊天 + 多选 + 标签管理交互 */
+    els.charSelectBtn?.addEventListener('click', () => {
+        if (state.charSelectMode) exitCharSelectMode();
+        else enterCharSelectMode();
+    });
     shelf.querySelector('[data-act="toggle-side"]')?.addEventListener('click', () => {
         setMobileSideOpen(!shelf.classList.contains('is-side-open'));
     });
     shelf.querySelector('[data-act="close-side"]')?.addEventListener('click', () => setMobileSideOpen(false));
     els.sideVeil?.addEventListener('click', () => setMobileSideOpen(false));
     shelf.querySelector('[data-act="temp-chat"]')?.addEventListener('click', () => void startTemporaryChat());
+
+    /* 长按角色卡进入多选（桌面 & 手机通用） */
+    bindLongPress(els.grid, {
+        selector: '[data-idx]',
+        ignoreSelector: 'button, input, a, label',
+        onTrigger: card => {
+            const avatar = card.dataset.avatar || getCharacters()[Number(card.dataset.idx)]?.avatar;
+            if (!avatar) return;
+            state.suppressCardClickUntil = Date.now() + 550;
+            if (!state.charSelectMode) enterCharSelectMode(avatar);
+            else toggleCharSelect(avatar);
+        },
+    });
+
+    /* 长按左侧标签进入标签多选（桌面 & 手机抽屉通用） */
+    bindLongPress(els.sideScroll, {
+        selector: '.st-shelf-tag-item',
+        ignoreSelector: 'button, input',
+        onTrigger: item => {
+            const tid = item.dataset.tagId;
+            if (!tid) return;
+            state.suppressTagClickUntil = Date.now() + 550;
+            if (!state.tagSelectMode) enterTagSelectMode(tid);
+            else toggleTagSelect(tid);
+        },
+    });
 
     const handleFilterClick = event => {
         const quickDel = event.target.closest('[data-quick-del-tag]');
@@ -1656,13 +2861,33 @@ function buildDom() {
             void confirmQuickDeleteTag(quickDel.dataset.quickDelTag);
             return;
         }
-        const createEmpty = event.target.closest('[data-act="create-tag"]');
-        if (createEmpty) {
-            void promptCreateTag();
-            return;
+        const actEl = event.target.closest('[data-act]');
+        if (actEl) {
+            const act = actEl.dataset.act;
+            if (act === 'toggle-tag-select') {
+                if (state.tagSelectMode) exitTagSelectMode();
+                else enterTagSelectMode();
+                return;
+            }
+            if (act === 'create-tag') {
+                void promptCreateTag();
+                return;
+            }
+            if (act === 'manage-tags') {
+                openTagManager();
+                return;
+            }
         }
         const tagBtn = event.target.closest('[data-tag]');
         if (tagBtn) {
+            if (event.currentTarget === els.sideScroll) {
+                if (Date.now() < state.suppressTagClickUntil) return;
+                if (state.tagSelectMode) {
+                    const tid = tagBtn.dataset.tagId;
+                    if (tid) toggleTagSelect(tid, { shiftKey: event.shiftKey });
+                    return;
+                }
+            }
             state.filter = 'tag';
             state.tag = tagBtn.dataset.tag;
             setMobileSideOpen(false);
@@ -1689,7 +2914,121 @@ function buildDom() {
     });
     els.mobChips?.addEventListener('click', handleFilterClick);
 
-    /* 拖拽已有角色卡到左侧标签/收藏区快捷打标（绝不触发外部文件导入器） */
+    /* 左侧标签批量操作栏点击 */
+    els.tagBatchBar?.addEventListener('click', async event => {
+        const colorBtn = event.target.closest('[data-tbar-color]');
+        if (colorBtn) {
+            const ids = [...state.selectedTagIds];
+            if (ids.length === 0) return;
+            const n = batchSetTagsColor(ids, colorBtn.dataset.tbarColor || '');
+            state.tagBatchColorOpen = false;
+            if (n > 0) toast('success', `已更新 ${n} 个标签颜色`);
+            renderSidebar();
+            return;
+        }
+        const act = event.target.closest('[data-tbar]')?.dataset.tbar;
+        if (!act) return;
+        if (act === 'exit') return exitTagSelectMode();
+        if (act === 'toggle-all') {
+            const all = collectShelfTags(getCharacters(), getCtx());
+            const allSel = all.length > 0 && all.every(t => state.selectedTagIds.has(t.id));
+            if (allSel) state.selectedTagIds.clear();
+            else for (const t of all) state.selectedTagIds.add(t.id);
+            renderSidebar();
+            return;
+        }
+        if (act === 'color') {
+            state.tagBatchColorOpen = !state.tagBatchColorOpen;
+            renderTagBatchBar();
+            return;
+        }
+        const ids = [...state.selectedTagIds];
+        if (ids.length === 0) return;
+        if (act === 'apply-to-chars') {
+            const tags = getSelectedTagObjects();
+            const chars = getSelectedCharacters();
+            await batchAttachTagsToCharacters(tags, chars);
+            return;
+        }
+        if (act === 'merge') {
+            await batchMergeTags(ids);
+            return;
+        }
+        if (act === 'unbind') {
+            const ok = await confirmDialog(
+                `确定清空选中的 ${ids.length} 个标签下的全部角色关联吗？（标签本身会保留）`,
+                '清空关联',
+            );
+            if (!ok) return;
+            const affected = batchUnbindTagsFromAllChars(ids);
+            toast('success', `已解除 ${affected} 张角色卡的选中标签关联`);
+            return;
+        }
+        if (act === 'delete') {
+            const ok = await confirmDialog(
+                `确定批量删除选中的 ${ids.length} 个标签吗？\n不会删除任何角色卡。`,
+                `删除 ${ids.length} 个标签`,
+            );
+            if (!ok) return;
+            const n = deleteTagsByIds(ids);
+            if (n > 0) toast('success', `已批量删除 ${n} 个标签`);
+            if (state.selectedTagIds.size === 0) exitTagSelectMode();
+        }
+    });
+
+    /* 主区角色卡批量操作栏点击 */
+    els.charBatchBar?.addEventListener('click', async event => {
+        const act = event.target.closest('[data-cbar]')?.dataset.cbar;
+        if (!act) return;
+        if (act === 'exit') return exitCharSelectMode();
+        if (act === 'clear') {
+            state.selectedCharAvatars.clear();
+            renderMain();
+            renderTagBatchBar();
+            return;
+        }
+        if (act === 'select-all') {
+            const vis = getVisibleRows().map(r => r.ch?.avatar).filter(Boolean);
+            const allSel = vis.length > 0 && vis.every(av => state.selectedCharAvatars.has(av));
+            if (allSel) {
+                for (const av of vis) state.selectedCharAvatars.delete(av);
+            } else {
+                for (const av of vis) state.selectedCharAvatars.add(av);
+            }
+            renderMain();
+            renderTagBatchBar();
+            return;
+        }
+        if (act === 'invert') {
+            const vis = getVisibleRows().map(r => r.ch?.avatar).filter(Boolean);
+            for (const av of vis) {
+                if (state.selectedCharAvatars.has(av)) state.selectedCharAvatars.delete(av);
+                else state.selectedCharAvatars.add(av);
+            }
+            renderMain();
+            renderTagBatchBar();
+            return;
+        }
+        const chars = getSelectedCharacters();
+        if (chars.length === 0) return;
+        if (act === 'tags') return openBatchTagModal();
+        if (act === 'remove-cur-tag') {
+            if (state.filter !== 'tag' || !state.tag) return;
+            const tagObj = (getCtx()?.tags ?? []).find(t => t?.name === state.tag);
+            if (tagObj) batchRemoveTagFromCharacters(tagObj, chars);
+            return;
+        }
+        if (act === 'fav') {
+            const allFav = chars.every(isFav);
+            await batchSetFavoriteCharacters(chars, !allFav);
+            return;
+        }
+        if (act === 'delete') {
+            await openBatchDeleteModal(chars.map(c => c.avatar));
+        }
+    });
+
+    /* 拖拽角色卡（单选与多选批量拖动 -> 左侧标签/收藏/新建/删除） */
     els.grid.addEventListener('dragstart', event => {
         const card = event.target.closest('[data-idx]');
         if (!card || event.target.closest('button')) {
@@ -1698,65 +3037,214 @@ function buildDom() {
         }
         const idx = Number(card.dataset.idx);
         const ch = getCharacters()[idx];
-        if (!Number.isFinite(idx) || !ch) {
+        if (!Number.isFinite(idx) || !ch?.avatar) {
             event.preventDefault();
             return;
         }
-        state.draggingCharIdx = idx;
+
+        const dragAvatars =
+            state.charSelectMode && state.selectedCharAvatars.has(ch.avatar)
+                ? [...state.selectedCharAvatars]
+                : [ch.avatar];
+
+        state.draggingCharAvatars = dragAvatars;
         if (event.dataTransfer) {
-            event.dataTransfer.effectAllowed = 'copy';
+            event.dataTransfer.effectAllowed = 'copyMove';
             event.dataTransfer.setData('application/x-st-char-idx', String(idx));
+            event.dataTransfer.setData('application/x-st-char-avatars', JSON.stringify(dragAvatars));
+            if (dragAvatars.length > 1) {
+                const ghost = createDragGhost(`正在拖动 ${dragAvatars.length} 张角色卡`);
+                try {
+                    event.dataTransfer.setDragImage(ghost, 20, 18);
+                } catch {
+                    /* 忽略 */
+                }
+            }
         }
-        card.classList.add('is-dragging');
+
+        const avSet = new Set(dragAvatars);
+        els.grid.querySelectorAll('[data-avatar]').forEach(el => {
+            if (avSet.has(el.dataset.avatar)) el.classList.add('is-dragging');
+        });
         document.body.classList.add('st-dragging-card');
+        requestAnimationFrame(() => {
+            if (state.draggingCharAvatars.length === 0) return;
+            renderSidebar();
+            renderCharBatchBar();
+        });
     });
 
-    els.grid.addEventListener('dragend', () => clearCardDragState());
-    window.addEventListener('dragend', () => clearCardDragState());
-    window.addEventListener('blur', () => clearCardDragState());
+    /* 拖拽左侧标签（单选与多选批量拖动 -> 左侧排序 / 删除区 / 拖到角色卡批量打标） */
+    els.sideScroll.addEventListener('dragstart', event => {
+        const item = event.target.closest('.st-shelf-tag-item');
+        if (!item || event.target.closest('button')) {
+            event.preventDefault();
+            return;
+        }
+        const tid = item.dataset.tagId;
+        if (!tid) {
+            event.preventDefault();
+            return;
+        }
 
-    const dropSelector = '[data-drop-tag], [data-drop-fav], [data-drop-create-tag]';
-    els.col.addEventListener('dragover', event => {
-        if (state.draggingCharIdx === null && !document.body.classList.contains('st-dragging-card')) return;
-        const target = event.target.closest(dropSelector);
-        els.col.querySelectorAll('.is-drop-over').forEach(el => {
-            if (el !== target) el.classList.remove('is-drop-over');
+        const dragIds =
+            state.tagSelectMode && state.selectedTagIds.has(tid)
+                ? [...state.selectedTagIds]
+                : [tid];
+
+        state.draggingTagIds = dragIds;
+        if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'copyMove';
+            event.dataTransfer.setData('application/x-st-tag-ids', JSON.stringify(dragIds));
+            if (dragIds.length > 1) {
+                const ghost = createDragGhost(`正在拖动 ${dragIds.length} 个标签`);
+                try {
+                    event.dataTransfer.setDragImage(ghost, 20, 18);
+                } catch {
+                    /* 忽略 */
+                }
+            }
+        }
+
+        const idSet = new Set(dragIds);
+        els.sideScroll.querySelectorAll('.st-shelf-tag-item').forEach(el => {
+            if (idSet.has(el.dataset.tagId)) el.classList.add('is-dragging');
         });
-        if (!target) return;
-        event.preventDefault();
-        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-        target.classList.add('is-drop-over');
+        document.body.classList.add('st-dragging-tag');
+        requestAnimationFrame(() => {
+            if (state.draggingTagIds.length === 0) return;
+            renderTagBatchBar();
+        });
+    });
+
+    const cleanupAllDrags = () => {
+        clearCardDragState();
+        clearTagDragState();
+    };
+    els.grid.addEventListener('dragend', cleanupAllDrags);
+    els.sideScroll.addEventListener('dragend', cleanupAllDrags);
+    window.addEventListener('dragend', cleanupAllDrags);
+    window.addEventListener('blur', cleanupAllDrags);
+
+    const resolveDraggedChars = event => {
+        let avatars = [...state.draggingCharAvatars];
+        if (avatars.length === 0) {
+            try {
+                const parsed = JSON.parse(event.dataTransfer?.getData('application/x-st-char-avatars') || '[]');
+                if (Array.isArray(parsed)) avatars = parsed.filter(Boolean);
+            } catch {
+                /* 忽略 */
+            }
+        }
+        if (avatars.length === 0) {
+            const rawIdx = Number(event.dataTransfer?.getData('application/x-st-char-idx'));
+            const fallback = Number.isFinite(rawIdx) ? getCharacters()[rawIdx] : null;
+            if (fallback?.avatar) avatars = [fallback.avatar];
+        }
+        const avSet = new Set(avatars);
+        return getCharacters().filter(c => c?.avatar && avSet.has(c.avatar));
+    };
+
+    const resolveDraggedTagIds = event => {
+        if (state.draggingTagIds.length > 0) return [...state.draggingTagIds];
+        try {
+            const parsed = JSON.parse(event.dataTransfer?.getData('application/x-st-tag-ids') || '[]');
+            return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+        } catch {
+            return [];
+        }
+    };
+
+    /* 左侧栏投放：接收角色卡（打标/收藏/新建）或接收标签（拖拽排序/删除） */
+    const charDropSelector = '[data-drop-tag], [data-drop-fav], [data-drop-create-tag]';
+    els.col.addEventListener('dragover', event => {
+        if (state.draggingCharAvatars.length > 0 || document.body.classList.contains('st-dragging-card')) {
+            const target = event.target.closest(charDropSelector);
+            els.col.querySelectorAll('.is-drop-over').forEach(el => {
+                if (el !== target) el.classList.remove('is-drop-over');
+            });
+            if (!target) return;
+            event.preventDefault();
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+            target.classList.add('is-drop-over');
+            return;
+        }
+
+        if (state.draggingTagIds.length > 0 || document.body.classList.contains('st-dragging-tag')) {
+            const trash = event.target.closest('[data-drop-delete-tags]');
+            const tagTarget = event.target.closest('[data-drop-tag-order]');
+            els.col
+                .querySelectorAll('.is-drop-over, .is-drop-before, .is-drop-after')
+                .forEach(el => el.classList.remove('is-drop-over', 'is-drop-before', 'is-drop-after'));
+            if (trash) {
+                event.preventDefault();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+                trash.classList.add('is-drop-over');
+                return;
+            }
+            if (tagTarget && !state.draggingTagIds.includes(tagTarget.dataset.tagId)) {
+                event.preventDefault();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+                const rect = tagTarget.getBoundingClientRect();
+                const after = event.clientY > rect.top + rect.height / 2;
+                tagTarget.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+            }
+        }
     });
 
     els.col.addEventListener('dragleave', event => {
-        const target = event.target.closest(dropSelector);
+        const target = event.target.closest(`${charDropSelector}, [data-drop-delete-tags], [data-drop-tag-order]`);
         if (target && !target.contains(event.relatedTarget)) {
-            target.classList.remove('is-drop-over');
+            target.classList.remove('is-drop-over', 'is-drop-before', 'is-drop-after');
         }
     });
 
-    els.col.addEventListener('drop', event => {
-        const target = event.target.closest(dropSelector);
+    els.col.addEventListener('drop', async event => {
+        if (state.draggingTagIds.length > 0 || document.body.classList.contains('st-dragging-tag')) {
+            const draggedIds = resolveDraggedTagIds(event);
+            const trash = event.target.closest('[data-drop-delete-tags]');
+            const tagTarget = event.target.closest('[data-drop-tag-order]');
+            if (draggedIds.length === 0 || (!trash && !tagTarget)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const dropAfter = tagTarget
+                ? event.clientY > tagTarget.getBoundingClientRect().top + tagTarget.getBoundingClientRect().height / 2
+                : false;
+            const targetId = tagTarget?.dataset.tagId;
+            clearTagDragState();
+
+            if (trash) {
+                const ok = await confirmDialog(
+                    `确定删除拖入的 ${draggedIds.length} 个标签吗？\n不会删除任何角色卡。`,
+                    `删除 ${draggedIds.length} 个标签`,
+                );
+                if (ok) {
+                    const n = deleteTagsByIds(draggedIds);
+                    if (n > 0) toast('success', `已删除 ${n} 个标签`);
+                }
+                return;
+            }
+            if (targetId && !draggedIds.includes(targetId)) {
+                reorderShelfTags(draggedIds, targetId, dropAfter ? 'after' : 'before');
+            }
+            return;
+        }
+
+        const target = event.target.closest(charDropSelector);
         if (!target) return;
-        const rawIdx =
-            state.draggingCharIdx !== null
-                ? state.draggingCharIdx
-                : Number(event.dataTransfer?.getData('application/x-st-char-idx'));
-        if (!Number.isFinite(rawIdx)) return;
+        const chars = resolveDraggedChars(event);
+        if (chars.length === 0) return;
 
         event.preventDefault();
         event.stopPropagation();
         clearCardDragState();
 
-        const ch = getCharacters()[rawIdx];
-        if (!ch) return;
-
         if (target.dataset.dropFav) {
-            void addFavoriteToCharacter(ch);
+            void batchSetFavoriteCharacters(chars, true);
             return;
         }
         if (target.dataset.dropCreateTag) {
-            void promptCreateTag({ attachToChar: ch });
+            void promptCreateTag({ attachToChars: chars });
             return;
         }
         const tagId = target.dataset.tagId;
@@ -1766,8 +3254,70 @@ function buildDom() {
             (ctx?.tags ?? []).find(t => t?.id === tagId) ??
             (ctx?.tags ?? []).find(t => t?.name === tagName);
         if (tagObj) {
-            void attachTagToCharacter(tagObj, ch);
+            void batchAttachTagsToCharacters([tagObj], chars);
         }
+    });
+
+    /* 悬浮拖拽删除投放区：拖动单张或多选角色卡到此弹出安全删除确认 */
+    els.dragTrashDock?.addEventListener('dragover', event => {
+        if (state.draggingCharAvatars.length === 0 && !document.body.classList.contains('st-dragging-card')) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        els.dragTrashDock.classList.add('is-drop-over');
+    });
+    els.dragTrashDock?.addEventListener('dragleave', event => {
+        if (!els.dragTrashDock.contains(event.relatedTarget)) {
+            els.dragTrashDock.classList.remove('is-drop-over');
+        }
+    });
+    els.dragTrashDock?.addEventListener('drop', event => {
+        const chars = resolveDraggedChars(event);
+        if (chars.length === 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        clearCardDragState();
+        void openBatchDeleteModal(chars.map(c => c.avatar));
+    });
+
+    /* 主区卡片投放：接收从左侧拖来的单个或多个标签直接给卡片批量打标 */
+    els.grid.addEventListener('dragover', event => {
+        if (state.draggingTagIds.length === 0 && !document.body.classList.contains('st-dragging-tag')) return;
+        const card = event.target.closest('[data-idx]');
+        els.grid.querySelectorAll('.is-tag-drop-target').forEach(el => {
+            if (el !== card) el.classList.remove('is-tag-drop-target');
+        });
+        if (!card) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+        card.classList.add('is-tag-drop-target');
+    });
+    els.grid.addEventListener('dragleave', event => {
+        const card = event.target.closest('[data-idx]');
+        if (card && !card.contains(event.relatedTarget)) card.classList.remove('is-tag-drop-target');
+    });
+    els.grid.addEventListener('drop', event => {
+        if (state.draggingTagIds.length === 0 && !document.body.classList.contains('st-dragging-tag')) return;
+        const card = event.target.closest('[data-idx]');
+        if (!card) return;
+        const tagIds = resolveDraggedTagIds(event);
+        if (tagIds.length === 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        clearTagDragState();
+
+        const idx = Number(card.dataset.idx);
+        const ch = getCharacters()[idx];
+        if (!ch?.avatar) return;
+        const ctx = getCtx();
+        const tagObjs = (ctx?.tags ?? []).filter(t => t?.id && tagIds.includes(t.id));
+        if (tagObjs.length === 0) return;
+
+        // 若目标卡已在多选集合中，批量给所有已选角色卡打上这些标签
+        const targets =
+            state.charSelectMode && state.selectedCharAvatars.has(ch.avatar)
+                ? getSelectedCharacters()
+                : [ch];
+        void batchAttachTagsToCharacters(tagObjs, targets);
     });
 
     /* 视口尺寸变化时自动在桌面/手机端单卡宽度之间切换 */
@@ -1853,11 +3403,22 @@ function buildDom() {
         if (state.openMenu) setOpenMenu(null);
     });
 
-    /* 角色卡交互（精准区分世界书按钮 / 存档按钮 / 详情按钮 / 整卡点击） */
+    /* 角色卡交互（多选模式点击切换勾选；常规模式精准区分世界书/存档/详情/整卡点击） */
     els.grid.addEventListener('click', event => {
+        if (Date.now() < state.suppressCardClickUntil) {
+            event.preventDefault();
+            return;
+        }
         const card = event.target.closest('[data-idx]');
         if (!card) return;
         const idx = Number(card.dataset.idx);
+        const avatar = card.dataset.avatar || getCharacters()[idx]?.avatar;
+        if (state.charSelectMode) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (avatar) toggleCharSelect(avatar, { shiftKey: event.shiftKey });
+            return;
+        }
         const actTarget = event.target.closest('[data-act]');
         const act = actTarget?.dataset.act;
         if (act && act !== 'card') {
@@ -1873,7 +3434,13 @@ function buildDom() {
         const card = event.target.closest('[data-idx]');
         if (!card || event.target.closest('button')) return;
         event.preventDefault();
-        handleCardAct(Number(card.dataset.idx), null, null);
+        const idx = Number(card.dataset.idx);
+        if (state.charSelectMode) {
+            const avatar = card.dataset.avatar || getCharacters()[idx]?.avatar;
+            if (avatar) toggleCharSelect(avatar, { shiftKey: event.shiftKey });
+            return;
+        }
+        handleCardAct(idx, null, null);
     });
 
     els.grid.addEventListener(
@@ -1887,11 +3454,19 @@ function buildDom() {
         true,
     );
 
-    /* Esc 关闭菜单、标签管理或详情 */
+    /* Esc 关闭菜单、批量弹窗、多选模式、标签管理或详情 */
     document.addEventListener('keydown', event => {
         if (event.key !== 'Escape') return;
         if (state.openMenu) {
             setOpenMenu(null);
+            return;
+        }
+        if (state.batchDelOpen) {
+            closeBatchDeleteModal();
+            return;
+        }
+        if (state.batchTagOpen) {
+            closeBatchTagModal();
             return;
         }
         if (state.tagMgrOpen) {
@@ -1900,10 +3475,22 @@ function buildDom() {
         }
         if (detail.isOpen()) {
             detail.close();
+            return;
+        }
+        if (state.charSelectMode) {
+            exitCharSelectMode();
+            return;
+        }
+        if (state.tagSelectMode) {
+            exitTagSelectMode();
         }
     });
 
-    onPrefsChange(() => {
+    onPrefsChange(prefs => {
+        state.sort = prefs.shelfSort || 'recent';
+        if (Number.isFinite(prefs.sidebarWidth)) {
+            document.body.style.setProperty('--st-col-w', `${prefs.sidebarWidth}px`);
+        }
         renderTopbar();
         renderMain();
     });
@@ -1941,7 +3528,18 @@ export function destroyShelf() {
     state.tagMgrEl?.remove();
     state.tagMgrEl = null;
     state.tagMgrOpen = false;
+    state.batchTagEl?.remove();
+    state.batchTagEl = null;
+    state.batchTagOpen = false;
+    state.batchDelEl?.remove();
+    state.batchDelEl = null;
+    state.batchDelOpen = false;
+    state.charSelectMode = false;
+    state.selectedCharAvatars.clear();
+    state.tagSelectMode = false;
+    state.selectedTagIds.clear();
     clearCardDragState();
+    clearTagDragState();
     state.els?.shelf.remove();
     state.els = null;
     state.mounted = false;

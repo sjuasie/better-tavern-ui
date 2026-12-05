@@ -1,6 +1,6 @@
 # BetterTavern UI
 
-> **v0.3** · 面向 SillyTavern（及 TauriTavern）的现代书架与沉浸式阅读界面插件  
+> **v0.4** · 面向 SillyTavern（及 TauriTavern）的现代书架与沉浸式阅读界面插件  
 > 在不改动酒馆原生功能的前提下优化前端交互 · 致力于兼容社区自定义 CSS、酒馆助手（JS-Slash-Runner）及各类酒馆扩展生态  
 
 **BetterTavern UI** 为 SillyTavern 打造了一套更清晰的「书架首页 + 沉浸阅读页」交互界面：打开酒馆先进入清爽直观的角色卡书架，点开角色卡即可无缝切入熟悉的原生聊天舞台，兼顾高效的日常整理与原汁原味的阅读排版。
@@ -105,10 +105,10 @@
 可能会。本插件提供的皮肤仅作用于书架、详情弹窗、世界书与设置工作台；进入聊天/阅读页后，消息气泡、排版与底部输入栏都会保留你原有的酒馆主题与自定义 CSS，两侧快捷栏也会自动匹配当前主题色。**但部分大幅改写酒馆底层页面布局的主题可能会与本插件冲突**，导致界面错位或塌陷，后续会持续完善对社区各类主题的兼容。如遇到严重的页面异常、无法在界面内关闭扩展，可直接前往 `酒馆安装目录\public（或你的用户名）\scripts\extensions\third-party` 或 `TauriTavern安装目录\data\extensions\third-party` 删除 `better-tavern-ui` 文件夹后刷新即可恢复。
 
 **Q：兼容酒馆助手（JS-Slash-Runner）和其他第三方扩展吗？**  
-兼容。插件不往 `#chat` 消息流内部注入任何持久 DOM，这意味可以兼容鸡尾酒或TauriTavern提供的性能工具。
+尽可能兼容社区生态是本插件的设计原则。插件不往 `#chat` 消息流内部注入任何持久 DOM，这意味可以兼容鸡尾酒、TauriTavern原生性能工具等优秀插件。
 
-**Q：偏好设置和游玩时长统计等数据存在哪里？会改坏我的角色卡或 `settings.json` 吗？**  
-全部保存在浏览器本地 `localStorage` 中（`better-tavern-ui:*`），不会向角色卡或酒馆 `settings.json` 写入多余字段。
+**Q：偏好设置、世界书分组和游玩时长统计等数据存在哪里？会改坏我的角色卡吗？**  
+不会改动任何角色卡文件。界面偏好、世界书分组与上次阅读记录统一保存在酒馆 `data` 目录的扩展配置中（`data/<用户>/settings.json` 的 `extension_settings.better_tavern_ui` 独立命名空间），可随 SillyTavern 服务端或 TauriTavern 同步 `data` 目录自动实现跨设备同步，不影响酒馆原生配置项；高频游玩时长与字数统计以及首帧加速缓存保留在浏览器本地 `localStorage` 中。
 
 ---
 

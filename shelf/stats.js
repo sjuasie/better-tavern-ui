@@ -7,6 +7,7 @@
  */
 
 import { getCtx } from './util.js';
+import { getSyncedLastSession, writeSyncedLastSession } from './sync-store.js';
 
 const STATS_KEY = 'better-tavern-ui:stats:v1';
 const LEGACY_STATS_KEY = 'st-modern-ui:stats:v1';
@@ -82,27 +83,33 @@ export function onStatsChange(fn) {
 
 export function saveLastSession({ avatar, name, chat }) {
     if (!avatar) return;
+    const payload = { avatar, name: name ?? '', chat: chat ?? '', at: Date.now() };
     try {
-        localStorage.setItem(
-            LAST_SESSION_KEY,
-            JSON.stringify({ avatar, name: name ?? '', chat: chat ?? '', at: Date.now() }),
-        );
+        localStorage.setItem(LAST_SESSION_KEY, JSON.stringify(payload));
     } catch {
         /* 忽略 */
     }
+    writeSyncedLastSession(payload);
 }
 
 export function getLastSession() {
+    let local = null;
     try {
         const str = localStorage.getItem(LAST_SESSION_KEY) ?? localStorage.getItem(LEGACY_LAST_SESSION_KEY);
         const raw = JSON.parse(str ?? 'null');
         if (str && !localStorage.getItem(LAST_SESSION_KEY)) {
             localStorage.setItem(LAST_SESSION_KEY, str);
         }
-        return raw?.avatar ? raw : null;
+        if (raw?.avatar) local = raw;
     } catch {
-        return null;
+        local = null;
     }
+
+    const synced = getSyncedLastSession();
+    if (synced && (!local || (Number(synced.at) || 0) >= (Number(local.at) || 0))) {
+        return synced;
+    }
+    return local;
 }
 
 /* ------------------------------------------------------------------ */

@@ -293,28 +293,44 @@ body.st-modern #st-shelf .st-mob-chips {
 body.st-modern #st-shelf .st-col-add {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    height: 27px;
-    padding: 0 8px;
+    gap: 3px;
+    height: 24px;
+    padding: 0 6px;
     border: 1px solid var(--sh-line-strong);
-    border-radius: var(--st-r-sm);
+    border-radius: var(--st-r-xs);
     background: var(--sh-bg-card);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 12px;
+    font-size: 11px;
     cursor: pointer;
     white-space: nowrap;
-    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease, color 120ms ease;
+}
+
+body.st-modern #st-shelf .st-col-add.is-active {
+    background: var(--sh-primary);
+    border-color: var(--sh-primary);
+    color: var(--sh-primary-fg);
+    font-weight: 600;
+}
+
+body.st-modern #st-shelf .st-col-add.is-active i {
+    color: var(--sh-primary-fg);
 }
 
 body.st-modern #st-shelf .st-col-add i {
-    font-size: 10.5px;
+    font-size: 10px;
     color: var(--sh-accent-fg);
 }
 
 body.st-modern #st-shelf .st-col-add:hover {
     border-color: var(--sh-accent);
     background: var(--sh-hover);
+}
+
+body.st-modern #st-shelf .st-col-add.is-active:hover {
+    background: var(--sh-primary-hover);
+    border-color: var(--sh-primary-hover);
 }
 
 body.st-modern #st-shelf .st-col-scroll {
@@ -344,34 +360,40 @@ body.st-modern #st-shelf .st-col-label-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
-    margin: 2px 6px 6px;
+    flex-wrap: wrap;
+    gap: 5px 6px;
+    margin: 2px 4px 7px;
+}
+
+body.st-modern #st-shelf .st-col-tag-ops {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
 }
 
 body.st-modern #st-shelf .st-col-label {
     margin: 0;
     font-size: 12px;
-    font-weight: 500;
-    color: var(--sh-fg3);
-    letter-spacing: 0.03em;
+    font-weight: 600;
+    color: var(--sh-fg2);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
 }
 
 body.st-modern #st-shelf .st-drag-tag-tip {
-    display: inline-flex;
+    display: none;
     align-items: center;
-    gap: 4px;
-    padding: 1px 7px;
-    border-radius: 999px;
+    gap: 5px;
+    margin: 0 4px 7px;
+    padding: 4px 8px;
+    border-radius: var(--st-r-sm);
     background: var(--sh-sel-bg);
     border: 1px solid var(--sh-sel-line);
     color: var(--sh-accent-fg);
     font-size: 11px;
     font-weight: 500;
-    opacity: 0;
-    transform: translateY(-2px);
     pointer-events: none;
-    transition: opacity 150ms ease, transform 150ms ease;
-    white-space: nowrap;
 }
 
 body.st-modern #st-shelf .st-drag-tag-tip i {
@@ -483,7 +505,12 @@ body.st-modern #st-shelf .st-shelf-drop-badge {
     white-space: nowrap;
 }
 
-/* ---------- 拖拽角色卡时的左侧标签弱引导高亮 ---------- */
+/* ---------- 拖拽角色卡时的背景轻柔压暗与左侧投放引导 ---------- */
+
+body.st-modern.st-dragging-card #st-shelf .st-grid {
+    filter: brightness(0.92);
+    transition: filter 140ms ease;
+}
 
 body.st-modern.st-dragging-card #st-shelf .st-book-card.is-dragging,
 body.st-modern.st-dragging-card #st-shelf .st-gcard.is-dragging,
@@ -496,12 +523,11 @@ body.st-modern.st-dragging-card #st-shelf .st-col-tags-zone {
     background: var(--sh-sel-bg);
     border-color: var(--sh-accent);
     border-style: dashed;
-    box-shadow: 0 0 0 3px var(--sh-ring);
+    box-shadow: 0 0 0 2px var(--sh-ring);
 }
 
 body.st-modern.st-dragging-card #st-shelf .st-drag-tag-tip {
-    opacity: 1;
-    transform: translateY(0);
+    display: flex;
 }
 
 body.st-modern.st-dragging-card #st-shelf [data-drop-tag],
@@ -520,7 +546,7 @@ body.st-modern.st-dragging-card #st-shelf [data-drop-fav].is-drop-over,
 body.st-modern.st-dragging-card #st-shelf [data-drop-create-tag].is-drop-over {
     border-style: solid;
     border-color: var(--sh-accent);
-    background: var(--sh-bg-card);
+    background: var(--sh-sel-bg);
     color: var(--sh-accent-fg);
     box-shadow: 0 0 0 2px var(--sh-ring);
     transform: translateX(3px);
@@ -601,6 +627,7 @@ body.st-modern #st-shelf .st-col-resizer.is-dragging span {
  * ================================================================== */
 
 body.st-modern #st-shelf .st-main {
+    position: relative;
     flex: 1 1 auto;
     min-width: 0;
     display: flex;
@@ -2327,5 +2354,882 @@ body.st-modern #st-tag-manager .st-btn:disabled {
 
     body.st-modern #st-tag-manager .st-tm-foot {
         justify-content: flex-end;
+    }
+}
+
+/* ==================================================================
+ * 五、角色卡 & 左侧标签批量多选、批量拖拽与弹窗
+ * ================================================================== */
+
+body.st-modern .st-drag-ghost {
+    position: fixed;
+    top: -999px;
+    left: -999px;
+    padding: 6px 13px;
+    border-radius: 999px;
+    background: var(--sh-primary);
+    color: var(--sh-primary-fg);
+    font-family: var(--st-font);
+    font-size: 12.5px;
+    font-weight: 600;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+body.st-modern #st-shelf .st-main-heading {
+    align-items: center;
+}
+
+body.st-modern #st-shelf .st-char-select-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    margin-left: 4px;
+    padding: 0 10px;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-card);
+    color: var(--sh-fg2);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    flex: 0 0 auto;
+    box-shadow: var(--sh-shadow-xs);
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+body.st-modern #st-shelf .st-char-select-btn:hover {
+    border-color: var(--sh-accent);
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-shelf .st-char-select-btn.is-active {
+    background: var(--sh-primary);
+    border-color: var(--sh-primary);
+    color: var(--sh-primary-fg);
+}
+
+/* 通用圆形/圆角勾选框 */
+body.st-modern #st-shelf .st-sel-chk {
+    display: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    border: 2px solid rgba(255, 255, 255, 0.88);
+    background: rgba(16, 18, 26, 0.52);
+    color: #fff;
+    font-size: 11px;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    transition: background-color 110ms ease, border-color 110ms ease, transform 110ms ease;
+}
+
+body.st-modern #st-shelf .st-sel-chk.is-checked {
+    background: var(--sh-primary);
+    border-color: var(--sh-primary);
+    color: var(--sh-primary-fg);
+}
+
+body.st-modern #st-shelf .st-tag-sel-chk,
+body.st-modern #st-shelf .st-gcard-sel-chk,
+body.st-modern #st-shelf .st-row-sel-chk {
+    width: 17px;
+    height: 17px;
+    border-radius: 5px;
+    border: 1.5px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+    box-shadow: none;
+    font-size: 10px;
+}
+
+body.st-modern #st-shelf .st-card-sel-chk {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 6;
+}
+
+body.st-modern #st-shelf.is-char-selecting .st-card-sel-chk,
+body.st-modern #st-shelf.is-char-selecting .st-gcard-sel-chk,
+body.st-modern #st-shelf.is-char-selecting .st-row-sel-chk {
+    display: inline-flex;
+}
+
+body.st-modern #st-shelf.is-char-selecting .st-book-fav {
+    left: 34px;
+}
+
+body.st-modern #st-shelf.is-char-selecting .st-book-quick {
+    opacity: 0 !important;
+    pointer-events: none;
+}
+
+body.st-modern #st-shelf.is-char-selecting .st-book-card.is-selected .st-book {
+    box-shadow: 0 0 0 2.5px var(--sh-accent), var(--sh-shadow-md);
+}
+
+body.st-modern #st-shelf.is-char-selecting .st-gcard.is-selected,
+body.st-modern #st-shelf.is-char-selecting .st-row.is-selected {
+    border-color: var(--sh-accent);
+    background: var(--sh-sel-bg);
+    box-shadow: 0 0 0 1.5px var(--sh-sel-line);
+}
+
+body.st-modern #st-shelf.is-char-selecting .st-gcard {
+    position: relative;
+}
+
+body.st-modern #st-shelf.is-char-selecting .st-row {
+    grid-template-columns: 20px 44px minmax(0, 1fr) auto;
+}
+
+/* 左侧标签多选态 + 拖拽排序态 */
+body.st-modern #st-shelf.is-tag-selecting .st-tag-sel-chk {
+    display: inline-flex;
+}
+
+body.st-modern #st-shelf.is-tag-selecting .st-tag-quick-del {
+    display: none !important;
+}
+
+body.st-modern #st-shelf.is-tag-selecting .st-shelf-tag-item:hover .st-shelf-item-count {
+    display: inline;
+}
+
+body.st-modern #st-shelf .st-shelf-tag-item.is-tag-selected {
+    background: var(--sh-sel-bg);
+    border-color: var(--sh-sel-line);
+}
+
+body.st-modern.st-dragging-tag #st-shelf .st-shelf-tag-item.is-dragging {
+    opacity: 0.45;
+}
+
+body.st-modern.st-dragging-tag #st-shelf .st-shelf-tag-item.is-drop-before {
+    box-shadow: inset 0 2.5px 0 var(--sh-accent);
+}
+
+body.st-modern.st-dragging-tag #st-shelf .st-shelf-tag-item.is-drop-after {
+    box-shadow: inset 0 -2.5px 0 var(--sh-accent);
+}
+
+body.st-modern.st-dragging-tag #st-shelf .st-book-card.is-tag-drop-target .st-book,
+body.st-modern.st-dragging-tag #st-shelf .st-gcard.is-tag-drop-target,
+body.st-modern.st-dragging-tag #st-shelf .st-row.is-tag-drop-target {
+    box-shadow: 0 0 0 2.5px var(--sh-accent), 0 0 0 5px var(--sh-ring);
+}
+
+/* 左侧标签批量操作悬浮卡片栏 */
+body.st-modern #st-shelf .st-col-batch-bar {
+    flex: 0 0 auto;
+    margin: 0 8px 8px;
+    padding: 9px 10px;
+    border: 1.5px solid var(--sh-sel-line);
+    border-radius: var(--st-r-md);
+    background: var(--sh-bg-card);
+    box-shadow: var(--sh-shadow-md);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    box-sizing: border-box;
+    z-index: 6;
+}
+
+body.st-modern #st-shelf .st-col-batch-bar[hidden] {
+    display: none;
+}
+
+body.st-modern #st-shelf .st-tbar-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--sh-fg2);
+}
+
+body.st-modern #st-shelf .st-tbar-count strong {
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-shelf .st-tbar-top-ops {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+body.st-modern #st-shelf .st-tbar-link,
+body.st-modern #st-shelf .st-cbar-link {
+    border: 0;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--sh-accent-fg);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+body.st-modern #st-shelf .st-tbar-link:hover,
+body.st-modern #st-shelf .st-cbar-link:hover {
+    background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-shelf .st-tbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+body.st-modern #st-shelf .st-tbar-btn {
+    flex: 1 1 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 27px;
+    padding: 0 7px;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-card);
+    color: var(--sh-fg);
+    font-family: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+body.st-modern #st-shelf .st-tbar-btn:hover:not(:disabled) {
+    border-color: var(--sh-accent);
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-shelf .st-tbar-btn.is-active,
+body.st-modern #st-shelf .st-tbar-btn.is-accent {
+    background: var(--sh-sel-bg);
+    border-color: var(--sh-sel-line);
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-shelf .st-tbar-btn.is-danger {
+    color: var(--sh-danger);
+    border-color: rgba(239, 100, 97, 0.35);
+}
+
+body.st-modern #st-shelf .st-tbar-btn.is-danger:hover:not(:disabled) {
+    background: var(--sh-danger-bg);
+    border-color: var(--sh-danger);
+    color: var(--sh-danger);
+}
+
+body.st-modern #st-shelf .st-tbar-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+}
+
+body.st-modern #st-shelf .st-tbar-palette {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-card);
+    border: 1px solid var(--sh-line);
+}
+
+body.st-modern #st-shelf .st-tbar-swatch {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(255, 255, 255, 0.25);
+    cursor: pointer;
+    padding: 0;
+}
+
+body.st-modern #st-shelf .st-tbar-clear-color {
+    margin-left: auto;
+    height: 22px;
+    padding: 0 7px;
+    border: 1px solid var(--sh-line);
+    border-radius: 4px;
+    background: var(--sh-bg-side);
+    color: var(--sh-fg2);
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+/* 主区角色卡顶部常驻悬浮多选操作条（紧邻「多选」按钮，清晰视觉层级） */
+body.st-modern #st-shelf .st-char-batch-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin: 10px 22px 2px;
+    padding: 9px 14px;
+    border: 1.5px solid var(--sh-sel-line);
+    border-radius: var(--st-r-md);
+    background: linear-gradient(135deg, var(--sh-sel-bg) 0%, var(--sh-bg-card) 58%);
+    box-shadow: var(--sh-shadow-md);
+    box-sizing: border-box;
+    z-index: 12;
+}
+
+body.st-modern #st-shelf .st-char-batch-bar[hidden] {
+    display: none;
+}
+
+body.st-modern #st-shelf .st-cbar-left {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--sh-fg2);
+}
+
+body.st-modern #st-shelf .st-cbar-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 25px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: var(--sh-primary);
+    color: var(--sh-primary-fg);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+body.st-modern #st-shelf .st-cbar-badge strong {
+    color: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+body.st-modern #st-shelf .st-cbar-drag-hint {
+    font-size: 11.5px;
+    color: var(--sh-fg2);
+    margin-left: 2px;
+}
+
+body.st-modern #st-shelf .st-cbar-ops {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-left: auto;
+}
+
+body.st-modern #st-shelf .st-cbar-ops .st-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+}
+
+/* 顶部居中高层级悬浮拖拽删除投放区（拖起任意单卡/多选卡时立即浮现，不挤压下方卡片布局） */
+body.st-modern #st-shelf .st-drag-trash-dock {
+    position: absolute;
+    top: 66px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 36;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-width: 280px;
+    max-width: calc(100% - 36px);
+    height: 46px;
+    padding: 0 22px;
+    border: 2px dashed var(--sh-danger);
+    border-radius: var(--st-r-pill);
+    background: var(--sh-bg-card);
+    color: var(--sh-danger);
+    font-size: 13.5px;
+    font-weight: 600;
+    box-shadow: 0 14px 36px rgba(239, 90, 87, 0.28), 0 0 0 4px var(--sh-danger-bg);
+    box-sizing: border-box;
+    transition: transform 130ms ease, background-color 130ms ease, box-shadow 130ms ease, border-style 130ms ease;
+}
+
+body.st-modern #st-shelf .st-drag-trash-dock[hidden] {
+    display: none;
+}
+
+body.st-modern #st-shelf .st-trash-dock-ico {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--sh-danger-bg);
+    color: var(--sh-danger);
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-shelf .st-trash-dock-txt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-shelf .st-drag-trash-dock.is-drop-over {
+    border-style: solid;
+    background: var(--sh-danger);
+    color: #ffffff;
+    transform: translateX(-50%) scale(1.04);
+    box-shadow: 0 18px 44px rgba(239, 90, 87, 0.42), 0 0 0 6px var(--sh-danger-bg);
+}
+
+body.st-modern #st-shelf .st-drag-trash-dock.is-drop-over .st-trash-dock-ico {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+}
+
+/* 左侧标签拖拽删除投放区 */
+body.st-modern #st-shelf .st-drop-trash {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: 100%;
+    height: 38px;
+    padding: 0 12px;
+    border: 2px dashed var(--sh-danger);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-danger-bg);
+    color: var(--sh-danger);
+    font-size: 12.5px;
+    font-weight: 600;
+    box-sizing: border-box;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+body.st-modern #st-shelf .st-drop-trash.is-drop-over {
+    border-style: solid;
+    border-color: var(--sh-danger);
+    background: var(--sh-danger);
+    color: #ffffff;
+    transform: scale(1.02);
+}
+
+/* 批量打标签弹窗 (#st-batch-tag-modal) & 批量删除弹窗 (#st-batch-del-modal) */
+body.st-modern #st-batch-tag-modal,
+body.st-modern #st-batch-del-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 3055;
+    display: none;
+    place-items: center;
+    padding: 16px;
+    background: var(--sh-backdrop);
+    font-family: var(--st-font);
+    color: var(--sh-fg);
+    text-shadow: none;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-batch-tag-modal.is-open,
+body.st-modern #st-batch-del-modal.is-open {
+    display: grid;
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-card,
+body.st-modern #st-batch-del-modal .st-bd-card {
+    width: min(520px, 100%);
+    max-height: min(84vh, 660px);
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--st-r-lg);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.42);
+    overflow: hidden;
+}
+
+body.st-modern #st-batch-tag-modal .st-tm-head,
+body.st-modern #st-batch-tag-modal .st-tm-toolbar,
+body.st-modern #st-batch-tag-modal .st-tm-foot {
+    flex: 0 0 auto;
+    padding: 12px 16px;
+}
+
+body.st-modern #st-batch-tag-modal .st-tm-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
+}
+
+body.st-modern #st-batch-tag-modal .st-tm-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+body.st-modern #st-batch-tag-modal .st-tm-title-wrap i {
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-batch-tag-modal .st-tm-title-wrap h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+body.st-modern #st-batch-tag-modal .st-tm-total {
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--sh-hover);
+    color: var(--sh-fg2);
+    font-size: 12px;
+}
+
+body.st-modern #st-batch-tag-modal .st-tm-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border-bottom: 1px solid var(--sh-line);
+    background: var(--sh-bg-main);
+}
+
+body.st-modern #st-batch-tag-modal .st-tm-create-row {
+    display: flex;
+    gap: 8px;
+}
+
+body.st-modern #st-batch-tag-modal .st-tm-new-in,
+body.st-modern #st-batch-tag-modal .st-tm-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-card);
+    color: var(--sh-fg);
+    font-family: inherit;
+    font-size: 12.5px;
+    outline: 0;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-list {
+    flex: 1 1 auto;
+    min-height: 150px;
+    overflow-y: auto;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    scrollbar-width: thin;
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--sh-line);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-side);
+    color: var(--sh-fg);
+    font-family: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-row:hover {
+    border-color: var(--sh-accent);
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-row.is-all {
+    background: var(--sh-sel-bg);
+    border-color: var(--sh-sel-line);
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-box {
+    width: 17px;
+    height: 17px;
+    border-radius: 4px;
+    border: 1.5px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-row.is-all .st-bt-box,
+body.st-modern #st-batch-tag-modal .st-bt-row.is-partial .st-bt-box {
+    background: var(--sh-primary);
+    border-color: var(--sh-primary);
+    color: var(--sh-primary-fg);
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-diff {
+    flex: 0 0 auto;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-diff.is-add {
+    background: rgba(52, 195, 143, 0.16);
+    color: #34c38f;
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-diff.is-rm {
+    background: rgba(239, 100, 97, 0.16);
+    color: #ef6461;
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-diff.is-mix,
+body.st-modern #st-batch-tag-modal .st-bt-diff.is-done {
+    background: var(--sh-hover);
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-batch-tag-modal .st-tm-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-top: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
+}
+
+body.st-modern #st-batch-tag-modal .st-bt-foot-ops {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+
+/* 批量删除弹窗内部排版 */
+body.st-modern #st-batch-del-modal .st-bd-card {
+    padding: 18px 20px;
+    gap: 14px;
+    overflow-y: auto;
+}
+
+body.st-modern #st-batch-del-modal .st-del-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+body.st-modern #st-batch-del-modal .st-del-ico {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: rgba(239, 100, 97, 0.14);
+    color: var(--sh-danger);
+    display: grid;
+    place-items: center;
+    font-size: 16px;
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-batch-del-modal .st-del-head-txt h4 {
+    margin: 0 0 4px;
+    font-size: 15.5px;
+    font-weight: 600;
+}
+
+body.st-modern #st-batch-del-modal .st-del-head-txt p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--sh-fg2);
+    line-height: 1.55;
+}
+
+body.st-modern #st-batch-del-modal .st-bd-preview {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+body.st-modern #st-batch-del-modal .st-bd-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--sh-bg-side);
+    border: 1px solid var(--sh-line);
+    font-size: 11.5px;
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-batch-del-modal .st-bd-pill.is-more {
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-batch-del-modal .st-del-opts {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+body.st-modern #st-batch-del-modal .st-del-group {
+    padding: 10px 12px;
+    border-radius: var(--st-r-md);
+    border: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+body.st-modern #st-batch-del-modal .st-del-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--sh-fg2);
+}
+
+body.st-modern #st-batch-del-modal .st-del-group-head em {
+    font-style: normal;
+    font-weight: 400;
+    font-size: 11.5px;
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-batch-del-modal .st-bd-sel-exc {
+    border: 1px solid var(--sh-sel-line);
+    border-radius: 999px;
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+    font-family: inherit;
+    font-size: 11px;
+    padding: 2px 8px;
+    cursor: pointer;
+}
+
+body.st-modern #st-batch-del-modal .st-bd-world-list {
+    max-height: 180px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+body.st-modern #st-batch-del-modal .st-del-opt {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 7px 8px;
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-card);
+    border: 1px solid var(--sh-line);
+    cursor: pointer;
+}
+
+body.st-modern #st-batch-del-modal .st-del-opt input {
+    margin-top: 3px;
+    accent-color: var(--sh-danger);
+}
+
+body.st-modern #st-batch-del-modal .st-del-opt-t {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-batch-del-modal .st-del-opt-s {
+    display: block;
+    font-size: 11.5px;
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-batch-del-modal .st-del-opt-warn {
+    display: block;
+    font-size: 11.5px;
+    color: #f5a623;
+}
+
+body.st-modern #st-batch-del-modal .st-del-note {
+    font-size: 12px;
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-batch-del-modal .st-del-acts {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+body.st-modern #st-batch-del-modal .st-bd-progress {
+    margin-right: auto;
+    font-size: 12px;
+    color: var(--sh-fg2);
+}
+
+@media (max-width: 768px) {
+    body.st-modern #st-shelf .st-char-select-btn {
+        margin-left: auto;
+        height: 28px;
+        padding: 0 9px;
+        font-size: 12px;
+    }
+
+    body.st-modern #st-shelf .st-cbar-drag-hint {
+        display: none;
+    }
+
+    body.st-modern #st-shelf .st-char-batch-bar {
+        margin: 8px 10px 2px;
+        padding: 8px 10px;
+        gap: 6px;
+    }
+
+    body.st-modern #st-shelf .st-drag-trash-dock {
+        top: auto;
+        bottom: 14px;
+        min-width: 240px;
+        height: 42px;
+        padding: 0 16px;
+        font-size: 12.5px;
+    }
+
+    body.st-modern #st-shelf .st-cbar-ops {
+        width: 100%;
+        justify-content: flex-end;
+    }
+
+    body.st-modern #st-shelf.is-char-selecting .st-row {
+        grid-template-columns: 18px 38px minmax(0, 1fr) auto;
+    }
+
+    body.st-modern #st-batch-tag-modal .st-tm-foot-hint {
+        display: none;
     }
 }

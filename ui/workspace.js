@@ -13,8 +13,9 @@
  */
 
 import { esc, getCtx, isTauriTavern } from '../shelf/util.js';
-import { getPrefs, setPref } from '../shelf/prefs.js';
+import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
 import { renderSettingsPage } from './settings.js';
+import { syncNativeWorldInfoSelectUI, handleWorldInfoBack } from './worldinfo.js';
 
 const WS_ID = 'st-workspace';
 
@@ -765,6 +766,7 @@ function openLegacyWorldInfo() {
     state.els.modTitle.textContent = '世界书 · 酒馆原生全局设置';
     state.els.subTitle.textContent = '世界书 · 酒馆原生全局设置';
     hostNativeDrawer('WI-SP-button', 'flat-l3');
+    void syncNativeWorldInfoSelectUI();
     renderModalRail();
     state.onStateChange?.('worldinfo');
 }
@@ -843,6 +845,19 @@ export function isWorkspaceOpen() {
     return !!state.activeModule;
 }
 
+export function handleWorkspaceBack() {
+    if (!state.mounted || !state.activeModule) return false;
+    if (state.root?.classList.contains('is-sub-drawer-open')) {
+        setSubDrawerOpen(false);
+        return true;
+    }
+    if (state.activeModule === 'worldinfo' && handleWorldInfoBack()) {
+        return true;
+    }
+    closeWorkspace();
+    return true;
+}
+
 /* ------------------------------------------------------------------ */
 /* 挂载 / 侧栏拖宽 / 卸载                                               */
 /* ------------------------------------------------------------------ */
@@ -901,7 +916,12 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
             <div class="st-ws-sub-veil"></div>
             <aside class="st-ws-sub" hidden>
                 <div class="st-ws-sub-head">
-                    <span class="st-ws-mod-title"></span>
+                    <div class="st-ws-sub-head-row">
+                        <span class="st-ws-mod-title"></span>
+                        <button type="button" class="st-icon-btn st-ws-sub-close" data-act="close-sub" title="收起目录">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
                     <input type="search" class="st-ws-sub-search" placeholder="筛选子项…" autocomplete="off" spellcheck="false">
                 </div>
                 <div class="st-ws-sub-list"></div>
@@ -955,6 +975,7 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
     state.els.subToggle.addEventListener('click', () => {
         setSubDrawerOpen(!state.root.classList.contains('is-sub-drawer-open'));
     });
+    root.querySelector('[data-act="close-sub"]')?.addEventListener('click', () => setSubDrawerOpen(false));
     state.els.subVeil.addEventListener('click', () => setSubDrawerOpen(false));
 
     state.els.modalRail.addEventListener('click', event => {
@@ -985,6 +1006,12 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
     state.els.subSearch.addEventListener('input', () => {
         state.subQuery = state.els.subSearch.value;
         renderSubSidebar();
+    });
+
+    onPrefsChange(prefs => {
+        if (Number.isFinite(prefs.wsSubWidth)) {
+            document.body.style.setProperty('--st-ws-sub-w', `${prefs.wsSubWidth}px`);
+        }
     });
 
     document.addEventListener('keydown', event => {

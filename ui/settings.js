@@ -97,9 +97,33 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
                 </label>
             </section>
 
+            <section class="st-set-card">
+                <h3 class="st-set-card-h">世界书书库与编辑器</h3>
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">书库默认展示模式</span>
+                        <span class="st-set-row-s">可在世界书顶栏随时切换卡片平铺或紧凑列表视图</span>
+                    </div>
+                    <div class="st-seg">
+                        <button type="button" data-wiview="grid"${p.wiBookView !== 'list' ? ' class="is-active"' : ''}>卡片平铺</button>
+                        <button type="button" data-wiview="list"${p.wiBookView === 'list' ? ' class="is-active"' : ''}>紧凑列表</button>
+                    </div>
+                </div>
+
+                <label class="st-set-check">
+                    <input type="checkbox" class="st-set-wi-hide-bound"${p.wiHideBound ? ' checked' : ''}>
+                    <span>书库默认隐藏已绑定角色卡的世界书（方便挑选独立全局世界书）</span>
+                </label>
+
+                <label class="st-set-check">
+                    <input type="checkbox" class="st-set-wi-group-pos"${p.wiGroupByPos ? ' checked' : ''}>
+                    <span>条目目录按注入位置与深度自动分组</span>
+                </label>
+            </section>
+
             <div class="st-set-foot">
                 <button type="button" class="st-btn st-btn-ghost st-set-reset">恢复默认设置</button>
-                <span class="st-set-row-s">全页面支持直接拖入角色卡、世界书、预设、正则与快速回复 JSON/PNG 文件</span>
+                <span class="st-set-row-s">界面设定与世界书分组已写入酒馆设置，支持 VPS / 局域网 / TT 双端自动同步</span>
             </div>
         </div>`;
 
@@ -125,6 +149,12 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
             rerender();
         });
     }
+    for (const btn of host.querySelectorAll('[data-wiview]')) {
+        btn.addEventListener('click', () => {
+            setPref('wiBookView', btn.dataset.wiview);
+            rerender();
+        });
+    }
 
     const pcIn = host.querySelector('.st-set-width-pc');
     const pcVal = host.querySelector('.st-val-pc');
@@ -144,6 +174,8 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
 
     host.querySelector('.st-set-badge')?.addEventListener('change', e => setPref('showBadge', e.target.checked));
     host.querySelector('.st-set-time')?.addEventListener('change', e => setPref('showTime', e.target.checked));
+    host.querySelector('.st-set-wi-hide-bound')?.addEventListener('change', e => setPref('wiHideBound', e.target.checked));
+    host.querySelector('.st-set-wi-group-pos')?.addEventListener('change', e => setPref('wiGroupByPos', e.target.checked));
     host.querySelector('.st-set-reset')?.addEventListener('click', () => {
         resetPrefs();
         applySkin();

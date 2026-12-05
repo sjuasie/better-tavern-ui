@@ -110,6 +110,12 @@ export function getEmbeddedCharacterTags(ch) {
     return out;
 }
 
+function parseTagSortOrder(raw) {
+    if (raw === null || raw === undefined || raw === '') return 999999;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : 999999;
+}
+
 export function collectShelfTags(characters, ctx = getCtx()) {
     const map = new Map();
     const allTags = Array.isArray(ctx?.tags) ? ctx.tags : [];
@@ -121,7 +127,7 @@ export function collectShelfTags(characters, ctx = getCtx()) {
             name: t.name,
             color: t.color || '',
             count: 0,
-            sortOrder: Number.isFinite(Number(t.sort_order)) ? Number(t.sort_order) : 9999,
+            sortOrder: parseTagSortOrder(t.sort_order),
         });
     }
 
@@ -138,7 +144,7 @@ export function collectShelfTags(characters, ctx = getCtx()) {
                     name: t.name,
                     color: t.color || '',
                     count: 1,
-                    sortOrder: 9999,
+                    sortOrder: 999999,
                 });
             }
         }
@@ -146,8 +152,8 @@ export function collectShelfTags(characters, ctx = getCtx()) {
 
     return [...map.values()].sort(
         (a, b) =>
-            b.count - a.count ||
             a.sortOrder - b.sortOrder ||
+            b.count - a.count ||
             a.name.localeCompare(b.name, 'zh'),
     );
 }

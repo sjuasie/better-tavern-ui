@@ -32,6 +32,8 @@
 | `src/scripts/extensions/agent-system/` & `mcp-manager/` & `tauritavern-version/` | TauriTavern 内置扩展面板（均通过 `.extension_container` 内的标准 `.inline-drawer` 结构渲染） |
 | `src/scripts/tauri/setting/extension-menu-shortcuts.js` & `setting-panel/sync-popup.js` & `setting-panel/popup-utils.js` | 魔棒菜单快捷入口定义，包含「同步面板」（`openSyncPopup()`）与「刷新前端」（`window.location.reload()`） |
 | `src/tauri/main/routes/chat-routes.js` & `character-routes.js` & `character-import-route.js` | 前端 `/api/chats/*`、`/api/characters/*` 路由兼容层（确认 `/api/chats/get` 返回完整聊天数组） |
+| `src/tauri/main/back-navigation.js` & `services/back-navigation/back-handler-stack.js` & `AndroidBackNavigationController.kt` | Android 返回键桥（同步调用 `window.__TAURITAVERN_HANDLE_BACK__()`，返回 `false` 时退出应用，否则依次关闭弹窗或调用 `#option_close_chat`） |
+| `src/scripts/extensions.js` & `src/scripts/welcome-screen.js` | 第三方扩展延迟激活（`activateDeferredThirdPartyExtensions` 在 `APP_READY` 与 `startupStatus.remove()` 之后按 `loading_order` 串行加载）及欢迎页 `.welcomePanel` 渲染机制 |
 
 ---
 
@@ -54,6 +56,11 @@
    - **AI 回复格式化 (`#AdvancedFormatting`)**：识别内置 `#tt-assistant`，在二级目录首项提供「应用助手 (TauriTavern)」，并与「上下文模板 / 指令模式 / 系统提示词与停止词」自动联动切换模式，保留原生无框输入框样式。
    - **用户设置 (`#user-settings-block`)**：检测到 `#tauritavern_settings_button` 时将顶栏组命名为「TauriTavern 设置与语言」并提至二级目录第二项。
    - **原生抽屉栏防护**（[style/chrome.css](file:///D:/111/项目/better-tavern-ui/style/chrome.css)）：用 `display: flex !important` 保护插件侧栏与阅读页抽屉开关按钮不被 `tauritavern-drawer-bar.css` 隐藏。
+6. **移动端返回键逐层回退与原生第 0 页防滞留**（[index.js](file:///D:/111/项目/better-tavern-ui/index.js)）：
+   - 接管 `window.__TAURITAVERN_HANDLE_BACK__`（卸载时还原），同步按「原生弹窗 → 插件弹窗 → 工作台/世界书内层 → 阅读页回书架 → 书架抽屉/多选/筛选 → 首页双击退出」逐层返回，避免直接触发原生 `#option_close_chat` 跌回第 0 页；同步接入不改 URL 的移动端 `popstate` 守卫与 `#chat > .welcomePanel` 只读兜底监听。
+7. **冷启动抢占与跨设备 `data/` 存储同步**（[manifest.json](file:///D:/111/项目/better-tavern-ui/manifest.json)、[index.js](file:///D:/111/项目/better-tavern-ui/index.js)、[shelf/sync-store.js](file:///D:/111/项目/better-tavern-ui/shelf/sync-store.js)）：
+   - `loading_order` 设为 `1` 抢占第三方扩展串行队列首位，配合首帧遮罩与 7 份 CSS 并行加载压低启动窗口；同步监听 `EXTENSION_SETTINGS_LOADED` 并在启动后补跑首页静默清场。
+   - 界面偏好、世界书分组与上次阅读记录写入 `ctx.extensionSettings.better_tavern_ui`（落盘于 `data/` 下设置文件），随 TauriTavern 双端同步 `data/` 自动一致。
 
 ---
 
@@ -63,3 +70,4 @@
 2. **严禁在节点脱树状态下调用 `PanelRuntime.reconcile()`**：`embedded-runtime-manager.js` 在 `reconcile` 中发现 `!slot.element.isConnected` 会直接永久 `unregister` 该槽位；搬迁面板时必须先 `appendChild` / `insertBefore` 再触发状态同步。
 3. **`#AdvancedFormatting` 的 `[data-tt-assistant="assistant"]` 规则**：会用 `!important` 隐藏除 `#tt-assistant` 之外的所有直接子元素；切到传统格式化分区时需通过 `.ttia-advanced` 切回 `advanced` 模式并配 CSS 兜底。
 4. **弹窗层级**：TauriTavern 的设置与同步弹窗基于原生 `<dialog>.showModal()` 渲染在浏览器 Top Layer，天然高于插件的 `#st-workspace` / `#st-rail`，无需抬高或压低其 `z-index`。
+5. **冷启动第三方扩展延迟边界**：TauriTavern `src/script.js` 在 `APP_READY`、`startupStatus.remove()` 及 `initTokenizers()` / `initScrapers()` 之后才执行 `activateDeferredThirdPartyExtensions()`，纯第三方扩展无法在该时机之前执行 JS；因此需靠 `loading_order: 1` + 同步首帧遮罩 + 并行加载样式压到最短。

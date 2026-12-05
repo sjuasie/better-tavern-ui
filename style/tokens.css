@@ -29,8 +29,8 @@ body.st-modern {
     --st-rail-w: 64px;
     --st-topbar-h: 52px;
     --st-col-w: 236px;
-    --st-wi-books-w: 224px;
-    --st-wi-entries-w: 284px;
+    --st-wi-books-w: 236px;
+    --st-wi-entries-w: 316px;
     --st-ws-sub-w: 236px;
 
     --st-r-xs: 5px;
@@ -98,6 +98,9 @@ body.st-modern[data-st-theme-tone='dark'] #st-shelf,
 body.st-modern[data-st-theme-tone='dark'] #st-workspace,
 body.st-modern[data-st-theme-tone='dark'] #st-detail,
 body.st-modern[data-st-theme-tone='dark'] #st-tag-manager,
+body.st-modern[data-st-theme-tone='dark'] #st-batch-tag-modal,
+body.st-modern[data-st-theme-tone='dark'] #st-batch-del-modal,
+body.st-modern[data-st-theme-tone='dark'] #st-wi-group-modal,
 body.st-modern[data-st-theme-tone='dark'] #st-import-modal,
 body.st-modern[data-st-theme-tone='dark'] #st-drop-veil {
     color-scheme: dark;
@@ -108,6 +111,9 @@ body.st-modern[data-st-theme-tone='light'] #st-shelf,
 body.st-modern[data-st-theme-tone='light'] #st-workspace,
 body.st-modern[data-st-theme-tone='light'] #st-detail,
 body.st-modern[data-st-theme-tone='light'] #st-tag-manager,
+body.st-modern[data-st-theme-tone='light'] #st-batch-tag-modal,
+body.st-modern[data-st-theme-tone='light'] #st-batch-del-modal,
+body.st-modern[data-st-theme-tone='light'] #st-wi-group-modal,
 body.st-modern[data-st-theme-tone='light'] #st-import-modal,
 body.st-modern[data-st-theme-tone='light'] #st-drop-veil {
     color-scheme: light;
@@ -121,6 +127,9 @@ body.st-modern[data-sh-skin='light'] #st-shelf,
 body.st-modern[data-sh-skin='light'] #st-workspace,
 body.st-modern[data-sh-skin='light'] #st-detail,
 body.st-modern[data-sh-skin='light'] #st-tag-manager,
+body.st-modern[data-sh-skin='light'] #st-batch-tag-modal,
+body.st-modern[data-sh-skin='light'] #st-batch-del-modal,
+body.st-modern[data-sh-skin='light'] #st-wi-group-modal,
 body.st-modern[data-sh-skin='light'] #st-import-modal,
 body.st-modern[data-sh-skin='light'] #st-drop-veil {
     color-scheme: light;
@@ -212,6 +221,9 @@ body.st-modern[data-sh-skin='paper'] #st-shelf,
 body.st-modern[data-sh-skin='paper'] #st-workspace,
 body.st-modern[data-sh-skin='paper'] #st-detail,
 body.st-modern[data-sh-skin='paper'] #st-tag-manager,
+body.st-modern[data-sh-skin='paper'] #st-batch-tag-modal,
+body.st-modern[data-sh-skin='paper'] #st-batch-del-modal,
+body.st-modern[data-sh-skin='paper'] #st-wi-group-modal,
 body.st-modern[data-sh-skin='paper'] #st-import-modal,
 body.st-modern[data-sh-skin='paper'] #st-drop-veil {
     color-scheme: light;
@@ -303,6 +315,9 @@ body.st-modern #st-shelf,
 body.st-modern #st-workspace,
 body.st-modern #st-detail,
 body.st-modern #st-tag-manager,
+body.st-modern #st-batch-tag-modal,
+body.st-modern #st-batch-del-modal,
+body.st-modern #st-wi-group-modal,
 body.st-modern #st-import-modal {
     font-family: var(--st-font) !important;
     text-shadow: none !important;
@@ -315,6 +330,9 @@ body.st-modern #st-shelf *,
 body.st-modern #st-workspace *,
 body.st-modern #st-detail *,
 body.st-modern #st-tag-manager *,
+body.st-modern #st-batch-tag-modal *,
+body.st-modern #st-batch-del-modal *,
+body.st-modern #st-wi-group-modal *,
 body.st-modern #st-import-modal * {
     scrollbar-color: var(--sh-line-strong) transparent;
 }
@@ -330,6 +348,12 @@ body.st-modern #st-detail textarea,
 body.st-modern #st-tag-manager button,
 body.st-modern #st-tag-manager input,
 body.st-modern #st-tag-manager select,
+body.st-modern #st-batch-tag-modal button,
+body.st-modern #st-batch-tag-modal input,
+body.st-modern #st-batch-del-modal button,
+body.st-modern #st-batch-del-modal input,
+body.st-modern #st-wi-group-modal button,
+body.st-modern #st-wi-group-modal input,
 body.st-modern #st-import-modal button,
 body.st-modern #st-import-modal input,
 body.st-modern #st-import-modal select,
@@ -340,8 +364,8 @@ body.st-modern #st-import-modal textarea {
 }
 
 /* 屏蔽社区主题（如简约灰）对裸 i（斜体）与 strong 的全局着色，避免把插件外壳里的 FontAwesome <i> 图标全部染成灰色 */
-body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-import-modal, #st-drop-veil) i,
-body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-import-modal, #st-drop-veil) strong {
+body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-drop-veil) i,
+body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-drop-veil) strong {
     color: inherit;
 }
 
@@ -351,6 +375,7 @@ body.st-modern #st-shelf input[type='checkbox'],
 body.st-modern #st-workspace input[type='checkbox'],
 body.st-modern #st-detail input[type='checkbox'],
 body.st-modern #st-tag-manager input[type='checkbox'],
+body.st-modern #st-batch-del-modal input[type='checkbox'],
 body.st-modern #st-import-modal input[type='checkbox'] {
     appearance: auto !important;
     -webkit-appearance: checkbox !important;
@@ -371,6 +396,7 @@ body.st-modern #st-shelf input[type='checkbox']:focus-visible,
 body.st-modern #st-workspace input[type='checkbox']:focus-visible,
 body.st-modern #st-detail input[type='checkbox']:focus-visible,
 body.st-modern #st-tag-manager input[type='checkbox']:focus-visible,
+body.st-modern #st-batch-del-modal input[type='checkbox']:focus-visible,
 body.st-modern #st-import-modal input[type='checkbox']:focus-visible {
     outline: 2px solid var(--sh-ring) !important;
     outline-offset: 2px;
@@ -384,6 +410,8 @@ body.st-modern #st-detail input[type='checkbox']::before,
 body.st-modern #st-detail input[type='checkbox']::after,
 body.st-modern #st-tag-manager input[type='checkbox']::before,
 body.st-modern #st-tag-manager input[type='checkbox']::after,
+body.st-modern #st-batch-del-modal input[type='checkbox']::before,
+body.st-modern #st-batch-del-modal input[type='checkbox']::after,
 body.st-modern #st-import-modal input[type='checkbox']::before,
 body.st-modern #st-import-modal input[type='checkbox']::after {
     display: none !important;
@@ -412,4 +440,13 @@ body.st-modern #st-tag-manager select option,
 body.st-modern #st-import-modal select option {
     background-color: var(--sh-bg-card);
     color: var(--sh-fg);
+}
+
+/* 屏蔽酒馆原生全局 .dragover 滤镜（filter: brightness(1.1) + pulse 动画会在亮色主题下把整页照得刺眼）；
+ * 拖拽交互由插件通过轻柔压暗来源区与清晰目标边框自行引导 */
+body.st-modern.dragover,
+body.st-modern .dragover {
+    filter: none !important;
+    outline: none !important;
+    animation: none !important;
 }

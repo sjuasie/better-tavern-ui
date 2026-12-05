@@ -1,6 +1,15 @@
 /**
- * 插件偏好设置（存 localStorage，不污染 ST 的 extension_settings）
+ * 插件偏好设置（双层持久化：主存酒馆原生 extensionSettings 支持跨设备同步，localStorage 仅作首屏零闪屏缓存）
+ *
+ * 同步机制：
+ *   - 写入时同步落盘至 ctx.extensionSettings.better_tavern_ui.prefs（随 ST settings.json / TT data/ 同步）
+ *     并镜像写入 localStorage 供刷新瞬间零闪屏读取；
+ *   - 启动 / APP_READY / SETTINGS_UPDATED 时调用 hydratePrefsFromSyncStore()：
+ *     · 若服务端/同步目录已有 prefs，以同步数据为准并刷新各界面模块；
+ *     · 若为老版本首次升级且同步桶尚无 prefs，自动将本地 localStorage 中的旧设定无感迁移至同步桶。
  */
+
+import { isSyncStoreReady, getSyncedPrefs, writeSyncedPrefs } from './sync-store.js';
 
 const STORAGE_KEY = 'better-tavern-ui:prefs:v6';
 const LEGACY_STORAGE_KEY = 'st-modern-ui:prefs:v6';
@@ -11,9 +20,12 @@ export const DEFAULTS = {
     cardWidthDesktop: 156, // 电脑端封面墙单卡宽度（px）
     cardWidthMobile: 108, // 手机端封面墙单卡宽度（px）
     sidebarWidth: 236, // 首页书架分组列宽
-    wiBooksWidth: 224, // 世界书书目列宽
-    wiEntriesWidth: 284, // 世界书条目目录列宽
+    wiBooksWidth: 236, // 世界书分组侧栏宽度
+    wiEntriesWidth: 316, // 世界书条目目录列宽
     wsSubWidth: 236, // 设置工作台二级目录列宽
+    wiBookView: 'grid', // grid (平铺卡片) | list (紧凑列表)
+    wiHideBound: false, // 是否在世界书书库中隐藏已绑定角色卡的世界书
+    wiBookSort: 'active', // active | name_asc | name_desc | bound
     wiSort: 'priority', // priority | order_asc | order_desc | title_asc | title_desc | length_desc | length_asc | depth_asc | depth_desc | uid_asc | prob_desc
     wiGroupByPos: true, // 世界书目录是否按注入位置/深度+角色分组
     clickAction: 'open', // open | detail
@@ -25,25 +37,114 @@ export const DEFAULTS = {
 let cache = null;
 const listeners = new Set();
 
-function read() {
-    if (cache) return cache;
-    let saved = {};
+function sanitizeOverrides(raw) {
+    if (!raw || typeof raw !== 'object') return {};
+    const out = {};
+    // 兼容旧版单一 cardWidth 迁移到电脑端卡宽
+    if (typeof raw.cardWidth === 'number' && raw.cardWidthDesktop === undefined) {
+        out.cardWidthDesktop = raw.cardWidth;
+    }
+    for (const key of Object.keys(DEFAULTS)) {
+        if (!Object.hasOwn(raw, key)) continue;
+        const val = raw[key];
+        const def = DEFAULTS[key];
+        if (typeof def === 'boolean') {
+            out[key] = Boolean(val);
+        } else if (typeof def === 'number') {
+            const n = Number(val);
+            if (Number.isFinite(n)) out[key] = n;
+        } else if (typeof def === 'string') {
+            if (typeof val === 'string' && val.length > 0) out[key] = val;
+        }
+    }
+    return out;
+}
+
+function readLocalBootCache() {
     try {
         const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
-        saved = JSON.parse(raw ?? '{}') ?? {};
-        if (raw && !localStorage.getItem(STORAGE_KEY)) {
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        if (!localStorage.getItem(STORAGE_KEY)) {
             localStorage.setItem(STORAGE_KEY, raw);
         }
+        return sanitizeOverrides(parsed);
     } catch {
-        saved = {};
+        return {};
     }
-    // 兼容旧版单一 cardWidth 迁移到电脑端卡宽
-    if (saved && typeof saved.cardWidth === 'number' && saved.cardWidthDesktop === undefined) {
-        saved.cardWidthDesktop = saved.cardWidth;
+}
+
+function writeLocalBootCache(overrides) {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
+    } catch {
+        /* 忽略 */
     }
-    delete saved.cardWidth;
-    cache = { ...DEFAULTS, ...saved };
+}
+
+function extractOverrides(prefsObj) {
+    const overrides = {};
+    for (const [k, v] of Object.entries(prefsObj)) {
+        if (Object.hasOwn(DEFAULTS, k) && v !== DEFAULTS[k]) {
+            overrides[k] = v;
+        }
+    }
+    return overrides;
+}
+
+function notifyListeners(snapshot) {
+    for (const fn of listeners) {
+        try {
+            fn(snapshot);
+        } catch {
+            /* 忽略 */
+        }
+    }
+}
+
+function read() {
+    if (cache) return cache;
+    const synced = getSyncedPrefs();
+    const overrides = synced !== null ? sanitizeOverrides(synced) : readLocalBootCache();
+    cache = { ...DEFAULTS, ...overrides };
     return cache;
+}
+
+/**
+ * 与酒馆原生 extensionSettings.better_tavern_ui.prefs 同步对齐：
+ *   - 远端/同步桶已有 prefs：以此为真源刷新内存与本地首屏缓存；
+ *   - 远端/同步桶尚无 prefs（首次升级）：将本地旧设定自动迁移写入同步桶。
+ */
+export function hydratePrefsFromSyncStore() {
+    if (!isSyncStoreReady()) return false;
+    const synced = getSyncedPrefs();
+
+    if (synced === null) {
+        // 首次从纯 localStorage 升级：自动迁移现有设定至跨设备同步桶
+        const cur = read();
+        const overrides = extractOverrides(cur);
+        writeSyncedPrefs(overrides);
+        writeLocalBootCache(overrides);
+        return false;
+    }
+
+    const next = { ...DEFAULTS, ...sanitizeOverrides(synced) };
+    const prev = read();
+    let changed = false;
+    for (const k of Object.keys(DEFAULTS)) {
+        if (prev[k] !== next[k]) {
+            changed = true;
+            break;
+        }
+    }
+
+    cache = next;
+    writeLocalBootCache(extractOverrides(next));
+
+    if (changed) {
+        notifyListeners({ ...next });
+    }
+    return changed;
 }
 
 export function getPrefs() {
@@ -55,28 +156,27 @@ export function getPref(key) {
 }
 
 export function setPref(key, value) {
+    if (!Object.hasOwn(DEFAULTS, key)) return;
     const prefs = read();
     if (prefs[key] === value) return;
     prefs[key] = value;
 
-    const overrides = {};
-    for (const [k, v] of Object.entries(prefs)) {
-        if (v !== DEFAULTS[k]) overrides[k] = v;
-    }
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
-    } catch {
-        /* 忽略 */
+    const overrides = extractOverrides(prefs);
+    writeLocalBootCache(overrides);
+    if (isSyncStoreReady()) {
+        writeSyncedPrefs(overrides);
     }
 
-    const snapshot = { ...prefs };
-    for (const fn of listeners) fn(snapshot);
+    notifyListeners({ ...prefs });
 }
 
 export function resetPrefs() {
-    for (const [k, v] of Object.entries(DEFAULTS)) {
-        setPref(k, v);
+    cache = { ...DEFAULTS };
+    writeLocalBootCache({});
+    if (isSyncStoreReady()) {
+        writeSyncedPrefs({});
     }
+    notifyListeners({ ...cache });
 }
 
 export function onPrefsChange(fn) {

@@ -1362,11 +1362,42 @@ export function isImporterOpen() {
 /* 全局拖拽监听（严格隔离书架内部卡片拖拽，仅响应外部文件拖入）           */
 /* ------------------------------------------------------------------ */
 
+const INTERNAL_DRAG_BODY_CLASSES = [
+    'st-dragging-card',
+    'st-dragging-tag',
+    'st-dragging-wi-book',
+    'st-dragging-wi-group',
+];
+
+const INTERNAL_DRAG_MIME_TYPES = [
+    'application/x-st-char-idx',
+    'application/x-st-char-avatars',
+    'application/x-st-tag-ids',
+    'application/x-st-wi-books',
+    'application/x-st-wi-groups',
+];
+
+const INTERNAL_DROP_ZONE_SELECTOR = [
+    '[data-drop-tag]',
+    '[data-drop-fav]',
+    '[data-drop-create-tag]',
+    '[data-drop-tag-order]',
+    '[data-drop-delete-chars]',
+    '[data-drop-delete-tags]',
+    '[data-idx]',
+    '[data-drop-wi-group]',
+    '[data-drop-wi-create-group]',
+    '[data-drop-wi-global]',
+    '[data-drop-wi-group-order]',
+    '[data-drop-delete-wi]',
+].join(', ');
+
 function isInternalCardDrag(event) {
-    if (document.body.classList.contains('st-dragging-card')) return true;
+    if (INTERNAL_DRAG_BODY_CLASSES.some(cls => document.body.classList.contains(cls))) return true;
     const types = event.dataTransfer?.types;
     if (!types) return false;
-    return [...types].includes('application/x-st-char-idx');
+    const list = [...types];
+    return INTERNAL_DRAG_MIME_TYPES.some(mime => list.includes(mime));
 }
 
 function hasDraggedFiles(event) {
@@ -1404,12 +1435,14 @@ function onWindowDragLeave(event) {
 
 function onWindowDrop(event) {
     if (isInternalCardDrag(event)) {
-        // 若落点不在书架左侧标签投放区内，阻止事件继续落到酒馆原生导入器
-        const inTagDropZone = event.target?.closest?.('[data-drop-tag], [data-drop-fav], [data-drop-create-tag]');
-        if (!inTagDropZone) {
+        // 若落点不在插件内部合法投放区内，阻止事件继续落到酒馆原生导入器
+        const inInternalDropZone = event.target?.closest?.(INTERNAL_DROP_ZONE_SELECTOR);
+        if (!inInternalDropZone) {
             event.preventDefault();
             event.stopPropagation();
-            document.body.classList.remove('st-dragging-card');
+            for (const cls of INTERNAL_DRAG_BODY_CLASSES) {
+                document.body.classList.remove(cls);
+            }
         }
         return;
     }

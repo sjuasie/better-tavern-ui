@@ -181,11 +181,29 @@ body.st-modern #st-workspace .st-ws-sub-head {
     border-bottom: 1px solid var(--sh-line);
 }
 
+body.st-modern #st-workspace .st-ws-sub-head-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+body.st-modern #st-workspace .st-ws-sub-close {
+    display: none;
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+}
+
 body.st-modern #st-workspace .st-ws-mod-title {
     font-size: 14.5px;
     font-weight: 600;
     color: var(--sh-fg);
     padding: 0 2px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 body.st-modern #st-workspace .st-ws-sub-search {
@@ -270,6 +288,8 @@ body.st-modern #st-workspace .st-ws-sub-veil {
 
 body.st-modern #st-workspace .st-ws-main {
     position: relative;
+    z-index: 1;
+    isolation: isolate;
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
@@ -405,6 +425,8 @@ body.st-modern #st-workspace .st-ws-l3-pill.is-active {
 
 body.st-modern #st-workspace .st-ws-stage {
     position: relative;
+    z-index: 1;
+    isolation: isolate;
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -428,6 +450,7 @@ body.st-modern #st-workspace .st-ws-stage.is-tt-assistant {
 
 body.st-modern #st-workspace .drawer-content.st-ws-hosted {
     position: relative !important;
+    z-index: auto !important;
     inset: auto !important;
     top: auto !important;
     left: auto !important;
@@ -1021,10 +1044,15 @@ body.st-modern #st-workspace .st-set-foot {
         width: min(276px, 82vw) !important;
         min-width: 0;
         padding-top: var(--st-ws-top-inset);
-        z-index: 20;
+        z-index: 50;
+        background: var(--sh-bg-side);
         transform: translateX(-104%);
         transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
         box-shadow: 12px 0 36px rgba(0, 0, 0, 0.35);
+    }
+
+    body.st-modern #st-workspace .st-ws-sub-close {
+        display: grid;
     }
 
     body.st-modern #st-workspace.is-sub-drawer-open .st-ws-sub {
@@ -1035,7 +1063,7 @@ body.st-modern #st-workspace .st-set-foot {
         display: block;
         position: absolute;
         inset: 0;
-        z-index: 15;
+        z-index: 40;
         background: var(--sh-backdrop);
     }
 

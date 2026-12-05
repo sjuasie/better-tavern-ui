@@ -641,43 +641,56 @@ body.st-modern.st-read-edge-mode #st-read-right.is-collapsed {
 }
 
 body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    width: 24px;
-    height: 60px;
+    gap: 3px;
+    width: 28px;
+    height: 74px;
     padding: 0;
     border: 1px solid var(--rd-border);
     border-left: 0;
-    border-radius: 0 12px 12px 0;
+    border-radius: 0 14px 14px 0;
     background: var(--rd-surface);
     color: var(--rd-fg);
-    font-size: 11px;
+    font-size: 12px;
     cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
     box-shadow: var(--rd-shadow);
-    opacity: 0.78;
-    transition: opacity 600ms ease, width 150ms ease, background-color 150ms ease, border-color 150ms ease;
+    opacity: 0.56;
+    transition: opacity 500ms ease, width 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+/* 不可见扩展触控热区：视觉保持轻巧半透明，实际可点击范围扩大到约 50×110px，单手大拇指轻松点中 */
+body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left::after {
+    content: '';
+    position: absolute;
+    top: -14px;
+    bottom: -22px;
+    left: 0;
+    right: -22px;
 }
 
 body.st-modern.st-read-edge-mode .st-edge-bar {
     width: 3px;
-    height: 20px;
+    height: 24px;
     border-radius: 3px;
     background: var(--rd-accent);
-    opacity: 0.8;
+    opacity: 0.78;
 }
 
-/* 静置 2.5s 后逐渐透明，阅读正文零打扰 */
+/* 静置 2.5s 后进一步柔化透明，保持易点尺寸同时阅读正文零打扰 */
 body.st-modern.st-read-edge-mode #st-read-left.is-collapsed.is-idle .st-edge-tab-left {
-    opacity: 0.34;
-    width: 19px;
+    opacity: 0.22;
+    width: 24px;
 }
 
 body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left:hover,
 body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left:active {
-    opacity: 1;
-    width: 28px;
+    opacity: 0.9;
+    width: 32px;
     background: var(--rd-hover);
     border-color: var(--rd-accent-border);
 }
@@ -686,7 +699,7 @@ body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left:ac
 @keyframes stEdgePulse {
     0%, 100% {
         box-shadow: 0 0 0 0 var(--rd-accent-bg), var(--rd-shadow);
-        opacity: 0.92;
+        opacity: 0.88;
     }
     50% {
         box-shadow: 0 0 0 7px var(--rd-accent-bg), var(--rd-shadow);
@@ -695,8 +708,8 @@ body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left:ac
 }
 
 body.st-modern.st-read-edge-mode #st-read-left.is-guided .st-edge-tab-left {
-    opacity: 0.96 !important;
-    width: 26px !important;
+    opacity: 0.92 !important;
+    width: 30px !important;
     border-color: var(--rd-accent-border);
     animation: stEdgePulse 1.5s ease-in-out 3;
 }
