@@ -27,7 +27,13 @@ import { applyThemePalette, isTauriTavern } from './shelf/util.js';
 import { getPrefs, hydratePrefsFromSyncStore } from './shelf/prefs.js';
 import { notifySyncStoreChanged } from './shelf/sync-store.js';
 import { startPlayTracker, stopPlayTracker, snapshotActiveChat } from './shelf/stats.js';
-import { mountChrome, unmountChrome, syncReadingAnchors, syncRailHighlight } from './ui/chrome.js';
+import {
+    mountChrome,
+    unmountChrome,
+    syncReadingAnchors,
+    syncRailHighlight,
+    closeThirdPartyNativeDrawers,
+} from './ui/chrome.js';
 import {
     mountWorkspace,
     unmountWorkspace,
@@ -42,9 +48,16 @@ import {
     handleExternalWorldInfoUpdated,
 } from './ui/worldinfo.js';
 import { mountImporter, unmountImporter, openImporter, closeImporter, isImporterOpen } from './ui/importer.js';
-import { applySkin } from './ui/settings.js';
+import { applySkin, removeBuiltinThemeStyles } from './ui/settings.js';
+import {
+    getLocalManifest,
+    checkForUpdate,
+    openUpdateModal,
+    handleUpdaterModalBack,
+    unmountUpdater,
+} from './ui/updater.js';
 
-const VERSION = '0.1';
+const VERSION = '0.5';
 const BUILD_ID = `${VERSION}+${Date.now().toString(36)}`;
 
 const CSS_FILES = [
@@ -67,6 +80,7 @@ const state = {
     hasTauriBackHook: false,
     popstateHandler: null,
     lastExitBackAt: 0,
+    updateCheckTimer: 0,
 };
 
 function log(...args) {
@@ -89,9 +103,11 @@ function mountBootVeil() {
     if (state.bootVeilStyle) return;
     let bg = '#1e1f22';
     try {
-        const skin = getPrefs().skin;
-        if (skin === 'light') bg = '#f3f4f7';
-        else if (skin === 'paper') bg = '#f7f3ea';
+        const { skin, skinScope } = getPrefs();
+        const affectsShell = skin === 'light' || ((skin === 'paper' || skin === 'dusk') && skinScope !== 'read');
+        if (affectsShell && skin === 'light') bg = '#f3f4f7';
+        else if (affectsShell && skin === 'paper') bg = '#ece8e0';
+        else if (affectsShell && skin === 'dusk') bg = '#1a1e24';
         else {
             const bodyBg = getComputedStyle(document.body).backgroundColor;
             if (bodyBg && bodyBg !== 'rgba(0, 0, 0, 0)' && bodyBg !== 'transparent') bg = bodyBg;
@@ -230,7 +246,10 @@ function handleBackNavigation({ fromTauriBridge = false } = {}) {
         return closeNativeDialogFallback();
     }
 
-    // 2. 插件顶层弹窗（导入中心 / 角色卡详情 / 标签管理 / 批量弹窗 / 下拉菜单）
+    // 2. 插件顶层弹窗（更新确认 / 导入中心 / 角色卡详情 / 标签管理 / 批量弹窗 / 下拉菜单）
+    if (handleUpdaterModalBack()) {
+        return true;
+    }
     if (isImporterOpen()) {
         closeImporter();
         return true;
@@ -241,6 +260,11 @@ function handleBackNavigation({ fromTauriBridge = false } = {}) {
 
     // 3. 现代工作台（依次收起子目录抽屉 -> 世界书内层 -> 关闭工作台）
     if (handleWorkspaceBack()) {
+        return true;
+    }
+
+    // 3.5 已打开的第三方顶栏原生抽屉（首页与阅读页统一支持按返回关闭）
+    if (closeThirdPartyNativeDrawers()) {
         return true;
     }
 
@@ -441,7 +465,12 @@ function bindEvents(ctx) {
 
     const onAppReady = () => {
         hydratePrefsFromSyncStore();
-        applySkin();
+        applySkin({
+            onThemeReady: () => {
+                applyThemePalette();
+                syncReadingAnchors();
+            },
+        });
         applyThemePalette();
         scheduleRefresh();
         notifySyncStoreChanged();
@@ -470,7 +499,12 @@ function bindEvents(ctx) {
 
     const onSettingsUpdated = () => {
         hydratePrefsFromSyncStore();
-        applySkin();
+        applySkin({
+            onThemeReady: () => {
+                applyThemePalette();
+                syncReadingAnchors();
+            },
+        });
         applyThemePalette();
         syncReadingAnchors();
         scheduleRefresh();
@@ -558,13 +592,24 @@ function mountExtensionCard() {
         card.querySelector('.st-modern-import')?.addEventListener('click', () => openImporter());
         card.querySelector('.st-modern-reload')?.addEventListener('click', async () => {
             removeStyles();
+            removeBuiltinThemeStyles();
             await injectStyles();
+            applySkin({
+                onThemeReady: () => {
+                    applyThemePalette();
+                    syncReadingAnchors();
+                },
+            });
             applyThemePalette();
             syncReadingAnchors();
             log('样式已重载');
         });
 
         host.prepend(card);
+        void getLocalManifest().then(m => {
+            const verEl = card.querySelector('.st-modern-card-ver');
+            if (verEl && m?.version) verEl.textContent = `v${m.version}`;
+        });
     };
     attempt();
 }
@@ -585,7 +630,12 @@ async function bootstrap() {
         await injectStyles();
         document.body.classList.add('st-modern', 'st-shelf-open');
         hydratePrefsFromSyncStore();
-        applySkin();
+        applySkin({
+            onThemeReady: () => {
+                applyThemePalette();
+                syncReadingAnchors();
+            },
+        });
         applyThemePalette();
 
         const ctx = getCtx();
@@ -593,8 +643,8 @@ async function bootstrap() {
         mountWorkspace({
             onStateChange: modId => syncRailHighlight(modId),
             onSkinChange: () => {
-                applySkin();
                 applyThemePalette();
+                syncReadingAnchors();
                 refreshShelf();
             },
             onMountWorldInfo: (stage, opts) => {
@@ -624,8 +674,14 @@ async function bootstrap() {
 
         initShelf({
             onSkinCycle: () => {
-                applySkin();
+                applySkin({
+                    onThemeReady: () => {
+                        applyThemePalette();
+                        syncReadingAnchors();
+                    },
+                });
                 applyThemePalette();
+                syncReadingAnchors();
             },
             onOpenWorldInfo: bookName => openWorkspace('worldinfo', { forceOpen: true, bookName }),
             onOpenBatchImport: opts => openImporter(opts),
@@ -641,6 +697,9 @@ async function bootstrap() {
         waitForCharacters();
         // TauriTavern 会在 APP_READY 之后才延迟加载第三方扩展，此处直接补跑一次首页静默清场
         window.setTimeout(() => void ensureWelcomeStateOnHome(), 450);
+        // 错峰静默检测一次新版本（不阻塞首屏加载，不轮询，发现新版本仅提示，由用户点击确认才更新）
+        clearTimeout(state.updateCheckTimer);
+        state.updateCheckTimer = window.setTimeout(() => void checkForUpdate(), 2400);
 
         log('已挂载 ·', BUILD_ID, '· 角色数', ctx?.characters?.length ?? 0);
     } catch (error) {
@@ -654,16 +713,19 @@ async function bootstrap() {
 }
 
 function unmount() {
+    clearTimeout(state.updateCheckTimer);
+    state.updateCheckTimer = 0;
     stopPlayTracker();
     uninstallBackNavigation();
     uninstallWelcomeGuard();
     unbindEvents();
+    unmountUpdater();
     unmountImporter();
     destroyShelf();
     unmountWorkspace();
     unmountChrome();
     document.body.classList.remove('st-modern', 'st-shelf-open', 'st-ws-open', 'st-read-compact');
-    delete document.body.dataset.shSkin;
+    removeBuiltinThemeStyles();
     delete document.body.dataset.stThemeTone;
     document.querySelector('.st-modern-card')?.remove();
     removeStyles();
@@ -696,9 +758,18 @@ const api = {
     closeWorkspace,
     openImporter,
     syncReadingAnchors,
+    checkForUpdate,
+    openUpdateModal,
     async reloadStyles() {
         removeStyles();
+        removeBuiltinThemeStyles();
         await injectStyles();
+        applySkin({
+            onThemeReady: () => {
+                applyThemePalette();
+                syncReadingAnchors();
+            },
+        });
         applyThemePalette();
         syncReadingAnchors();
         log('样式已重载');

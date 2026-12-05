@@ -15,7 +15,7 @@
 | `docs/CurrentState/ThirdPartyExtensions.md` | 第三方扩展加载契约：`/scripts/extensions/third-party/<ext>/*` 静态资源端点、local/global 优先级、延迟激活与 `APP_READY` auto-fire 时序 |
 | `docs/API/Layout.md` | 视口与系统栏契约（`abiVersion: 2`）、iOS 原生抽屉栏（`data-tt-drawer-bar`）说明 |
 | `src/index.html` | 主页面 DOM 骨架：与 ST 保持一致的 9 个顶层抽屉，另含 `#tauritavern_settings_button`、`.tt-deprecated-extras-api`、`#WI_panel_pin_div` 与内置扩展容器 |
-| `src/script.js` | 前端核心：`$ ('html').on('touchstart mousedown')` 全局抽屉自动收起逻辑（`L13974-L14004`）、`.inline-drawer-toggle` 处理及导出的 `closeCurrentChat` / `deleteCharacter` 等接口 |
+| `src/script.js` | 前端核心：`$ ('html').on('touchstart mousedown')` 全局抽屉自动收起逻辑（`L13974-L14004`）、`.inline-drawer-toggle` 处理及导出的 `closeCurrentChat` / `deleteCharacter` / `deleteCharacterChat` / `deleteCharacterChatByName` 等接口 |
 | `src/style.css` | 核心样式：`.drawer-content.closedDrawer` 的 `clip-path` / `translate` 隐藏机制（`L5982-L6002`）与 `textarea.autoSetHeight` |
 | `src/scripts/drawers.js` | TauriTavern 统一抽屉状态机：`setTopLevelDrawerOpen`、`isTopLevelDrawerOpen`、`subscribeDrawerState`、`setInlineDrawerOpen`、`isInlineDrawerOpen`（含 `tt-drawer-state-change` 与 `inline-drawer-toggle` 派发） |
 | `src/scripts/tauri/perf/inline-drawer-motion.js` | 内嵌手风琴的 Web Animations 展开/收起动画与取消逻辑 |
@@ -31,7 +31,7 @@
 | `src/scripts/extensions/in-app-agent/` (`index.ts` / `drawer.ts` / `AssistantApp.tsx` / `style.css`) | TauriTavern 内置应用助手：挂载 `#tt-assistant` 到 `#AdvancedFormatting` 并默认设置 `data-tt-assistant="assistant"`，通过 CSS 隐藏同级格式化面板 |
 | `src/scripts/extensions/agent-system/` & `mcp-manager/` & `tauritavern-version/` | TauriTavern 内置扩展面板（均通过 `.extension_container` 内的标准 `.inline-drawer` 结构渲染） |
 | `src/scripts/tauri/setting/extension-menu-shortcuts.js` & `setting-panel/sync-popup.js` & `setting-panel/popup-utils.js` | 魔棒菜单快捷入口定义，包含「同步面板」（`openSyncPopup()`）与「刷新前端」（`window.location.reload()`） |
-| `src/tauri/main/routes/chat-routes.js` & `character-routes.js` & `character-import-route.js` | 前端 `/api/chats/*`、`/api/characters/*` 路由兼容层（确认 `/api/chats/get` 返回完整聊天数组） |
+| `src/tauri/main/routes/chat-routes.js` & `character-routes.js` & `character-import-route.js` & `extensions-routes.js` | 前端 `/api/chats/*`、`/api/characters/*`、`/api/extensions/(discover\|install\|update\|delete\|version)` 路由兼容层（确认 `/api/chats/get` 返回完整聊天数组，`/api/extensions/update` 与 ST 接口字段一致） |
 | `src/tauri/main/back-navigation.js` & `services/back-navigation/back-handler-stack.js` & `AndroidBackNavigationController.kt` | Android 返回键桥（同步调用 `window.__TAURITAVERN_HANDLE_BACK__()`，返回 `false` 时退出应用，否则依次关闭弹窗或调用 `#option_close_chat`） |
 | `src/scripts/extensions.js` & `src/scripts/welcome-screen.js` | 第三方扩展延迟激活（`activateDeferredThirdPartyExtensions` 在 `APP_READY` 与 `startupStatus.remove()` 之后按 `loading_order` 串行加载）及欢迎页 `.welcomePanel` 渲染机制 |
 
@@ -52,6 +52,7 @@
    - 预加载 `/scripts/drawers.js`，打开抽屉时先搬迁 DOM 保持 `isConnected === true`，再同步调用 `setTopLevelDrawerOpen` 与 `__TAURITAVERN_PANEL_RUNTIME__.setVisible + reconcile()` 立即解挂被休眠的子树，随后再扫描构建二级/三级目录；关闭时归位后再通知关闭。
    - 展开内嵌手风琴时同步调用 `setInlineDrawerOpen(drawer, true)`，取消在途动画并触发 `inline-drawer-toggle`。
    - 世界书工作室切换全局启用状态时，兼容 `aggressive` 模式下 `#wi-holder` 休眠，临时解挂写入 `#world_info` 后再恢复休眠。
+   - 批量导入中心导入 UI 主题时，兼容 `#user-settings-block-content` 休眠，临时解挂读取 `#themes` 并触发原生 `#ui_preset_import_file` 后再恢复休眠。
 5. **TauriTavern 独有界面整合**（[ui/workspace.js](file:///D:/111/项目/better-tavern-ui/ui/workspace.js)、[style/workspace.css](file:///D:/111/项目/better-tavern-ui/style/workspace.css)）：
    - **AI 回复格式化 (`#AdvancedFormatting`)**：识别内置 `#tt-assistant`，在二级目录首项提供「应用助手 (TauriTavern)」，并与「上下文模板 / 指令模式 / 系统提示词与停止词」自动联动切换模式，保留原生无框输入框样式。
    - **用户设置 (`#user-settings-block`)**：检测到 `#tauritavern_settings_button` 时将顶栏组命名为「TauriTavern 设置与语言」并提至二级目录第二项。
@@ -71,3 +72,5 @@
 3. **`#AdvancedFormatting` 的 `[data-tt-assistant="assistant"]` 规则**：会用 `!important` 隐藏除 `#tt-assistant` 之外的所有直接子元素；切到传统格式化分区时需通过 `.ttia-advanced` 切回 `advanced` 模式并配 CSS 兜底。
 4. **弹窗层级**：TauriTavern 的设置与同步弹窗基于原生 `<dialog>.showModal()` 渲染在浏览器 Top Layer，天然高于插件的 `#st-workspace` / `#st-rail`，无需抬高或压低其 `z-index`。
 5. **冷启动第三方扩展延迟边界**：TauriTavern `src/script.js` 在 `APP_READY`、`startupStatus.remove()` 及 `initTokenizers()` / `initScrapers()` 之后才执行 `activateDeferredThirdPartyExtensions()`，纯第三方扩展无法在该时机之前执行 JS；因此需靠 `loading_order: 1` + 同步首帧遮罩 + 并行加载样式压到最短。
+6. **FontAwesome 版本差异（TT vs ST）**：TauriTavern 内置新版 FontAwesome（通过 `--fa` 自定义属性渲染 `::before`），而 SillyTavern 内置经典版 FontAwesome（直接写 `.fa-xxx::before { content: "\f..." }`，没有 `--fa`）。在写图标 CSS 保护规则时切勿全局覆写 `content: var(--fa) !important`，否则在 TT 正常但在 ST 会导致图标全部透明消失。
+7. **`/api/chats/search` 的 `last_mes` 毫秒时间戳**：TauriTavern 该接口返回的 `last_mes` 字段为数字型毫秒时间戳字符串（如 `1796476213084`），展示前需通过 `formatChatDateLabel()` 转为相对时间或本地日期字符串。

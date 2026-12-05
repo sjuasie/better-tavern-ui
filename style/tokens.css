@@ -1,13 +1,14 @@
 /* ------------------------------------------------------------------
- * BetterTavern UI · 现代层次设计令牌、皮肤全覆盖与自定义 CSS 隔离层
+ * BetterTavern UI · 现代层次设计令牌、三级字号与控件规范、皮肤全覆盖与自定义 CSS 隔离层
  *
  * 关键原则：
- *   1. --sh-* 作用于首页书架、工作台、世界书、详情与导入器，支持 theme / light / paper 皮肤。
- *   2. 在 light / paper 皮肤下，同时重映射酒馆原生 --SmartTheme* 与 --black* / --grey* / --white*
- *      以及常见主题自定义变量（如 --main-text-color / --chat-tint-color），确保托管进工作台的
- *      酒馆原生控件完整适配浅色/羊皮纸，绝不残留原生暗黑底色或白字看不清。
- *   3. --rd-* 仅作用于阅读页左上/右下控件，永远跟随酒馆主题与自定义 CSS 色彩，
- *      绝不随首页 light/paper 皮肤改变；#chat / .mes / #form_sheld 同样保持 100% 原生自定义 CSS 兼容。
+ *   1. 全站文字严格三级字号（--st-fs-lg 15px / --st-fs-md 13px / --st-fs-sm 11.5px），
+ *      控件高度统一三级（--st-ctl-sm 26px / --st-ctl-md 32px / --st-ctl-lg 36px），顶栏统一 50px。
+ *   2. --sh-* 作用于非阅读页（书架/工作台/世界书/详情/导入器）及由其唤起的酒馆原生弹窗/下拉层，
+ *      支持 theme / light / paper(文库纸) / dusk(暮色纸) 皮肤；
+ *      同步重映射 --SmartTheme*、--black* / --grey* / --white* 与常见主题变量，彻底根治原生弹窗漏黑。
+ *   3. --rd-* 仅作用于阅读页两侧控件，严格跟随当前阅读舞台（酒馆主题/社区 CSS，或按需加载的
+ *      文库纸/暮色纸内置阅读主题），绝不与“仅非阅读页”皮肤串台。
  * ------------------------------------------------------------------ */
 
 /* 修复酒馆原生 style.css 在 html 上写 -webkit-transform: translateZ(0) 导致的致命问题：
@@ -26,12 +27,30 @@ html:has(body.st-modern) {
 }
 
 body.st-modern {
+    /* 布局骨架与统一尺寸规范 */
     --st-rail-w: 64px;
-    --st-topbar-h: 52px;
+    --st-bar-h: 50px;
+    --st-topbar-h: 50px;
     --st-col-w: 236px;
     --st-wi-books-w: 236px;
     --st-wi-entries-w: 316px;
     --st-ws-sub-w: 236px;
+
+    /* 严格三级文字字号（全站不超过三级） */
+    --st-fs-lg: 15px;    /* 一级：页面主标题、弹窗标题、分组卡片标题、角色名 */
+    --st-fs-md: 13px;    /* 二级：正文、按钮、输入框、下拉框、导航项、托管酒馆控件主体 */
+    --st-fs-sm: 11.5px;  /* 三级：说明提示、徽章计数、标签胶囊、时间戳、辅助小字 */
+
+    /* 独立图标尺寸（纯图标/空状态装饰，不混入文字字级） */
+    --st-ico-sm: 12px;
+    --st-ico-md: 14px;
+    --st-ico-lg: 16px;
+    --st-ico-xl: 28px;
+
+    /* 统一三级控件高度 */
+    --st-ctl-sm: 26px;   /* 紧凑胶囊/行内小按钮 */
+    --st-ctl-md: 32px;   /* 标准按钮、输入框、搜索框、下拉框、分段开关、酒馆原生控件 */
+    --st-ctl-lg: 36px;   /* 侧栏导航项、主操作按钮 */
 
     --st-r-xs: 5px;
     --st-r-sm: 7px;
@@ -80,7 +99,7 @@ body.st-modern {
     --sh-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.06);
     --sh-backdrop: rgba(8, 10, 16, 0.56);
 
-    /* 阅读页控件独立配色（由 applyThemePalette 实时从自定义 CSS 采集，不接受主页皮肤覆写） */
+    /* 阅读页控件独立配色（由 applyThemePalette 实时从当前阅读舞台采集，不接受“仅非阅读页”皮肤覆写） */
     --rd-surface: rgba(34, 35, 42, 0.94);
     --rd-hover: rgba(46, 48, 58, 0.98);
     --rd-fg: #f0f0f0;
@@ -93,45 +112,23 @@ body.st-modern {
 }
 
 /* 跟随酒馆主题模式时，让原生表单控件（复选框/滚动条等）自动同步明暗配色方案 */
-body.st-modern[data-st-theme-tone='dark'] #st-rail,
-body.st-modern[data-st-theme-tone='dark'] #st-shelf,
-body.st-modern[data-st-theme-tone='dark'] #st-workspace,
-body.st-modern[data-st-theme-tone='dark'] #st-detail,
-body.st-modern[data-st-theme-tone='dark'] #st-tag-manager,
-body.st-modern[data-st-theme-tone='dark'] #st-batch-tag-modal,
-body.st-modern[data-st-theme-tone='dark'] #st-batch-del-modal,
-body.st-modern[data-st-theme-tone='dark'] #st-wi-group-modal,
-body.st-modern[data-st-theme-tone='dark'] #st-import-modal,
-body.st-modern[data-st-theme-tone='dark'] #st-drop-veil {
+body.st-modern[data-st-theme-tone='dark'] :is(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
     color-scheme: dark;
 }
 
-body.st-modern[data-st-theme-tone='light'] #st-rail,
-body.st-modern[data-st-theme-tone='light'] #st-shelf,
-body.st-modern[data-st-theme-tone='light'] #st-workspace,
-body.st-modern[data-st-theme-tone='light'] #st-detail,
-body.st-modern[data-st-theme-tone='light'] #st-tag-manager,
-body.st-modern[data-st-theme-tone='light'] #st-batch-tag-modal,
-body.st-modern[data-st-theme-tone='light'] #st-batch-del-modal,
-body.st-modern[data-st-theme-tone='light'] #st-wi-group-modal,
-body.st-modern[data-st-theme-tone='light'] #st-import-modal,
-body.st-modern[data-st-theme-tone='light'] #st-drop-veil {
+body.st-modern[data-st-theme-tone='light'] :is(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
     color-scheme: light;
     --sh-warn: #b8640b;
 }
 
-/* ---------- 皮肤：小幻阅读浅色（不含阅读页控件与 #chat，全面覆写酒馆原生变量） ---------- */
+/* ==================================================================
+ * 皮肤一：阅读器浅色（仅作用于非阅读页及由其唤起的原生弹窗/下拉层）
+ * ================================================================== */
 
-body.st-modern[data-sh-skin='light'] #st-rail,
-body.st-modern[data-sh-skin='light'] #st-shelf,
-body.st-modern[data-sh-skin='light'] #st-workspace,
-body.st-modern[data-sh-skin='light'] #st-detail,
-body.st-modern[data-sh-skin='light'] #st-tag-manager,
-body.st-modern[data-sh-skin='light'] #st-batch-tag-modal,
-body.st-modern[data-sh-skin='light'] #st-batch-del-modal,
-body.st-modern[data-sh-skin='light'] #st-wi-group-modal,
-body.st-modern[data-sh-skin='light'] #st-import-modal,
-body.st-modern[data-sh-skin='light'] #st-drop-veil {
+body.st-modern[data-sh-skin='light'] :is(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
+body.st-modern.st-shelf-open[data-sh-skin='light'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal),
+body.st-modern.st-ws-open[data-sh-skin='light'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal),
+body.st-modern:has(#st-detail.is-open, #st-import-modal.is-open)[data-sh-skin='light'] :is(dialog.popup, .popup, #dialogue_popup, .select2-container--open, .select2-dropdown, .list-group) {
     color-scheme: light;
 
     --sh-bg-solid: #f7f8fa;
@@ -172,7 +169,7 @@ body.st-modern[data-sh-skin='light'] #st-drop-veil {
     --sh-shadow-md: 0 10px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95);
     --sh-backdrop: rgba(15, 23, 42, 0.28);
 
-    /* 同步重映射酒馆原生与常见第三方主题变量，杜绝托管控件漏黑/漏白 */
+    /* 同步重映射酒馆原生与常见第三方主题变量，杜绝托管控件与原生弹窗漏黑 */
     --SmartThemeBodyColor: #181c24;
     --SmartThemeEmColor: #525a68;
     --SmartThemeUnderlineColor: #0066cc;
@@ -214,98 +211,328 @@ body.st-modern[data-sh-skin='light'] #st-drop-veil {
     --extensions_settings-box-shadow: transparent;
 }
 
-/* ---------- 皮肤：羊皮纸阅读风（同样完整覆盖酒馆原生变量，不含阅读页控件） ---------- */
+/* ==================================================================
+ * 皮肤二：文库纸（内置自制「便签纸 / 日轻风格-日间」，支持三档作用域）
+ *   燕麦再生纸 #E4DFD5 · 软碳素墨 #2C3036 · 水洗绀蓝 #4A6984 · 落日杏木 #C68263
+ * ================================================================== */
 
-body.st-modern[data-sh-skin='paper'] #st-rail,
-body.st-modern[data-sh-skin='paper'] #st-shelf,
-body.st-modern[data-sh-skin='paper'] #st-workspace,
-body.st-modern[data-sh-skin='paper'] #st-detail,
-body.st-modern[data-sh-skin='paper'] #st-tag-manager,
-body.st-modern[data-sh-skin='paper'] #st-batch-tag-modal,
-body.st-modern[data-sh-skin='paper'] #st-batch-del-modal,
-body.st-modern[data-sh-skin='paper'] #st-wi-group-modal,
-body.st-modern[data-sh-skin='paper'] #st-import-modal,
-body.st-modern[data-sh-skin='paper'] #st-drop-veil {
+body.st-modern[data-sh-skin='paper'] :is(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
+body.st-modern.st-shelf-open[data-sh-skin='paper'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal),
+body.st-modern.st-ws-open[data-sh-skin='paper'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal),
+body.st-modern:has(#st-detail.is-open, #st-import-modal.is-open)[data-sh-skin='paper'] :is(dialog.popup, .popup, #dialogue_popup, .select2-container--open, .select2-dropdown, .list-group),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open)[data-rd-skin='paper'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
     color-scheme: light;
 
-    --sh-bg-solid: #f5f0e5;
-    --sh-bg-rail: #e8e1d0;
-    --sh-bg-side: #efe9da;
-    --sh-bg-main: #f7f3e9;
-    --sh-bg-card: #fcf9f2;
-    --sh-bg-card-hover: #f3ecd9;
-    --sh-bg-input: #eae2d1;
+    --sh-bg-solid: #e4dfd5;
+    --sh-bg-rail: #dcd6ca;
+    --sh-bg-side: #e7e2d8;
+    --sh-bg-main: #ece8e0;
+    --sh-bg-card: #f5f2eb;
+    --sh-bg-card-hover: #ebe6dc;
+    --sh-bg-input: #e2ddd2;
 
-    --sh-fg: #2b261e;
-    --sh-fg2: #615849;
-    --sh-fg3: #8c806d;
+    --sh-fg: #2c3036;
+    --sh-fg2: #555c66;
+    --sh-fg3: #7c828c;
 
-    --sh-line: #dcd3be;
-    --sh-line-strong: #c8bda5;
-    --sh-hover: #e6dec8;
-    --sh-inset-hi: rgba(255, 253, 247, 0.92);
+    --sh-line: rgba(44, 48, 54, 0.14);
+    --sh-line-strong: rgba(44, 48, 54, 0.24);
+    --sh-hover: rgba(74, 105, 132, 0.085);
+    --sh-inset-hi: rgba(255, 253, 248, 0.85);
 
-    --sh-accent: #8c5a2b;
-    --sh-accent-fg: #78491e;
-    --sh-ring: rgba(140, 90, 43, 0.22);
-    --sh-sel-bg: #eee2cd;
-    --sh-sel-line: #c49b6c;
-    --sh-sel-fg: #2b261e;
+    --sh-accent: #4a6984;
+    --sh-accent-fg: #3b5870;
+    --sh-ring: rgba(74, 105, 132, 0.24);
+    --sh-sel-bg: rgba(74, 105, 132, 0.12);
+    --sh-sel-line: rgba(74, 105, 132, 0.44);
+    --sh-sel-fg: #2c3036;
 
-    --sh-primary: #8c5a2b;
-    --sh-primary-fg: #ffffff;
-    --sh-primary-hover: #734820;
+    --sh-primary: #4a6984;
+    --sh-primary-fg: #fffdf8;
+    --sh-primary-hover: #3b5870;
 
-    --sh-danger: #c63b36;
-    --sh-danger-bg: rgba(198, 59, 54, 0.09);
-    --sh-danger-line: rgba(198, 59, 54, 0.3);
-    --sh-warn: #a65b08;
+    --sh-danger: #b84440;
+    --sh-danger-bg: rgba(184, 68, 64, 0.1);
+    --sh-danger-line: rgba(184, 68, 64, 0.34);
+    --sh-warn: #b66c49;
 
-    --sh-shadow-xs: 0 1px 2px rgba(43, 38, 30, 0.08);
-    --sh-shadow-sm: 0 2px 8px rgba(43, 38, 30, 0.09), inset 0 1px 0 rgba(255, 253, 247, 0.85);
-    --sh-shadow-md: 0 10px 28px rgba(43, 38, 30, 0.14), inset 0 1px 0 rgba(255, 253, 247, 0.9);
-    --sh-backdrop: rgba(43, 38, 30, 0.32);
+    --sh-shadow-xs: 0 1px 2px rgba(44, 48, 54, 0.07);
+    --sh-shadow-sm: 0 2px 8px rgba(44, 48, 54, 0.09), inset 0 1px 0 rgba(255, 253, 248, 0.8);
+    --sh-shadow-md: 0 10px 28px rgba(44, 48, 54, 0.14), inset 0 1px 0 rgba(255, 253, 248, 0.88);
+    --sh-backdrop: rgba(44, 48, 54, 0.32);
 
     /* 同步重映射酒馆原生与第三方主题变量 */
-    --SmartThemeBodyColor: #2b261e;
-    --SmartThemeEmColor: #615849;
-    --SmartThemeUnderlineColor: #8c5a2b;
-    --SmartThemeQuoteColor: #78491e;
-    --SmartThemeBorderColor: #c8bda5;
-    --SmartThemeBlurTintColor: #fcf9f2;
-    --SmartThemeChatTintColor: #f7f3e9;
-    --SmartThemeUserMesBlurTintColor: #efe9da;
-    --SmartThemeBotMesBlurTintColor: #fcf9f2;
+    --SmartThemeBodyColor: #2c3036;
+    --SmartThemeEmColor: #4a6984;
+    --SmartThemeUnderlineColor: #c68263;
+    --SmartThemeQuoteColor: #4a6984;
+    --SmartThemeBorderColor: rgba(44, 48, 54, 0.2);
+    --SmartThemeBlurTintColor: #f5f2eb;
+    --SmartThemeChatTintColor: #ece8e0;
+    --SmartThemeUserMesBlurTintColor: #e7e2d8;
+    --SmartThemeBotMesBlurTintColor: #f5f2eb;
     --SmartThemeShadowColor: transparent;
-    --SmartThemeCheckboxTickColor: #ffffff;
-    --active: #8c5a2b;
-    --black30a: rgba(43, 38, 30, 0.05);
-    --black50a: rgba(43, 38, 30, 0.085);
-    --black70a: rgba(43, 38, 30, 0.13);
-    --black90a: rgba(43, 38, 30, 0.19);
-    --grey10: #e6dfd0;
-    --grey30: #cdc3ae;
-    --grey30a: rgba(43, 38, 30, 0.085);
-    --grey50: #9c917d;
-    --grey70: #6b6151;
-    --grey7070a: rgba(43, 38, 30, 0.15);
-    --greyCAIbg: #eae2d1;
-    --white20a: rgba(43, 38, 30, 0.055);
-    --white30a: rgba(43, 38, 30, 0.095);
-    --white50a: rgba(43, 38, 30, 0.48);
-    --white70a: rgba(43, 38, 30, 0.72);
-    --white100: #2b261e;
-    --main-text-color: #2b261e;
-    --italics-text-color: #615849;
-    --quote-text-color: #78491e;
-    --code-bg-color: #eae2d1;
+    --SmartThemeCheckboxTickColor: #fffdf8;
+    --active: #4a6984;
+    --black30a: rgba(44, 48, 54, 0.05);
+    --black50a: rgba(44, 48, 54, 0.085);
+    --black70a: rgba(44, 48, 54, 0.13);
+    --black90a: rgba(44, 48, 54, 0.19);
+    --grey10: #e3ded4;
+    --grey30: #cdc7ba;
+    --grey30a: rgba(44, 48, 54, 0.085);
+    --grey50: #9398a0;
+    --grey70: #606770;
+    --grey7070a: rgba(44, 48, 54, 0.15);
+    --greyCAIbg: #e2ddd2;
+    --white20a: rgba(44, 48, 54, 0.055);
+    --white30a: rgba(44, 48, 54, 0.095);
+    --white50a: rgba(44, 48, 54, 0.48);
+    --white70a: rgba(44, 48, 54, 0.72);
+    --white100: #2c3036;
+    --main-text-color: #2c3036;
+    --italics-text-color: #4a6984;
+    --quote-text-color: #4a6984;
+    --code-bg-color: #e2ddd2;
     --code-text-shadow: transparent;
-    --chat-tint-color: #fcf9f2;
-    --blur-tint-color: #efe9da;
-    --border-color: #c8bda5;
-    --button-hover-bg: #e6dec8;
-    --button-hover-border: #8c5a2b;
+    --chat-tint-color: #ece8e0;
+    --blur-tint-color: #f5f2eb;
+    --border-color: rgba(44, 48, 54, 0.22);
+    --button-hover-bg: #e2ddd2;
+    --button-hover-border: #4a6984;
     --extensions_settings-box-shadow: transparent;
+}
+
+/* ==================================================================
+ * 皮肤三：暮色纸（内置自制「暮色纸 / 日轻风格-深色」，支持三档作用域）
+ *   暮色黛蓝灰 #1A1E24 · 石膏白 #C9C5BE · 夜色绀蓝 #7395B3 · 落日杏木 #C68263
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='dusk'] :is(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
+body.st-modern.st-shelf-open[data-sh-skin='dusk'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal),
+body.st-modern.st-ws-open[data-sh-skin='dusk'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal),
+body.st-modern:has(#st-detail.is-open, #st-import-modal.is-open)[data-sh-skin='dusk'] :is(dialog.popup, .popup, #dialogue_popup, .select2-container--open, .select2-dropdown, .list-group),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open)[data-rd-skin='dusk'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
+    color-scheme: dark;
+
+    --sh-bg-solid: #1a1e24;
+    --sh-bg-rail: #14181e;
+    --sh-bg-side: #191d23;
+    --sh-bg-main: #1d2229;
+    --sh-bg-card: #262c34;
+    --sh-bg-card-hover: #2e3540;
+    --sh-bg-input: #15191f;
+
+    --sh-fg: #d4d0c8;
+    --sh-fg2: rgba(201, 197, 190, 0.74);
+    --sh-fg3: rgba(201, 197, 190, 0.5);
+
+    --sh-line: rgba(201, 197, 190, 0.11);
+    --sh-line-strong: rgba(201, 197, 190, 0.2);
+    --sh-hover: rgba(115, 149, 179, 0.11);
+    --sh-inset-hi: rgba(255, 255, 255, 0.045);
+
+    --sh-accent: #7395b3;
+    --sh-accent-fg: #8fb0ce;
+    --sh-ring: rgba(115, 149, 179, 0.3);
+    --sh-sel-bg: rgba(115, 149, 179, 0.16);
+    --sh-sel-line: rgba(115, 149, 179, 0.45);
+    --sh-sel-fg: #e2ded6;
+
+    --sh-primary: #6387a7;
+    --sh-primary-fg: #f6f4ef;
+    --sh-primary-hover: #7395b3;
+
+    --sh-danger: #d97875;
+    --sh-danger-bg: rgba(217, 120, 117, 0.14);
+    --sh-danger-line: rgba(217, 120, 117, 0.36);
+    --sh-warn: #c68263;
+
+    --sh-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.36);
+    --sh-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --sh-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    --sh-backdrop: rgba(8, 11, 16, 0.62);
+
+    --SmartThemeBodyColor: #d4d0c8;
+    --SmartThemeEmColor: #7395b3;
+    --SmartThemeUnderlineColor: #c68263;
+    --SmartThemeQuoteColor: #7395b3;
+    --SmartThemeBorderColor: rgba(201, 197, 190, 0.18);
+    --SmartThemeBlurTintColor: #262c34;
+    --SmartThemeChatTintColor: #1a1e24;
+    --SmartThemeUserMesBlurTintColor: #262c34;
+    --SmartThemeBotMesBlurTintColor: #1d2229;
+    --SmartThemeShadowColor: transparent;
+    --SmartThemeCheckboxTickColor: #f6f4ef;
+    --active: #7395b3;
+    --black30a: rgba(0, 0, 0, 0.24);
+    --black50a: rgba(0, 0, 0, 0.42);
+    --black70a: rgba(0, 0, 0, 0.62);
+    --black90a: rgba(0, 0, 0, 0.8);
+    --grey10: #2b313a;
+    --grey30: #3d4551;
+    --grey30a: rgba(201, 197, 190, 0.1);
+    --grey50: #6e7580;
+    --grey70: #9da3ac;
+    --grey7070a: rgba(201, 197, 190, 0.16);
+    --greyCAIbg: #191d23;
+    --white20a: rgba(201, 197, 190, 0.08);
+    --white30a: rgba(201, 197, 190, 0.14);
+    --white50a: rgba(201, 197, 190, 0.5);
+    --white70a: rgba(201, 197, 190, 0.74);
+    --white100: #d4d0c8;
+    --main-text-color: #d4d0c8;
+    --italics-text-color: #7395b3;
+    --quote-text-color: #7395b3;
+    --code-bg-color: #15191f;
+    --code-text-shadow: transparent;
+    --chat-tint-color: #1a1e24;
+    --blur-tint-color: #262c34;
+    --border-color: rgba(201, 197, 190, 0.2);
+    --button-hover-bg: #2e3540;
+    --button-hover-border: #7395b3;
+    --extensions_settings-box-shadow: transparent;
+}
+
+/* ==================================================================
+ * 酒馆原生弹窗 / Select2 下拉层 / 浮层皮肤统一（根治原生弹窗残留黑底）
+ *   - 仅当内置皮肤（light / paper / dusk）激活并覆盖当前视图时接管，
+ *     保证“跟随主题”与“仅非阅读页时的阅读舞台”完全零侵入。
+ * ================================================================== */
+
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup:not(.transparent_dialogue_popup), .popup:not(.transparent_dialogue_popup), #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal),
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup:not(.transparent_dialogue_popup), .popup:not(.transparent_dialogue_popup), #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal),
+body.st-modern:has(#st-detail.is-open, #st-import-modal.is-open):is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup:not(.transparent_dialogue_popup), .popup:not(.transparent_dialogue_popup), #dialogue_popup, .list-group),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) :is(dialog.popup:not(.transparent_dialogue_popup), .popup:not(.transparent_dialogue_popup), #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
+    background: var(--sh-bg-main) !important;
+    background-color: var(--sh-bg-main) !important;
+    background-image: none !important;
+    color: var(--sh-fg) !important;
+    border: 1px solid var(--sh-line-strong) !important;
+    border-radius: var(--st-r-lg) !important;
+    box-shadow: var(--sh-shadow-md) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    font-family: var(--st-font) !important;
+    font-size: var(--st-fs-md) !important;
+    text-shadow: none !important;
+}
+
+/* 屏蔽社区主题（如底部栏）注入在 .popup::before 上的深色磨砂遮罩 */
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) .popup:not(.transparent_dialogue_popup)::before,
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) .popup:not(.transparent_dialogue_popup)::before,
+body.st-modern:has(#st-detail.is-open, #st-import-modal.is-open):is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) .popup:not(.transparent_dialogue_popup)::before,
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) .popup:not(.transparent_dialogue_popup)::before {
+    content: none !important;
+    display: none !important;
+}
+
+/* 原生弹窗内部文字、标题、按钮与输入框同步皮肤和三级字号 */
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #options, #extensionsMenu, .list-group) :is(h1, h2, h3, h4, .popup-header, #selectChatPopupHeaderText),
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #options, #extensionsMenu, .list-group) :is(h1, h2, h3, h4, .popup-header, #selectChatPopupHeaderText),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #options, #extensionsMenu, .list-group) :is(h1, h2, h3, h4, .popup-header, #selectChatPopupHeaderText) {
+    color: var(--sh-fg) !important;
+    font-size: var(--st-fs-lg) !important;
+    text-shadow: none !important;
+}
+
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #options, #extensionsMenu, .list-group) :is(.menu_button, button.menu_button),
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #options, #extensionsMenu, .list-group) :is(.menu_button, button.menu_button),
+body.st-modern:has(#st-detail.is-open, #st-import-modal.is-open):is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup) :is(.menu_button, button.menu_button),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #options, #extensionsMenu, .list-group) :is(.menu_button, button.menu_button) {
+    min-height: var(--st-ctl-md);
+    background-color: var(--sh-bg-card) !important;
+    background-image: none !important;
+    color: var(--sh-fg) !important;
+    border: 1px solid var(--sh-line-strong) !important;
+    border-radius: var(--st-r-sm) !important;
+    box-shadow: var(--sh-shadow-xs) !important;
+    font-size: var(--st-fs-md) !important;
+    text-shadow: none !important;
+}
+
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup) :is(.menu_button:hover, button.menu_button:hover),
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup) :is(.menu_button:hover, button.menu_button:hover),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup) :is(.menu_button:hover, button.menu_button:hover) {
+    background-color: var(--sh-hover) !important;
+    border-color: var(--sh-accent) !important;
+}
+
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup) :is(.menu_button_default, .popup-button-ok),
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup) :is(.menu_button_default, .popup-button-ok),
+body.st-modern:has(#st-detail.is-open, #st-import-modal.is-open):is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup) :is(.menu_button_default, .popup-button-ok),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup) :is(.menu_button_default, .popup-button-ok) {
+    background-color: var(--sh-primary) !important;
+    border-color: var(--sh-primary) !important;
+    color: var(--sh-primary-fg) !important;
+}
+
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup) :is(.redWarningBG, #dialogue_popup_ok, #dialogue_del_mes_ok),
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup) :is(.redWarningBG, #dialogue_popup_ok, #dialogue_del_mes_ok),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup) :is(.redWarningBG, #dialogue_popup_ok, #dialogue_del_mes_ok) {
+    background-color: var(--sh-danger-bg) !important;
+    border-color: var(--sh-danger-line) !important;
+    color: var(--sh-danger) !important;
+}
+
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup) :is(.text_pole, input[type='text'], input[type='number'], input[type='password'], input[type='search'], input[type='url'], textarea, select),
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup) :is(.text_pole, input[type='text'], input[type='number'], input[type='password'], input[type='search'], input[type='url'], textarea, select),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup) :is(.text_pole, input[type='text'], input[type='number'], input[type='password'], input[type='search'], input[type='url'], textarea, select) {
+    background-color: var(--sh-bg-card) !important;
+    background-image: none !important;
+    color: var(--sh-fg) !important;
+    border: 1px solid var(--sh-line-strong) !important;
+    border-radius: var(--st-r-sm) !important;
+    font-family: var(--st-font) !important;
+    font-size: var(--st-fs-md) !important;
+    text-shadow: none !important;
+}
+
+/* Select2 挂载在 body 末尾的弹出下拉层同步皮肤 */
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) .select2-dropdown,
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) .select2-dropdown,
+body.st-modern:has(#st-detail.is-open, #st-import-modal.is-open):is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) .select2-dropdown,
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) .select2-dropdown {
+    background-color: var(--sh-bg-card) !important;
+    color: var(--sh-fg) !important;
+    border: 1px solid var(--sh-line-strong) !important;
+    border-radius: var(--st-r-md) !important;
+    box-shadow: var(--sh-shadow-md) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    font-family: var(--st-font) !important;
+    font-size: var(--st-fs-md) !important;
+    text-shadow: none !important;
+}
+
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) .select2-dropdown .select2-search__field,
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) .select2-dropdown .select2-search__field,
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) .select2-dropdown .select2-search__field {
+    background-color: var(--sh-bg-input) !important;
+    color: var(--sh-fg) !important;
+    border: 1px solid var(--sh-line-strong) !important;
+    border-radius: var(--st-r-sm) !important;
+    font-size: var(--st-fs-md) !important;
+}
+
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) .select2-results__option--highlighted,
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) .select2-results__option--highlighted,
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) .select2-results__option--highlighted {
+    background-color: var(--sh-sel-bg) !important;
+    color: var(--sh-accent-fg) !important;
+}
+
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(#options, #extensionsMenu, .list-group) :is(a, .list-group-item, .interactable),
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(#options, #extensionsMenu, .list-group) :is(a, .list-group-item, .interactable),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) :is(#options, #extensionsMenu, .list-group) :is(a, .list-group-item, .interactable) {
+    color: var(--sh-fg) !important;
+    font-size: var(--st-fs-md) !important;
+}
+
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(#options, #extensionsMenu, .list-group) :is(a:hover, .list-group-item:hover, .interactable:hover),
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(#options, #extensionsMenu, .list-group) :is(a:hover, .list-group-item:hover, .interactable:hover),
+body.st-modern:not(.st-shelf-open):not(.st-ws-open):is([data-rd-skin='paper'], [data-rd-skin='dusk']) :is(#options, #extensionsMenu, .list-group) :is(a:hover, .list-group-item:hover, .interactable:hover) {
+    background-color: var(--sh-hover) !important;
 }
 
 /* ---------- 全局外壳级自定义 CSS 屏蔽（只保护插件自身外壳，不碰 #chat / #form_sheld） ---------- */
@@ -318,7 +545,8 @@ body.st-modern #st-tag-manager,
 body.st-modern #st-batch-tag-modal,
 body.st-modern #st-batch-del-modal,
 body.st-modern #st-wi-group-modal,
-body.st-modern #st-import-modal {
+body.st-modern #st-import-modal,
+body.st-modern #st-update-modal {
     font-family: var(--st-font) !important;
     text-shadow: none !important;
     scrollbar-color: var(--sh-line-strong) transparent !important;
@@ -333,7 +561,8 @@ body.st-modern #st-tag-manager *,
 body.st-modern #st-batch-tag-modal *,
 body.st-modern #st-batch-del-modal *,
 body.st-modern #st-wi-group-modal *,
-body.st-modern #st-import-modal * {
+body.st-modern #st-import-modal *,
+body.st-modern #st-update-modal * {
     scrollbar-color: var(--sh-line-strong) transparent;
 }
 
@@ -357,29 +586,32 @@ body.st-modern #st-wi-group-modal input,
 body.st-modern #st-import-modal button,
 body.st-modern #st-import-modal input,
 body.st-modern #st-import-modal select,
-body.st-modern #st-import-modal textarea {
+body.st-modern #st-import-modal textarea,
+body.st-modern #st-update-modal button {
     font-family: var(--st-font) !important;
     text-shadow: none !important;
     box-shadow: none;
 }
 
 /* 屏蔽社区主题（如简约灰）对裸 i（斜体）与 strong 的全局着色，避免把插件外壳里的 FontAwesome <i> 图标全部染成灰色 */
-body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-drop-veil) i,
-body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-drop-veil) strong {
+body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil) i,
+body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil) strong {
     color: inherit;
 }
 
 /* 屏蔽 ST 原生 input[type='checkbox'] 的 appearance:none + background: var(--SmartThemeBodyColor) 污染
- * （否则在浅色/羊皮纸皮肤下未勾选复选框会变成一整块黑/深棕方块，且 accent-color 完全失效） */
+ * （否则在浅色/文库纸皮肤下未勾选复选框会变成一整块黑/深灰方块，且 accent-color 完全失效） */
 body.st-modern #st-shelf input[type='checkbox'],
 body.st-modern #st-workspace input[type='checkbox'],
 body.st-modern #st-detail input[type='checkbox'],
 body.st-modern #st-tag-manager input[type='checkbox'],
 body.st-modern #st-batch-del-modal input[type='checkbox'],
-body.st-modern #st-import-modal input[type='checkbox'] {
+body.st-modern #st-import-modal input[type='checkbox'],
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup) input[type='checkbox'],
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup) input[type='checkbox'] {
     appearance: auto !important;
     -webkit-appearance: checkbox !important;
-    display: inline-block !important;
+    /* 注意：严禁写 display: inline-block !important，否则会把正则等扩展中 display:none 的隐藏开关复选框全部强制显形 */
     color-scheme: inherit !important;
     accent-color: var(--sh-accent);
     background: transparent !important;
@@ -413,7 +645,11 @@ body.st-modern #st-tag-manager input[type='checkbox']::after,
 body.st-modern #st-batch-del-modal input[type='checkbox']::before,
 body.st-modern #st-batch-del-modal input[type='checkbox']::after,
 body.st-modern #st-import-modal input[type='checkbox']::before,
-body.st-modern #st-import-modal input[type='checkbox']::after {
+body.st-modern #st-import-modal input[type='checkbox']::after,
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup) input[type='checkbox']::before,
+body.st-modern.st-shelf-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup) input[type='checkbox']::after,
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup) input[type='checkbox']::before,
+body.st-modern.st-ws-open:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) :is(dialog.popup, .popup) input[type='checkbox']::after {
     display: none !important;
     content: none !important;
 }

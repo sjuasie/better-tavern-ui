@@ -228,34 +228,88 @@ function luminance(c) {
     return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
 }
 
+function resolveFirstColor(candidates) {
+    for (const expr of candidates) {
+        const c = resolveColor(expr);
+        if (c && c.a > 0.04) return c;
+    }
+    return null;
+}
+
+function pickContrastingAccent(candidates, bgRgb, fallback) {
+    const bgLum = luminance(bgRgb);
+    for (const c of candidates) {
+        if (!c || c.a <= 0.1) continue;
+        if (Math.abs(luminance(c) - bgLum) > 0.14) return { r: c.r, g: c.g, b: c.b, a: 1 };
+    }
+    return fallback;
+}
+
 /**
- * 1) 为首页/工作台合成跟随酒馆主题的三层色阶（--sh-*）；
- * 2) 独立采集酒馆当前主题 + 自定义 CSS 的实时色彩写入 --rd-*，
- *    使阅读页左上/右下控件无论主页皮肤怎么设，颜色都严格与自定义 CSS 保持一致！
+ * 1) 为首页/工作台合成跟随酒馆主题与社区自定义 CSS 的三层色阶（--sh-*，仅同步配色，不透传布局/圆角）；
+ * 2) 独立采集酒馆当前主题 + 自定义 CSS（或内置阅读主题）的实时色彩写入 --rd-*，
+ *    使阅读页左上/右下控件无论主页皮肤怎么设，颜色都严格与当前阅读舞台保持一致！
  */
 export function applyThemePalette() {
     try {
+        const hasBuiltinReadTheme = Boolean(document.body.dataset.rdSkin);
         const bodyBg = toRgba(getComputedStyle(document.body).backgroundColor) ?? { r: 24, g: 24, b: 28, a: 1 };
         let base = { r: bodyBg.r, g: bodyBg.g, b: bodyBg.b, a: 1 };
         base = over(base, resolveColor('var(--SmartThemeChatTintColor)'));
         base = over(base, resolveColor('var(--SmartThemeBlurTintColor)'));
 
-        // 优先采样用户自定义 CSS 可能直接覆写过的 #chat / #send_form 背景与文字色
+        // 优先采样社区主题常用背景令牌（如 底部栏 --ui-bg-primary / 泉此方 --izumi-bg / 仿ds --ds-bg-color）
+        const communityBg = resolveFirstColor([
+            'var(--ui-bg-primary)',
+            'var(--izumi-surface)',
+            'var(--izumi-bg)',
+            'var(--ds-bg-primary)',
+        ]);
+        const communityFg = resolveFirstColor([
+            'var(--ui-text-primary)',
+            'var(--izumi-ink)',
+            'var(--ds-text-primary)',
+        ]);
+
+        // 采样实际阅读区背景与文字（若开启了内置阅读主题，则 --rd-* 采内置阅读色，而不污染“仅阅读页”时的首页 --sh-*）
         const customChatBg = sampleElementBg('#chat') || sampleElementBg('#sheld');
         const customFormBg = sampleElementBg('#send_form') || sampleElementBg('#form_sheld');
-        const customBorder = sampleElementColor('#send_form', 'borderColor') || resolveColor('var(--SmartThemeBorderColor)');
-        const customFg = sampleElementColor('#chat', 'color') || resolveColor('var(--SmartThemeBodyColor)') || { r: 238, g: 238, b: 242, a: 1 };
+        const customBorder =
+            sampleElementColor('#send_form', 'borderColor') ||
+            resolveFirstColor(['var(--ui-border-color)', 'var(--izumi-border)', 'var(--SmartThemeBorderColor)']);
+        const customFg =
+            sampleElementColor('#chat', 'color') ||
+            resolveColor('var(--SmartThemeBodyColor)') ||
+            communityFg || { r: 238, g: 238, b: 242, a: 1 };
 
         let readBase = { ...base };
         if (customChatBg) readBase = over(readBase, customChatBg);
-        let readSurfaceRgb = customFormBg ? over(readBase, customFormBg) : readBase;
+        const readSurfaceRgb = customFormBg ? over(readBase, customFormBg) : readBase;
 
-        // 若用户使用了类似「嘎嘎白」这样只靠自定义 CSS 覆写 #chat/#send_form 的纯亮色/纯暗色主题，同步以它为准判定明暗基调
-        if (customChatBg && customChatBg.a > 0.65) {
-            base = over(bodyBg, customChatBg);
+        // 首页/工作台色阶基底：仅在未开启独立阅读页内置主题时采纳 #chat 的覆写背景，避免“仅阅读页”串色到首页
+        if (!hasBuiltinReadTheme) {
+            if (customChatBg && customChatBg.a > 0.65) {
+                base = over(bodyBg, customChatBg);
+            } else if (communityBg && communityBg.a > 0.65) {
+                base = over(bodyBg, communityBg);
+            }
+        } else if (communityBg && communityBg.a > 0.65) {
+            base = over(bodyBg, communityBg);
         }
 
-        const fg = customFg ?? resolveColor('var(--SmartThemeBodyColor)') ?? { r: 238, g: 238, b: 242, a: 1 };
+        const shellFgRaw =
+            (!hasBuiltinReadTheme ? customFg : null) ||
+            communityFg ||
+            resolveColor('var(--SmartThemeBodyColor)') || { r: 238, g: 238, b: 242, a: 1 };
+
+        const accentCandidates = [
+            resolveColor('var(--ui-accent-primary)'),
+            resolveColor('var(--izumi-toolbar-active-ink)'),
+            resolveColor('var(--izumi-accent)'),
+            resolveColor('var(--ds-primary-color)'),
+            resolveColor('var(--SmartThemeQuoteColor)'),
+            resolveColor('var(--SmartThemeUnderlineColor)'),
+        ];
         const quote = resolveColor('var(--SmartThemeQuoteColor)');
 
         const isDark = luminance(base) < 0.44;
@@ -264,11 +318,11 @@ export function applyThemePalette() {
 
         // 保证文字与背景始终具备充足对比度
         const safeFg =
-            isDark && luminance(fg) < 0.35
+            isDark && luminance(shellFgRaw) < 0.35
                 ? { r: 236, g: 236, b: 242, a: 1 }
-                : !isDark && luminance(fg) > 0.68
+                : !isDark && luminance(shellFgRaw) > 0.68
                   ? { r: 24, g: 28, b: 36, a: 1 }
-                  : fg;
+                  : shellFgRaw;
         const safeReadFg =
             readIsDark && luminance(customFg) < 0.35
                 ? { r: 238, g: 238, b: 242, a: 1 }
@@ -288,10 +342,10 @@ export function applyThemePalette() {
         const bgInput = isDark ? mixRgb(base, black, 0.2) : mixRgb(base, black, 0.04);
 
         const fallbackAccent = isDark ? { r: 78, g: 148, b: 255, a: 1 } : { r: 22, g: 119, b: 255, a: 1 };
-        const accent = quote && Math.abs(luminance(quote) - luminance(bgMain)) > 0.14 ? quote : fallbackAccent;
+        const accent = pickContrastingAccent(accentCandidates, bgMain, fallbackAccent);
         const primaryFg = luminance(accent) > 0.36 ? '#15161a' : '#ffffff';
 
-        // 阅读页控件独立配色（严格遵循当前自定义 CSS 主题色彩，不受主页 light/paper 皮肤影响）
+        // 阅读页控件独立配色（严格遵循当前阅读页主题/自定义 CSS 色彩，不受主页皮肤影响）
         const rdSurface = readIsDark ? mixRgb(readSurfaceRgb, white, 0.05) : mixRgb(readSurfaceRgb, white, 0.65);
         const rdHover = readIsDark ? mixRgb(rdSurface, white, 0.08) : mixRgb(rdSurface, black, 0.05);
         const rdBorder = customBorder
@@ -299,7 +353,7 @@ export function applyThemePalette() {
             : readIsDark
               ? 'rgba(255, 255, 255, 0.12)'
               : 'rgba(15, 23, 42, 0.12)';
-        const rdAccent = quote || accent;
+        const rdAccent = pickContrastingAccent([resolveColor('var(--ril-navy)'), ...accentCandidates, quote], rdSurface, accent);
 
         const vars = {
             /* 首页与工作台色板 */

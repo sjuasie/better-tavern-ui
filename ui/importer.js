@@ -9,10 +9,11 @@
  *   - 预设 Preset（.json）
  *   - 正则 Regex（.json，支持单条或数组）
  *   - 快速回复 Quick Replies（.json）
+ *   - UI 主题 Theme（.json；同名按酒馆原生机制冲突并拒绝导入，支持改名或跳过）
  *
  * 核心交互：
  *   - 仅拦截外部文件拖入；书架内部已有角色卡的拖拽完全放行给左侧标签快捷打标，绝不误触导入页。
- *   - 同名冲突为非阻塞软提示（酒馆默认具备重名编号策略，可直接忽略导入，也可就地改名、覆盖或跳过）。
+ *   - 角色卡/世界书/预设/正则/快速回复同名冲突为非阻塞软提示；UI 主题与酒馆原生一致，同名阻断并拒绝导入（支持自动改名或跳过）。
  *   - 已完成导入项不再参与冲突检测，导入完成后展示清晰的结果汇总与完成按钮。
  */
 
@@ -28,8 +29,22 @@ const TYPE_META = {
     preset: { label: '预设', icon: 'fa-solid fa-sliders', tone: 'preset' },
     regex: { label: '正则', icon: 'fa-solid fa-code', tone: 'regex' },
     quickreply: { label: '快速回复', icon: 'fa-solid fa-bolt', tone: 'qr' },
+    theme: { label: 'UI 主题', icon: 'fa-solid fa-palette', tone: 'theme' },
     unknown: { label: '未识别', icon: 'fa-regular fa-circle-question', tone: 'unknown' },
 };
+
+const THEME_COLOR_KEYS = [
+    'main_text_color',
+    'italics_text_color',
+    'underline_text_color',
+    'quote_text_color',
+    'blur_tint_color',
+    'chat_tint_color',
+    'user_mes_blur_tint_color',
+    'bot_mes_blur_tint_color',
+    'shadow_color',
+    'border_color',
+];
 
 let dropVeil = null;
 let modal = null;
@@ -278,6 +293,32 @@ function classifyJsonObject(json, fileName) {
         };
     }
 
+    const themeColorHits = THEME_COLOR_KEYS.filter(k => typeof json[k] === 'string').length;
+    const hasThemeStyleKey =
+        typeof json.custom_css === 'string' ||
+        typeof json.blur_strength === 'number' ||
+        typeof json.chat_width === 'number' ||
+        typeof json.font_scale === 'number' ||
+        typeof json.fast_ui_mode === 'boolean';
+
+    if (themeColorHits >= 3 || (themeColorHits >= 1 && hasThemeStyleKey)) {
+        const cssStr = typeof json.custom_css === 'string' ? json.custom_css.trim() : '';
+        const parts = ['UI 主题'];
+        if (cssStr.length > 0) {
+            parts.push(`自定义 CSS ${(cssStr.length / 1024).toFixed(1)} KB`);
+        }
+        if (cssStr.includes('@import')) {
+            parts.push('含 @import');
+        }
+        return {
+            type: 'theme',
+            name: String(json.name ?? '').trim() || stem,
+            detail: parts.join(' · '),
+            presetApi: null,
+            cardMeta: null,
+        };
+    }
+
     if (
         Array.isArray(json.prompts) ||
         Array.isArray(json.prompt_order) ||
@@ -420,8 +461,56 @@ async function inspectFile(file) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 同名提示检测（仅针对待导入项；非阻塞，允许直接沿用酒馆默认重名策略）    */
+/* 同名提示检测（UI 主题严格按酒馆原生机制同名阻断，其余资源为软提示）     */
 /* ------------------------------------------------------------------ */
+
+async function withHydratedUserSettingsPanel(fn) {
+    const hasSelect = document.getElementById('themes') instanceof HTMLSelectElement;
+    const hasInput = document.getElementById('ui_preset_import_file') instanceof HTMLInputElement;
+    const runtimeMgr = globalThis.__TAURITAVERN_PANEL_RUNTIME__;
+    const panel = document.getElementById('user-settings-block');
+    const slotId = panel?.dataset?.ttRuntimeSlotId || 'panel:user-settings-block';
+    let hydratedTemp = false;
+
+    if ((!hasSelect || !hasInput) && runtimeMgr && slotId) {
+        try {
+            runtimeMgr.setVisible?.(slotId, true);
+            runtimeMgr.reconcile?.();
+            hydratedTemp = true;
+        } catch {
+            /* 忽略 */
+        }
+    }
+
+    try {
+        return await fn();
+    } finally {
+        if (hydratedTemp && runtimeMgr && slotId && !panel?.classList?.contains('st-ws-hosted')) {
+            try {
+                runtimeMgr.setVisible?.(slotId, false);
+                runtimeMgr.reconcile?.();
+            } catch {
+                /* 忽略 */
+            }
+        }
+    }
+}
+
+function readNativeThemeNames() {
+    const names = [];
+    const sel = document.getElementById('themes');
+    if (sel instanceof HTMLSelectElement) {
+        for (const opt of sel.options) {
+            const v = String(opt.value ?? '').trim();
+            if (v) names.push(v);
+        }
+    }
+    if (names.length === 0) {
+        const cur = String(getCtx()?.powerUserSettings?.theme ?? '').trim();
+        if (cur) names.push(cur);
+    }
+    return names;
+}
 
 async function collectExistingNames() {
     const ctx = getCtx();
@@ -432,6 +521,7 @@ async function collectExistingNames() {
         preset: new Set(),
         regex: new Set(),
         quickreply: new Set(),
+        theme: new Set(), // lowerName（同步酒馆 #themes 列表）
     };
 
     for (const ch of ctx?.characters ?? []) {
@@ -486,6 +576,16 @@ async function collectExistingNames() {
         /* 忽略 */
     }
 
+    try {
+        await withHydratedUserSettingsPanel(() => {
+            for (const n of readNativeThemeNames()) {
+                sets.theme.add(n.toLowerCase());
+            }
+        });
+    } catch {
+        /* 忽略 */
+    }
+
     return sets;
 }
 
@@ -528,22 +628,26 @@ function evaluateConflicts() {
         }
 
         if (dupInBatch) {
+            const isTheme = item.type === 'theme';
             item.conflict = {
                 kind: 'batch',
-                blocking: false,
-                reason:
-                    item.type === 'character'
-                        ? '队列中存在同名角色卡（直接导入将由酒馆自动编号，也可手动改名）'
-                        : '与本次队列中另一项同名（可点「自动改名」避免互相覆盖）',
+                blocking: isTheme,
+                reason: isTheme
+                    ? `队列中存在同名 UI 主题「${clean}」· 按原生机制拒绝同名导入，请改名、点「自动改名」或跳过`
+                    : item.type === 'character'
+                      ? '队列中存在同名角色卡（直接导入将由酒馆自动编号，也可手动改名）'
+                      : '与本次队列中另一项同名（可点「自动改名」避免互相覆盖）',
             };
         } else if (existsInST) {
+            const isTheme = item.type === 'theme';
             item.conflict = {
                 kind: 'existing',
-                blocking: false,
-                reason:
-                    item.type === 'character'
-                        ? `库中已有「${clean}」· 可直接导入（酒馆自动编号保留两份），也可改名或覆盖原卡`
-                        : `库中已有同名${TYPE_META[item.type].label}「${clean}」· 直接导入将覆盖原项，或点自动改名保留两份`,
+                blocking: isTheme,
+                reason: isTheme
+                    ? `已存在同名 UI 主题「${clean}」· 按酒馆原生机制拒绝同名导入，请改名、点「自动改名」或跳过`
+                    : item.type === 'character'
+                      ? `库中已有「${clean}」· 可直接导入（酒馆自动编号保留两份），也可改名或覆盖原卡`
+                      : `库中已有同名${TYPE_META[item.type].label}「${clean}」· 直接导入将覆盖原项，或点自动改名保留两份`,
                 existingChar,
             };
         } else {
@@ -869,6 +973,89 @@ async function importOneItem(item) {
         return `已导入快速回复集「${targetName}」`;
     }
 
+    if (item.type === 'theme') {
+        if (!item.json || typeof item.json !== 'object' || Array.isArray(item.json)) {
+            throw new Error('无效的 UI 主题 JSON');
+        }
+        const cloned = structuredClone(item.json);
+        cloned.name = targetName;
+
+        return await withHydratedUserSettingsPanel(async () => {
+            const currentNames = readNativeThemeNames();
+            if (currentNames.some(n => n.toLowerCase() === targetName.toLowerCase())) {
+                throw new Error(`已存在同名 UI 主题「${targetName}」，按酒馆原生机制拒绝导入`);
+            }
+
+            const nativeInput = document.getElementById('ui_preset_import_file');
+            if (nativeInput instanceof HTMLInputElement && typeof DataTransfer === 'function') {
+                const themeFile = new File([JSON.stringify(cloned, null, 2)], `${targetName}.json`, {
+                    type: 'application/json',
+                });
+                const dt = new DataTransfer();
+                dt.items.add(themeFile);
+                nativeInput.files = dt.files;
+                nativeInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+                // 等待酒馆原生 importTheme 完成（power-user.js 在 finally 中置 input.value = null，并同步写入内存 themes 与 #themes）
+                // 若主题含 @import 弹出原生确认框，弹窗打开期间不计超时
+                let idleElapsed = 0;
+                const stepMs = 80;
+                while (idleElapsed < 15000) {
+                    await new Promise(resolve => window.setTimeout(resolve, stepMs));
+                    const hasNativeOption = readNativeThemeNames().some(n => n === targetName);
+                    const inputCleared = !nativeInput.files || nativeInput.files.length === 0;
+                    if (hasNativeOption && inputCleared) {
+                        existingCache?.theme?.add(targetName.toLowerCase());
+                        return `已导入 UI 主题「${targetName}」（可在用户设置中切换）`;
+                    }
+                    if (inputCleared) {
+                        break;
+                    }
+                    if (!document.querySelector('dialog.popup[open]')) {
+                        idleElapsed += stepMs;
+                    }
+                }
+
+                if (readNativeThemeNames().some(n => n === targetName)) {
+                    existingCache?.theme?.add(targetName.toLowerCase());
+                    return `已导入 UI 主题「${targetName}」（可在用户设置中切换）`;
+                }
+                throw new Error(`UI 主题「${targetName}」被酒馆原生机制拒绝或已取消导入`);
+            }
+
+            // 兜底：若页面不存在 #ui_preset_import_file，直接调用原生 /api/themes/save 并写入 #themes
+            const puMod = await import('/scripts/power-user.js');
+            const payload =
+                typeof puMod.getThemeObject === 'function'
+                    ? (() => {
+                          const base = puMod.getThemeObject(targetName);
+                          for (const k of Object.keys(cloned)) {
+                              if (Object.hasOwn(base, k)) base[k] = cloned[k];
+                          }
+                          base.name = targetName;
+                          return base;
+                      })()
+                    : cloned;
+
+            const res = await fetch('/api/themes/save', {
+                method: 'POST',
+                headers: ctx.getRequestHeaders(),
+                body: JSON.stringify(payload),
+            });
+            if (!res.ok) throw new Error(`保存主题失败（HTTP ${res.status}）`);
+
+            const sel = document.getElementById('themes');
+            if (sel instanceof HTMLSelectElement && ![...sel.options].some(o => o.value === targetName)) {
+                const opt = document.createElement('option');
+                opt.value = targetName;
+                opt.textContent = targetName;
+                sel.appendChild(opt);
+            }
+            existingCache?.theme?.add(targetName.toLowerCase());
+            return `已导入 UI 主题「${targetName}」`;
+        });
+    }
+
     throw new Error('未识别的文件类型');
 }
 
@@ -893,7 +1080,9 @@ function updateFooterUI() {
     const errorItems = queue.filter(i => i.status === 'error');
     const pendingItems = queue.filter(i => i.status !== 'ok' && i.action !== 'skip' && i.type !== 'unknown');
     const skippedItems = queue.filter(i => i.status !== 'ok' && i.action === 'skip');
-    const blockingEmpty = pendingItems.filter(i => i.conflict?.blocking);
+    const blockingItems = pendingItems.filter(i => i.conflict?.blocking);
+    const blockingEmpty = blockingItems.filter(i => i.conflict?.kind === 'empty');
+    const blockingConflict = blockingItems.filter(i => i.conflict?.kind !== 'empty');
     const noticeCount = pendingItems.filter(i => i.conflict && !i.conflict.blocking && i.action !== 'overwrite').length;
 
     if (queue.length === 0) {
@@ -915,8 +1104,11 @@ function updateFooterUI() {
 
     if (importing) {
         summaryEl.textContent = `正在导入中（已完成 ${doneItems.length} / ${doneItems.length + pendingItems.length}）…`;
-    } else if (blockingEmpty.length > 0) {
-        summaryEl.textContent = `有 ${blockingEmpty.length} 项名称为空，请补全后再导入`;
+    } else if (blockingItems.length > 0) {
+        const reasons = [];
+        if (blockingConflict.length > 0) reasons.push(`${blockingConflict.length} 项同名冲突（拒绝导入）`);
+        if (blockingEmpty.length > 0) reasons.push(`${blockingEmpty.length} 项名称为空`);
+        summaryEl.textContent = `存在 ${reasons.join('、')}，请改名或跳过后再导入`;
     } else {
         const parts = [`准备导入 ${pendingItems.length} 项`];
         if (doneItems.length > 0) parts.push(`已完成 ${doneItems.length} 项`);
@@ -925,7 +1117,7 @@ function updateFooterUI() {
         summaryEl.textContent = parts.join(' · ');
     }
 
-    const disabled = importing || pendingItems.length === 0 || blockingEmpty.length > 0;
+    const disabled = importing || pendingItems.length === 0 || blockingItems.length > 0;
     const btnText = importing
         ? '正在导入…'
         : errorItems.length > 0 && pendingItems.length === errorItems.length
@@ -1047,6 +1239,7 @@ function renderModal() {
                     <span><i class="fa-solid fa-sliders"></i> 预设 JSON</span>
                     <span><i class="fa-solid fa-code"></i> 正则 JSON</span>
                     <span><i class="fa-solid fa-bolt"></i> 快速回复 JSON</span>
+                    <span><i class="fa-solid fa-palette"></i> UI 主题 JSON</span>
                 </div>
                 <div class="st-imp-hero-btns">
                     <button type="button" class="st-btn st-btn-primary st-imp-pick-main" data-act="pick-more">
@@ -1108,7 +1301,8 @@ function renderModal() {
             } else if (isSkipped) {
                 statusHtml = `<span class="st-imp-state is-skip">已跳过</span>`;
             } else if (item.conflict?.blocking) {
-                statusHtml = `<span class="st-imp-state is-err"><i class="fa-solid fa-circle-exclamation"></i> 名称为空</span>`;
+                const blockText = item.conflict.kind === 'empty' ? '名称为空' : '同名冲突';
+                statusHtml = `<span class="st-imp-state is-err"><i class="fa-solid fa-circle-exclamation"></i> ${blockText}</span>`;
             } else if (willOverwrite) {
                 statusHtml = `<span class="st-imp-state is-warn">将覆盖原项</span>`;
             } else if (hasConflict) {
@@ -1125,6 +1319,7 @@ function renderModal() {
                            <option value="preset"${item.type === 'preset' ? ' selected' : ''}>预设</option>
                            <option value="regex"${item.type === 'regex' ? ' selected' : ''}>正则</option>
                            <option value="quickreply"${item.type === 'quickreply' ? ' selected' : ''}>快速回复</option>
+                           <option value="theme"${item.type === 'theme' ? ' selected' : ''}>UI 主题</option>
                            <option value="unknown"${item.type === 'unknown' ? ' selected' : ''}>未识别</option>
                        </select>`
                     : `<span class="st-imp-badge is-${meta.tone}"><i class="${meta.icon}"></i> ${meta.label}</span>`;
@@ -1138,7 +1333,7 @@ function renderModal() {
                            </span>
                            <div class="st-imp-warnacts">
                                ${
-                                   !item.conflict.blocking
+                                   item.conflict.kind !== 'empty'
                                        ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${item.id}">自动改名</button>`
                                        : ''
                                }
@@ -1154,7 +1349,7 @@ function renderModal() {
                        </div>`
                     : '';
 
-            const nameLab = item.type === 'character' ? '角色卡名' : '导入名称';
+            const nameLab = item.type === 'character' ? '角色卡名' : item.type === 'theme' ? '主题名称' : '导入名称';
 
             return `
                 <div class="st-imp-row${hasConflict && item.conflict.blocking ? ' is-conflict' : ''}${isSkipped ? ' is-skipped' : ''}" data-row-id="${item.id}">
@@ -1299,6 +1494,10 @@ async function runImportQueue() {
 
     const targets = queue.filter(i => i.action !== 'skip' && i.type !== 'unknown' && i.status !== 'ok');
     if (targets.length === 0) return;
+    if (targets.some(i => i.conflict?.blocking)) {
+        renderModal();
+        return;
+    }
 
     importing = true;
     renderModal();
@@ -1467,7 +1666,7 @@ export function mountImporter({ onImported } = {}) {
         <div class="st-drop-box">
             <i class="fa-solid fa-file-arrow-up"></i>
             <div class="st-drop-t">松开鼠标导入文件</div>
-            <div class="st-drop-s">自动识别角色卡（PNG / JSON / CHARX）、世界书、预设、正则与快速回复，可自由改名及控制作者标签</div>
+            <div class="st-drop-s">自动识别角色卡（PNG / JSON / CHARX）、世界书、预设、正则、快速回复与 UI 主题，可自由改名及控制作者标签</div>
         </div>`;
     document.body.appendChild(dropVeil);
 
@@ -1605,18 +1804,34 @@ export function mountImporter({ onImported } = {}) {
             if (!item) return;
             item.targetName = nameInput.value;
             if (item.action === 'overwrite') item.action = 'import';
+            if (item.status === 'error') {
+                item.status = 'pending';
+                item.message = '';
+            }
 
             evaluateConflicts();
-            const row = nameInput.closest('.st-imp-row');
-            if (row) {
-                const hasConflict = !!item.conflict && item.action !== 'skip';
-                const isBlocking = Boolean(item.conflict?.blocking);
+            // 同步刷新所有队列行的冲突提示（不重建输入框，避免打断打字焦点）
+            for (const qItem of queue) {
+                if (qItem.status === 'ok' || qItem.status === 'running') continue;
+                const row = modal.querySelector(`.st-imp-row[data-row-id="${qItem.id}"]`);
+                if (!row) continue;
+                const hasConflict = !!qItem.conflict && qItem.action !== 'skip';
+                const isBlocking = Boolean(qItem.conflict?.blocking);
+                const willOverwrite = hasConflict && qItem.conflict.kind === 'existing' && qItem.action === 'overwrite';
                 row.classList.toggle('is-conflict', hasConflict && isBlocking);
+
                 const stateEl = row.querySelector('.st-imp-state');
-                if (stateEl && item.status === 'pending') {
-                    if (isBlocking) {
+                if (stateEl && qItem.status === 'pending') {
+                    if (qItem.action === 'skip') {
+                        stateEl.className = 'st-imp-state is-skip';
+                        stateEl.textContent = '已跳过';
+                    } else if (isBlocking) {
+                        const blockText = qItem.conflict.kind === 'empty' ? '名称为空' : '同名冲突';
                         stateEl.className = 'st-imp-state is-err';
-                        stateEl.innerHTML = `<i class="fa-solid fa-circle-exclamation"></i> 名称为空`;
+                        stateEl.innerHTML = `<i class="fa-solid fa-circle-exclamation"></i> ${blockText}`;
+                    } else if (willOverwrite) {
+                        stateEl.className = 'st-imp-state is-warn';
+                        stateEl.textContent = '将覆盖原项';
                     } else if (hasConflict) {
                         stateEl.className = 'st-imp-state is-notice';
                         stateEl.innerHTML = `<i class="fa-solid fa-circle-info"></i> 同名提示`;
@@ -1625,11 +1840,37 @@ export function mountImporter({ onImported } = {}) {
                         stateEl.innerHTML = `<i class="fa-solid fa-circle-check"></i> 可导入`;
                     }
                 }
-                const warnTxt = row.querySelector('.st-imp-warntxt');
-                if (warnTxt && item.conflict) {
-                    warnTxt.innerHTML = `<i class="fa-solid ${isBlocking ? 'fa-circle-exclamation' : 'fa-circle-info'}"></i> ${esc(item.conflict.reason)}`;
-                } else if (!hasConflict) {
-                    row.querySelector('.st-imp-warnbar')?.remove();
+
+                const existingBar = row.querySelector('.st-imp-warnbar');
+                if (!hasConflict) {
+                    existingBar?.remove();
+                } else {
+                    const barHtml = `<div class="st-imp-warnbar${isBlocking ? ' is-blocking' : ''}">
+                        <span class="st-imp-warntxt">
+                            <i class="fa-solid ${isBlocking ? 'fa-circle-exclamation' : 'fa-circle-info'}"></i>
+                            ${esc(qItem.conflict.reason)}
+                        </span>
+                        <div class="st-imp-warnacts">
+                            ${
+                                qItem.conflict.kind !== 'empty'
+                                    ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${qItem.id}">自动改名</button>`
+                                    : ''
+                            }
+                            ${
+                                qItem.conflict.kind === 'existing' && qItem.type === 'character'
+                                    ? `<button type="button" class="st-btn ${willOverwrite ? 'st-btn-danger' : 'st-btn-ghost'} st-btn-xs" data-act="toggle-overwrite" data-id="${qItem.id}">
+                                           ${willOverwrite ? '取消覆盖' : '覆盖原卡'}
+                                       </button>`
+                                    : ''
+                            }
+                            <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-skip" data-id="${qItem.id}">跳过</button>
+                        </div>
+                    </div>`;
+                    if (existingBar) {
+                        existingBar.outerHTML = barHtml;
+                    } else {
+                        row.querySelector('.st-imp-row-main')?.insertAdjacentHTML('beforeend', barHtml);
+                    }
                 }
             }
             updateFooterUI();

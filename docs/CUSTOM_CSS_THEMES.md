@@ -1,129 +1,74 @@
-# 主题架构与新增「内置自定义 CSS」开发指南
+# 主题架构、社区 CSS 兼容与内置阅读主题开发指南
 
-本文档说明 `better-tavern-ui` 当前的样式分层机制，以及后续为阅读页和整体界面**增加多套内置自定义 CSS 主题**时的标准设计方案、冲突规避原则与落地步骤。
+本文档说明 `better-tavern-ui` 当前的三层样式架构、对社区自定义 CSS 主题的兼容边界，以及内置阅读主题（「文库纸」「暮色纸」）与后续新增内置主题的标准规范。
 
 ---
 
 ## 1. 酒馆主题与自定义 CSS 的工作原理
 
-在 SillyTavern 中，用户外观由两层叠加构成：
+在 SillyTavern / TauriTavern 中，用户外观由两层叠加构成：
 
-1. **主题 JSON（颜色变量层）**：位于 `data/default-user/themes/*.json`，切换时 `power-user.js` 将以下核心变量写入 `:root`（`document.documentElement.style`）：
-   - `--SmartThemeBodyColor`（正文主色）
-   - `--SmartThemeEmColor`（斜体/独白色）
-   - `--SmartThemeUnderlineColor`（下划线色）
-   - `--SmartThemeQuoteColor`（对话引用色，常被用作主题强调色）
-   - `--SmartThemeChatTintColor`（聊天区底色）
-   - `--SmartThemeBlurTintColor`（面板/输入区底色）
-   - `--SmartThemeUserMesBlurTintColor` / `--SmartThemeBotMesBlurTintColor`（用户/角色消息气泡底色）
-   - `--SmartThemeBorderColor`（边框色）
-   - `--SmartThemeShadowColor`（阴影色）
-2. **自定义 CSS（`<style id="custom-style">`）**：保存于 `power_user.custom_css`，由 `applyCustomCSS()` 直接插入 `<head>`。  
-   根据已调研的常见社区主题（如 `简约灰`、`嘎嘎白`），社区自定义 CSS 通常会同时做两类事情：
-   - **安全区（我们希望完整兼容）**：美化 `#chat`、`.mes`、`.mes_block`、`.mes_text`、`.mesAvatarWrapper`、`#form_sheld`、`#send_form`、`#send_textarea`、`#qr--bar`、对话 `<q>` / 斜体 `<em>` / 标题 / 表格等阅读排版。
-   - **易污染区（我们在插件外壳中已做屏蔽）**：对裸 `textarea`、`input`、`select`、`.menu_button`、`.text_pole`、`* { scrollbar-color }`、`body` 字体或 `#top-settings-holder` 写全局样式，容易把设置工作台和书架样式带歪。
+1. **主题 JSON（颜色变量层）**：位于 `data/<user>/themes/*.json`，切换时 `power-user.js` 将 10 个核心变量写入 `:root`（`document.documentElement.style`）：
+   - `--SmartThemeBodyColor`、`--SmartThemeEmColor`、`--SmartThemeUnderlineColor`、`--SmartThemeQuoteColor`
+   - `--SmartThemeChatTintColor`、`--SmartThemeBlurTintColor`、`--SmartThemeUserMesBlurTintColor`、`--SmartThemeBotMesBlurTintColor`
+   - `--SmartThemeBorderColor`、`--SmartThemeShadowColor`
+2. **自定义 CSS（`<style id="custom-style">`）**：保存于 `power_user.custom_css`，由 `applyCustomCSS()` 直接插入 `<head>`。
+   - **安全区（跟随主题模式下 100% 放行）**：美化 `#chat`、`.mes`、`.mes_block`、`.mes_text`、`.mesAvatarWrapper`、`#form_sheld`、`#send_form`、`#send_textarea`、`#qr--bar` 等阅读舞台排版。
+   - **已屏蔽的破坏区**：
+     - 社区主题对 `#top-settings-holder` / `.drawer` / `.drawer-toggle` / `.drawer-icon` 的定位、高度、显隐与图标替换（如「底部栏」强制置底与磨砂 `::before`、「泉此方」依赖 `--topBarBlockSize` 导致折叠与鼠标离场透明、「仿 DS」固定高度并隐藏中间 7 枚图标、用双 ID 覆写左右 SVG 与注入标题伪元素）——已在 [style/chrome.css](file:///D:/111/项目/better-tavern-ui/style/chrome.css) 用 **5-ID 高特异性选择器 + `!important`** 彻底锁定结构。
+     - 社区主题对寄宿抽屉 `.drawer-content.st-ws-hosted::before/::after` 注入的深色磨砂层——已在 [style/workspace.css](file:///D:/111/项目/better-tavern-ui/style/workspace.css) 清除。
+     - **纯配色同步原则**：在「跟随主题」模式下，[shelf/util.js](file:///D:/111/项目/better-tavern-ui/shelf/util.js) 的 `applyThemePalette()` 仅采集社区主题配色（`--SmartTheme*`、`--ui-*`、`--izumi-*`、`--ds-*` 与 `#chat`/`#send_form` 实测色）合成 `--sh-*` 与 `--rd-*`，不透传社区主题的圆角、边框方向或毛玻璃到插件外壳，保持全站统一视觉规范。
 
 ---
 
-## 2. 本插件的三层样式架构（含后续扩展位）
+## 2. 本插件的三层样式架构（均已落地）
 
 ```text
-Layer 1 · 外壳与工作台皮肤（已实现）
-  控制对象：#st-rail / #st-shelf / #st-workspace / #st-detail / #st-import-modal
-  切换方式：body[data-sh-skin="" | "light" | "paper"]
-  令牌体系：--sh-*（light/paper 下同步重映射 --SmartTheme* 与 --black*/--grey*/--white*）
+Layer 1 · 非阅读页外壳皮肤 + 酒馆原生弹窗全覆盖（已实现）
+  控制对象：#st-rail / #st-shelf / #st-workspace / #st-detail / #st-import-modal / #st-update-modal
+           以及挂载在 <body> 下的酒馆原生弹窗与下拉层（dialog.popup / #dialogue_popup / #select_chat_popup
+           / #character_popup / #completion_prompt_manager_popup / .select2-dropdown / #options / #extensionsMenu / .list-group 等）
+  切换方式：body[data-sh-skin="" | "light" | "paper" | "dusk"]
+  令牌体系：--sh-*（同步重映射 --SmartTheme* 与 --black*/--grey*/--white*，按页面状态精准触发，根治原生弹窗漏黑）
 
 Layer 2 · 阅读页两侧控件配色（已实现）
   控制对象：#st-read-left / #st-read-right / #st-read-hint
-  切换方式：不跟主页皮肤，由 shelf/util.js applyThemePalette() 实时采集 #chat / #send_form / --SmartTheme*
-  令牌体系：--rd-*
+  切换方式：由 applyThemePalette() 实时采样当前阅读舞台色彩写入 --rd-*；
+           启用内置阅读主题时，style/themes/*.css 直接在子容器声明 --rd-* 压过内联采样值。
 
-Layer 3 · 阅读页内置自定义 CSS 预设（后续新增！）
-  控制对象：#sheld / #chat / .mes / .mes_block / .mes_text / #form_sheld / #send_form / #qr--bar
-  建议切换方式：body.st-modern[data-rd-preset="none" | "minimal-paper" | "soft-dark" | "novel-serif" | ...]
+Layer 3 · 内置阅读页完整主题（已实现：文库纸 / 暮色纸，支持三档作用范围）
+  控制对象：#sheld / #chat / .mes / .mes_block / .mes_text / #form_sheld / #send_form / #qr--bar 及阅读页内原生弹窗
+  切换方式：body.st-modern[data-rd-skin="" | "paper" | "dusk"]
+  作用范围：prefs.skinScope = "shell"（仅非阅读页）| "read"（仅阅读页）| "both"（全部影响，默认）
+  样式文件：style/themes/paper.css（文库纸）、style/themes/dusk.css（暮色纸），按需加载至 <head> 末尾
 ```
 
-> **核心原则**：Layer 3（内置阅读页自定义 CSS）**默认关闭（`none`，即“跟随酒馆自身主题与用户自定义 CSS”）**，只有当用户在插件「界面设置」中显式挑选某一套内置阅读样式时才激活，且不改写用户原本保存在酒馆里的 `power_user.custom_css`，随时切回 `none` 即可无损还原。
+> **零侵入原则**：默认 `skin: 'theme'`（跟随酒馆原生主题与自定义 CSS），未选择内置阅读主题时不会挂载任何 `style/themes/*.css`；也不会改写用户的 `power_user.custom_css`，随时切回即可无损还原。
 
 ---
 
-## 3. 后续新增「内置自定义 CSS」的推荐实现方案
+## 3. 已内置外观一览
 
-### 3.1 文件组织建议
-
-```text
-style/
-├── tokens.css
-├── ...
-└── presets/                     # 新增：内置阅读页自定义 CSS 目录
-    ├── minimal-paper.css        # 示例：纸感阅读器（参考「嘎嘎白」排版节奏，高对比浅色书页）
-    ├── slate-minimal.css        # 示例：简约暗灰阅读（参考「简约灰」卡片与圆角发送栏）
-    ├── warm-parchment.css       # 示例：羊皮纸护眼长文阅读（暖米底 + 衬线正文 + 舒适行高）
-    └── glass-night.css          # 示例：暗夜柔光玻璃风
-```
-
-也可建立统一注册表 `ui/presets.js`：
-
-```js
-export const READING_PRESETS = [
-    { id: 'none', name: '跟随酒馆原生 / 用户自定义 CSS', desc: '不干预聊天区样式，完全使用酒馆当前主题与自定义 CSS', file: null },
-    { id: 'minimal-paper', name: '素白书页', desc: '干净纸面排版、清晰对话层次与舒适段距', file: 'style/presets/minimal-paper.css', tone: 'light' },
-    { id: 'slate-minimal', name: '简约暗灰', desc: '低眩光深灰卡片气泡、清爽输入栏与悬浮快捷回复', file: 'style/presets/slate-minimal.css', tone: 'dark' },
-    { id: 'warm-parchment', name: '羊皮纸护眼', desc: '暖色护眼底纹、古典排版间距与柔和引用色', file: 'style/presets/warm-parchment.css', tone: 'light' },
-];
-```
-
-### 3.2 按需动态加载与优先级策略
-
-1. **按需挂载 `<link>`，避免无用 CSS 常驻**：
-   - 在 `shelf/prefs.js` 新增偏好键 `readingPreset: 'none'`（以及可选微调项：阅读正文字号 `readFontSize`、行高 `readLineHeight`、最大版心宽度 `readMaxWidth`、段间距 `readParaGap`）。
-   - 切换预设时，只加载目标 `style/presets/<id>.css` 到 `<head>` **最末尾**（确保晚于酒馆 `<style id="custom-style">`），并设置 `document.body.dataset.rdPreset = id`。
-   - 卸载旧预设的 `<link>`，并立即重新调用 `applyThemePalette()` 与 `syncReadingAnchors()`，让阅读页两侧 `--rd-*` 磁吸控件自动同步新预设的颜色！
-2. **与用户现有 `power_user.custom_css` 的共存模式**：
-   - **`none`（默认）**：完全尊重用户自己的酒馆主题与自定义 CSS，零覆盖。
-   - **选中内置预设时**：所有规则以 `body.st-modern[data-rd-preset='<id>']` 开头（特异性高于社区自定义 CSS 常见的裸 `.mes_block` / `#chat` / `#send_form`，无需滥用 `!important` 即可稳定生效；仅在对抗用户带 `!important` 的 `#chat` / `#send_form` 背景或字色时局部使用）。
-   - **可选“仅配色跟随酒馆主题”开关**：若内置预设主要使用 `var(--SmartTheme*)` 或可派生色板，用户就能获得“内置现代排版 + 酒馆原主题配色”的组合效果。
-3. **支持用户再叠加小段自定义覆盖（可选增强）**：
-   - 如有需要，可在 `界面设置` 提供一个独立的“插件附加阅读 CSS”文本框（存 `localStorage`），注入在预设 `<link>` 之后，方便进阶用户微调而不污染酒馆原主题配置。
+| 偏好值 (`skin`) | 显示名称 | 配色基调 | 支持三档作用域 (`skinScope`) |
+|---|---|---|---|
+| `theme` | 跟随主题 | 实时采样酒馆主题与社区自定义 CSS 配色 | 否（全站跟随酒馆） |
+| `light` | 阅读器浅色 | 清爽高对比浅灰白外壳 | 否（仅非阅读页与首页/工作台弹窗） |
+| `paper` | 文库纸（原便签纸 / 日轻风格-日间） | 燕麦再生纸 `#E4DFD5` · 碳素墨 `#2C3036` · 水洗绀蓝 `#4A6984` · 落日杏木 `#C68263` | **是**（仅非阅读页 / 仅阅读页 / 全部影响） |
+| `dusk` | 暮色纸（日轻风格-深色） | 暮色黛蓝灰 `#1A1E24` · 石膏白 `#C9C5BE` · 夜色绀蓝 `#7395B3` · 落日杏木 `#C68263` | **是**（仅非阅读页 / 仅阅读页 / 全部影响） |
 
 ---
 
-## 4. 编写内置阅读页自定义 CSS 的安全选择器清单
+## 4. 新增一套内置阅读主题的标准接入清单
 
-编写 `style/presets/*.css` 时，**只修改阅读舞台区域**，切勿泄漏到 `#st-shelf` / `#st-workspace` / `#st-detail`：
-
-### 推荐作用的目标选择器
-- **主舞台与背景**：
-  - `body.st-modern[data-rd-preset='...']`（仅作用于无 `.st-shelf-open` 时的页面底色，或直接作用于 `#sheld` / `#chat`）
-  - `body.st-modern[data-rd-preset='...'] #sheld`（控制版心宽度与居中）
-  - `body.st-modern[data-rd-preset='...'] #chat`（背景、内边距、圆角、滚动条）
-- **单条消息与气泡**：
-  - `body.st-modern[data-rd-preset='...'] #chat .mes`（楼层间距、布局方向）
-  - `body.st-modern[data-rd-preset='...'] #chat .mes[is_user='true'] .mes_block` / `.mes[is_user='false'] .mes_block`（区分用户与角色气泡视觉）
-  - `body.st-modern[data-rd-preset='...'] #chat .mesAvatarWrapper`、`.mesAvatarWrapper .avatar`（头像大小、圆角、边框、元信息行）
-  - `body.st-modern[data-rd-preset='...'] #chat .mes_block .ch_name .name_text`（角色名）
-- **阅读正文排版（核心体验）**：
-  - `body.st-modern[data-rd-preset='...'] #chat .mes_text`（字号、行高 `1.75 ~ 1.9`、字距、字体族）
-  - `#chat .mes_text p`（段距 `0.8em ~ 1em`、首行缩进可选）
-  - `#chat .mes_text q`（对话高亮色与字体风格）
-  - `#chat .mes_text em` / `strong` / `u` / `blockquote` / `code` / `pre` / `table` / `details` / `hr`
-- **底部发送栏与快速回复**：
-  - `body.st-modern[data-rd-preset='...'] #form_sheld`、`#send_form`、`#send_textarea`
-  - `#leftSendForm`、`#rightSendForm`、`#options_button`、`#extensionsMenuButton`、`#send_but`
-  - `#qr--bar`、`#qr--bar .menu_button`（注意移动端兼容性，避免仅依赖 `:hover` 导致手机打不开 QR 栏！）
-
-### 严格禁止在内置预设中出现的写法
-- ❌ 禁止裸写 `textarea`、`input`、`select`、`button`、`.menu_button`、`.text_pole`、`p`、`h1-h6`、`*`
-- ❌ 禁止修改 `html` 的 `transform` / `perspective` / `height`
-- ❌ 禁止给 `#top-settings-holder` 或 `#sheld` 的父级施加 `opacity < 1`
-- ❌ 禁止在手机端（`max-width: 768px`）给 `#sheld` / `#chat` 写过大的左右固定 `padding` 导致窄屏正文被压成细条
-
----
-
-## 5. 新增一套内置自定义 CSS 的标准接入清单
-
-1. 在 `style/presets/<id>.css` 编写样式，全部规则以 `body.st-modern[data-rd-preset='<id>']` 作用域前缀包裹，并兼顾 `@media (max-width: 768px)` 手机排版。
-2. 在 `ui/presets.js` 注册该预设元信息，并在 `index.js` 启动与卸载（`unmount()`）生命周期中接入应用与清理。
-3. 在 `shelf/prefs.js` 保存选中项，在 `ui/settings.js` 的「外观与视觉皮肤」卡片中渲染预设选择器（支持实时预览切换）。
-4. 切换预设后立即调用 `applyThemePalette()` + `syncReadingAnchors()`，确保 `#st-read-left` / `#st-read-right` 的 `--rd-*` 配色与磁吸坐标同步更新。
-5. 使用包含完整 Markdown 元素的测试角色卡（如 `主题开发`，涵盖标题、引用、斜体、加粗、代码块、表格、注音 `<ruby>`、`<details>` 折叠、长段落）在桌面（`1280×860`）与手机（`390×844`）分别验证视觉对比度、输入栏可用性与 QR 栏交互。
+1. **外壳配色层**（[style/tokens.css](file:///D:/111/项目/better-tavern-ui/style/tokens.css)）：
+   - 新增 `body.st-modern[data-sh-skin='<id>']` 的 `--sh-*` 与 `--SmartTheme*` / `--black*` / `--grey*` / `--white*` 令牌块，并同步加入 `<body>` 级原生弹窗与 `.select2-dropdown` 选择器组（按 `.st-shelf-open` / `.st-ws-open` / `:has(#st-detail.is-open, #st-import-modal.is-open)` 与 `:not(.st-shelf-open):not(.st-ws-open)[data-rd-skin='<id>']` 精确隔离）。
+2. **阅读页主题样式**（`style/themes/<id>.css`）：
+   - 全部规则严格以 `body.st-modern[data-rd-skin='<id>']` 开头，仅修饰 `#sheld`、`#chat`、`.mes`、`#form_sheld`、`#send_form`、`#qr--bar` 及阅读页侧边控件 `:is(#st-read-left, #st-read-right, #st-read-hint)`。
+   - 在 `#sheld, #chat, #form_sheld` 上一并注入对应的 10 个 `--SmartTheme*` 变量，确保无论用户原本酒馆底色是纯黑还是纯白都能准确还原。
+   - 纸纹等整页 `::after` 修饰必须附带 `:not(.st-shelf-open)`，避免在「仅阅读页」模式下串到书架首页。
+   - **严禁**写裸 `body`/`html`/`*`/`.menu_button`/`textarea`/`input`/`select` 规则，**严禁**修改 `html` 的 `transform`/`height`。
+3. **脚本接入**：
+   - 在 [ui/settings.js](file:///D:/111/项目/better-tavern-ui/ui/settings.js) 的 `BUILTIN_READ_SKINS`、`SKIN_DESCRIPTIONS` 与皮肤分段器注册新 ID（`syncBuiltinThemeLink` 会自动将其 `<link data-st-modern-theme>` 挂载并置尾于 `<head>`，确保晚于 `#custom-style`）。
+   - 在 [shelf/shelf.js](file:///D:/111/项目/better-tavern-ui/shelf/shelf.js) 的 `SKIN_CYCLE` 与 [index.js](file:///D:/111/项目/better-tavern-ui/index.js) 的 `mountBootVeil()` 补充对应项。
+4. **双端回归验证**：
+   - 分别切换「仅非阅读页」「仅阅读页」「全部影响」，验证书架、工作台、原生确认弹窗、Select2 下拉框、阅读正文与两侧磁吸条均无漏黑或串色，并运行 CSS 作用域检查确认 0 违规。

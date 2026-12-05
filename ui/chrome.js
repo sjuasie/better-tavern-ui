@@ -14,7 +14,7 @@
  *       * 贴边耳标静置 2.5s 后自动渐隐至低透明度，不干扰正文阅读；首次进入提供清晰引导条与柔和脉冲提示。
  */
 
-import { openWorkspace, closeWorkspace, getActiveWorkspaceModule } from './workspace.js';
+import { BUILTIN_DRAWER_IDS, openWorkspace, closeWorkspace, getActiveWorkspaceModule, isWorkspaceOpen } from './workspace.js';
 import { applyThemePalette, isTauriTavern } from '../shelf/util.js';
 
 const MOB_HINT_KEY = 'better-tavern-ui:mob-read-hint:v2';
@@ -87,6 +87,7 @@ export function syncRailHighlight(activeModule = getActiveWorkspaceModule()) {
     if (!holder) return;
 
     for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
+        if (!BUILTIN_DRAWER_IDS.has(drawer.id)) continue;
         const icon = drawer.querySelector(':scope > .drawer-toggle .drawer-icon');
         if (!icon) continue;
         const isTarget =
@@ -95,6 +96,28 @@ export function syncRailHighlight(activeModule = getActiveWorkspaceModule()) {
         icon.classList.toggle('openIcon', isTarget);
         icon.classList.toggle('closedIcon', !isTarget);
     }
+}
+
+export function closeThirdPartyNativeDrawers() {
+    const holder = document.getElementById('top-settings-holder');
+    if (!holder) return false;
+    let closedAny = false;
+    for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
+        if (BUILTIN_DRAWER_IDS.has(drawer.id)) continue;
+        const panel = drawer.querySelector(':scope > .drawer-content.openDrawer');
+        if (panel instanceof HTMLElement) {
+            panel.classList.remove('openDrawer');
+            panel.classList.add('closedDrawer');
+            panel.style.removeProperty('display');
+            closedAny = true;
+        }
+        const icon = drawer.querySelector(':scope > .drawer-toggle .drawer-icon.openIcon');
+        if (icon) {
+            icon.classList.remove('openIcon');
+            icon.classList.add('closedIcon');
+        }
+    }
+    return closedAny;
 }
 
 export function closeActiveWorkspace() {
@@ -171,20 +194,41 @@ function maybeShowMobileReadHint() {
 
 function handleChatAreaTap(event) {
     if (!edgeMode || edgeCollapsed || document.body.classList.contains('st-shelf-open')) return;
-    if (event.target.closest('#st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint')) return;
+    if (
+        event.target.closest(
+            '#st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, .drawer-content.openDrawer',
+        )
+    ) {
+        return;
+    }
     setEdgeCollapsed(true);
 }
 
 /* ------------------------------------------------------------------ */
-/* 捕获阶段拦截 #top-settings-holder 图标点击，统一走现代工作台          */
+/* 捕获阶段仅拦截 9 个酒馆核心模块点击；第三方顶栏插件完全原生放行        */
 /* ------------------------------------------------------------------ */
 
 function interceptDrawerClick(event) {
     const toggle = event.target.closest('#top-settings-holder > .drawer > .drawer-toggle');
-    if (!toggle) return;
+    if (!toggle) {
+        const directChild = event.target.closest('#top-settings-holder > *');
+        if (directChild && !BUILTIN_DRAWER_IDS.has(directChild.id) && isWorkspaceOpen()) {
+            closeWorkspace();
+        }
+        return;
+    }
     const drawer = toggle.closest('.drawer');
-    if (!drawer?.id) return;
+    if (!drawer?.id || !BUILTIN_DRAWER_IDS.has(drawer.id)) {
+        // 第三方社区插件（原生抽屉或独立弹窗按钮）：不拦截事件、不托管进工作台，完整交由酒馆与插件自身处理
+        if (isWorkspaceOpen()) closeWorkspace();
+        const hasNativePanel = Boolean(drawer?.querySelector(':scope > .drawer-content'));
+        if (!hasNativePanel && edgeMode && !document.body.classList.contains('st-shelf-open')) {
+            setEdgeCollapsed(true);
+        }
+        return;
+    }
 
+    closeThirdPartyNativeDrawers();
     event.preventDefault();
     event.stopImmediatePropagation();
     event.stopPropagation();
@@ -406,14 +450,19 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
 
     railShelfBtn.addEventListener('click', () => {
         const hadWs = !!getActiveWorkspaceModule();
+        closeThirdPartyNativeDrawers();
         closeWorkspace();
         onShelfHome?.({ closedWorkspace: hadWs });
     });
 
-    railSettingsBtn.addEventListener('click', () => openWorkspace('st-ui-settings'));
+    railSettingsBtn.addEventListener('click', () => {
+        closeThirdPartyNativeDrawers();
+        openWorkspace('st-ui-settings');
+    });
     rail.querySelector('[data-act="tt-sync"]')?.addEventListener('click', () => void openTauriSyncPanel());
     rail.querySelector('[data-act="tt-reload"]')?.addEventListener('click', () => reloadTauriFrontend());
     readSettingsBtn.addEventListener('click', () => {
+        closeThirdPartyNativeDrawers();
         if (edgeMode) setEdgeCollapsed(true);
         openWorkspace('st-ui-settings');
     });
@@ -426,6 +475,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         } else if (act === 'collapse-all') {
             setEdgeCollapsed(true);
         } else if (act === 'go-shelf') {
+            closeThirdPartyNativeDrawers();
             closeWorkspace();
             onOpenShelf?.();
         } else if (act === 'char-detail') {
@@ -464,6 +514,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
 }
 
 export function setChromeMode(mode) {
+    closeThirdPartyNativeDrawers();
     const holder = document.getElementById('top-settings-holder');
     const target = mode === 'shelf' ? railDrawers : readRightDrawers;
     if (holder && target && holder.parentElement !== target) {

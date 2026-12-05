@@ -188,7 +188,7 @@ export function snapshotActiveChat() {
     return entry;
 }
 
-function recomputeTotals(entry, fallbackMetrics = null) {
+function recomputeTotals(entry, fallbackMetrics = null, { zeroWhenEmpty = false } = {}) {
     const chatStats = Object.values(entry.chats ?? {});
     if (chatStats.length === 0) {
         if (fallbackMetrics) {
@@ -196,6 +196,12 @@ function recomputeTotals(entry, fallbackMetrics = null) {
             entry.charChars = fallbackMetrics.charChars;
             entry.userChars = fallbackMetrics.userChars;
             entry.msgCount = fallbackMetrics.msgCount;
+        } else if (zeroWhenEmpty) {
+            entry.totalChars = 0;
+            entry.charChars = 0;
+            entry.userChars = 0;
+            entry.msgCount = 0;
+            entry.chatCount = 0;
         }
         return;
     }
@@ -214,6 +220,36 @@ function recomputeTotals(entry, fallbackMetrics = null) {
     entry.userChars = userChars;
     entry.msgCount = msgCount;
     entry.chatCount = Math.max(entry.chatCount || 0, chatStats.length);
+}
+
+/**
+ * 在删除单条聊天记录后，同步清理该存档的统计缓存并重算汇总。
+ */
+export function removeChatFromStats(avatar, fileName) {
+    if (!avatar || !fileName) return;
+    const cleanStem = String(fileName).replace(/\.jsonl$/i, '').trim();
+    if (!cleanStem) return;
+
+    const db = loadStore();
+    const entry = db[avatar];
+    if (entry) {
+        if (entry.chats && Object.prototype.hasOwnProperty.call(entry.chats, cleanStem)) {
+            delete entry.chats[cleanStem];
+        }
+        if (entry.lastChatFile === cleanStem) {
+            entry.lastChatFile = '';
+        }
+        entry.chatCount = Math.max(0, (Number(entry.chatCount) || 0) - 1);
+        recomputeTotals(entry, null, { zeroWhenEmpty: true });
+        entry.updatedAt = Date.now();
+        saveStore();
+    }
+
+    const last = getLastSession();
+    if (last?.avatar === avatar && String(last.chat ?? '').replace(/\.jsonl$/i, '').trim() === cleanStem) {
+        saveLastSession({ avatar: last.avatar, name: last.name, chat: '' });
+    }
+    notify();
 }
 
 /* ------------------------------------------------------------------ */
@@ -317,6 +353,12 @@ export async function computeChatWordStats(ch, chatsList = null) {
 
     const chats = Array.isArray(chatsList) ? chatsList : await fetchCharacterChats(ch);
     const entry = ensureEntry(ch.avatar);
+    const validNames = new Set(chats.map(item => item.fileName));
+    if (entry.chats && typeof entry.chats === 'object') {
+        for (const key of Object.keys(entry.chats)) {
+            if (!validNames.has(key)) delete entry.chats[key];
+        }
+    }
     entry.chatCount = chats.length;
 
     const headers = typeof ctx.getRequestHeaders === 'function' ? ctx.getRequestHeaders() : { 'Content-Type': 'application/json' };
@@ -352,7 +394,8 @@ export async function computeChatWordStats(ch, chatsList = null) {
         }
     }
 
-    recomputeTotals(entry);
+    recomputeTotals(entry, null, { zeroWhenEmpty: true });
+    entry.chatCount = chats.length;
     entry.updatedAt = Date.now();
     saveStore();
     notify();

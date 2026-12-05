@@ -29,7 +29,8 @@ export const DEFAULTS = {
     wiSort: 'priority', // priority | order_asc | order_desc | title_asc | title_desc | length_desc | length_asc | depth_asc | depth_desc | uid_asc | prob_desc
     wiGroupByPos: true, // 世界书目录是否按注入位置/深度+角色分组
     clickAction: 'open', // open | detail
-    skin: 'theme', // theme | light | paper（仅作用于首页/工作台，阅读页控件始终跟随酒馆自定义 CSS 配色）
+    skin: 'theme', // theme | light | paper(文库纸) | dusk(暮色纸)
+    skinScope: 'both', // both(全部影响) | shell(仅非阅读页) | read(仅阅读页) —— 仅 paper / dusk 生效
     showBadge: true,
     showTime: true,
 };

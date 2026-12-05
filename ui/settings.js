@@ -1,36 +1,129 @@
 /**
  * 界面设置页 —— 直接渲染在统一现代多级工作台（#st-workspace）中
+ *   - 支持 4 套外观：跟随主题 / 阅读器浅色 / 文库纸（日间）/ 暮色纸（深色）
+ *   - 文库纸 / 暮色纸内置完整阅读页排版样式，支持三档生效范围（仅非阅读页 / 仅阅读页 / 全部影响）
  *   - 电脑端 / 手机端封面墙单卡宽度独立设置
- *   - 支持一键重显手机阅读页贴边隐藏引导
  */
 
 import { getPrefs, setPref, resetPrefs } from '../shelf/prefs.js';
+import { esc } from '../shelf/util.js';
+import { getUpdateState, onUpdateStateChange, checkForUpdate, openUpdateModal } from './updater.js';
 
-export function applySkin() {
-    const skin = getPrefs().skin;
-    document.body.dataset.shSkin = skin === 'light' || skin === 'paper' ? skin : '';
+const THEME_BUST = Date.now().toString(36);
+const BUILTIN_READ_SKINS = new Set(['paper', 'dusk']);
+
+const SKIN_DESCRIPTIONS = {
+    theme: '跟随酒馆当前主题与社区自定义 CSS 配色；已自动锁定插件侧栏结构，防止社区顶栏规则破坏布局',
+    light: '仅作用于非阅读页（书架、工作台与酒馆原生弹窗），阅读页保持酒馆主题及自定义 CSS',
+    paper: '内置自制「便签纸 / 日轻风格-日间」燕麦再生纸主题，可选仅非阅读页、仅阅读页或全部页面生效',
+    dusk: '内置自制「暮色纸 / 日轻风格-深色」夜色纸面主题，可选仅非阅读页、仅阅读页或全部页面生效',
+};
+
+function syncBuiltinThemeLink(rdSkin, onThemeReady) {
+    const existing = document.head.querySelector('link[data-st-modern-theme]');
+    if (!rdSkin || !BUILTIN_READ_SKINS.has(rdSkin)) {
+        existing?.remove();
+        onThemeReady?.();
+        return;
+    }
+
+    if (existing && existing.dataset.stModernTheme === rdSkin) {
+        // 确保内置阅读主题永远晚于酒馆 #custom-style，避免切主题后优先级被压制
+        if (existing !== document.head.lastElementChild) {
+            document.head.appendChild(existing);
+        }
+        onThemeReady?.();
+        return;
+    }
+
+    existing?.remove();
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.dataset.stModernTheme = rdSkin;
+    link.href = new URL(`../style/themes/${rdSkin}.css`, import.meta.url).href + '?b=' + THEME_BUST;
+    link.onload = () => onThemeReady?.();
+    link.onerror = () => onThemeReady?.();
+    document.head.appendChild(link);
+}
+
+export function removeBuiltinThemeStyles() {
+    for (const link of document.head.querySelectorAll('link[data-st-modern-theme]')) {
+        link.remove();
+    }
+    delete document.body.dataset.shSkin;
+    delete document.body.dataset.rdSkin;
+}
+
+export function applySkin({ onThemeReady } = {}) {
+    const { skin, skinScope } = getPrefs();
+    const scope = skinScope === 'shell' || skinScope === 'read' || skinScope === 'both' ? skinScope : 'both';
+    const isDual = BUILTIN_READ_SKINS.has(skin);
+
+    const shSkin =
+        skin === 'light'
+            ? 'light'
+            : isDual && (scope === 'shell' || scope === 'both')
+              ? skin
+              : '';
+    const rdSkin = isDual && (scope === 'read' || scope === 'both') ? skin : '';
+
+    document.body.dataset.shSkin = shSkin;
+    document.body.dataset.rdSkin = rdSkin;
+    syncBuiltinThemeLink(rdSkin, onThemeReady);
 }
 
 export function renderSettingsPage(host, { onSkinChange } = {}) {
     if (!host) return;
     const p = getPrefs();
     const isMob = window.innerWidth <= 768;
+    const isDual = BUILTIN_READ_SKINS.has(p.skin);
+    const scope = p.skinScope === 'shell' || p.skinScope === 'read' || p.skinScope === 'both' ? p.skinScope : 'both';
+    const skinDesc = SKIN_DESCRIPTIONS[p.skin] ?? SKIN_DESCRIPTIONS.theme;
+    const skinTitle = p.skin === 'dusk' ? '暮色纸' : '文库纸';
+    const upd = getUpdateState();
+    const curVerLabel = `v${String(upd.localVersion || '0.4').replace(/^v/i, '')}`;
+    const updStatusText =
+        upd.status === 'checking'
+            ? '正在检查远端版本…'
+            : upd.hasUpdate
+              ? `发现新版本 ${upd.remoteVersion === '新提交' ? '（远端最新提交）' : `v${String(upd.remoteVersion).replace(/^v/i, '')}`}，可点击右侧按钮确认更新`
+              : upd.status === 'latest'
+                ? '当前已是最新版本'
+                : upd.status === 'error'
+                  ? upd.error || '检查更新失败，可稍后重试'
+                  : '每次启动时自动静默检查一次更新（需点击确认才会执行）';
 
     host.innerHTML = `
         <div class="st-set-page">
             <section class="st-set-card">
-                <h3 class="st-set-card-h">外观与视觉皮肤</h3>
+                <h3 class="st-set-card-h">外观与内置主题</h3>
                 <div class="st-set-row">
                     <div class="st-set-row-info">
                         <span class="st-set-row-t">界面主题皮肤</span>
-                        <span class="st-set-row-s">仅作用于首页书架与设置工作台；阅读页与两侧阅读条始终跟随酒馆主题及自定义 CSS 配色</span>
+                        <span class="st-set-row-s">${skinDesc}</span>
                     </div>
                     <div class="st-seg">
                         <button type="button" data-skin="theme"${p.skin === 'theme' ? ' class="is-active"' : ''}>跟随主题</button>
                         <button type="button" data-skin="light"${p.skin === 'light' ? ' class="is-active"' : ''}>阅读器浅色</button>
-                        <button type="button" data-skin="paper"${p.skin === 'paper' ? ' class="is-active"' : ''}>羊皮纸</button>
+                        <button type="button" data-skin="paper"${p.skin === 'paper' ? ' class="is-active"' : ''}>文库纸</button>
+                        <button type="button" data-skin="dusk"${p.skin === 'dusk' ? ' class="is-active"' : ''}>暮色纸</button>
                     </div>
                 </div>
+                ${
+                    isDual
+                        ? `<div class="st-set-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">${skinTitle}生效范围</span>
+                        <span class="st-set-row-s">选择作用于非阅读页（书架/工作台/酒馆原生弹窗）、阅读页，或同时作用于全部页面</span>
+                    </div>
+                    <div class="st-seg">
+                        <button type="button" data-skin-scope="shell"${scope === 'shell' ? ' class="is-active"' : ''}>仅非阅读页</button>
+                        <button type="button" data-skin-scope="read"${scope === 'read' ? ' class="is-active"' : ''}>仅阅读页</button>
+                        <button type="button" data-skin-scope="both"${scope === 'both' ? ' class="is-active"' : ''}>全部影响</button>
+                    </div>
+                </div>`
+                        : ''
+                }
             </section>
 
             <section class="st-set-card">
@@ -121,6 +214,32 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
                 </label>
             </section>
 
+            <section class="st-set-card">
+                <h3 class="st-set-card-h">版本与更新</h3>
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">
+                            BetterTavern UI · 当前 ${esc(curVerLabel)}
+                            ${upd.hasUpdate ? '<span class="st-set-badge-now">有新版本</span>' : ''}
+                        </span>
+                        <span class="st-set-row-s">${esc(updStatusText)}</span>
+                    </div>
+                    <div class="st-set-upd-acts">
+                        <button type="button" class="st-btn st-btn-ghost st-set-check-upd"${upd.status === 'checking' ? ' disabled' : ''}>
+                            <i class="fa-solid ${upd.status === 'checking' ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i>
+                            ${upd.status === 'checking' ? '检测中…' : '检查更新'}
+                        </button>
+                        ${
+                            upd.hasUpdate
+                                ? `<button type="button" class="st-btn st-btn-primary st-set-do-upd">
+                                       <i class="fa-solid fa-cloud-arrow-down"></i> 立即更新
+                                   </button>`
+                                : ''
+                        }
+                    </div>
+                </div>
+            </section>
+
             <div class="st-set-foot">
                 <button type="button" class="st-btn st-btn-ghost st-set-reset">恢复默认设置</button>
                 <span class="st-set-row-s">界面设定与世界书分组已写入酒馆设置，支持 VPS / 局域网 / TT 双端自动同步</span>
@@ -128,13 +247,43 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
         </div>`;
 
     const rerender = () => renderSettingsPage(host, { onSkinChange });
+    if (typeof host._btuUnsubUpdater === 'function') {
+        host._btuUnsubUpdater();
+        host._btuUnsubUpdater = null;
+    }
+    host._btuUnsubUpdater = onUpdateStateChange(() => {
+        if (!host.isConnected || !host.querySelector('.st-set-page')) {
+            host._btuUnsubUpdater?.();
+            host._btuUnsubUpdater = null;
+            return;
+        }
+        rerender();
+    });
+    const commitSkin = () => {
+        let called = false;
+        const notify = () => {
+            if (called) return;
+            called = true;
+            onSkinChange?.();
+        };
+        applySkin({ onThemeReady: notify });
+        // 同步路径已通知一次；异步加载新内置主题 CSS 时，onload 后再补一次采样同步
+        if (!called) {
+            onSkinChange?.();
+        }
+        rerender();
+    };
 
     for (const btn of host.querySelectorAll('[data-skin]')) {
         btn.addEventListener('click', () => {
             setPref('skin', btn.dataset.skin);
-            applySkin();
-            onSkinChange?.();
-            rerender();
+            commitSkin();
+        });
+    }
+    for (const btn of host.querySelectorAll('[data-skin-scope]')) {
+        btn.addEventListener('click', () => {
+            setPref('skinScope', btn.dataset.skinScope);
+            commitSkin();
         });
     }
     for (const btn of host.querySelectorAll('[data-view]')) {
@@ -176,10 +325,14 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
     host.querySelector('.st-set-time')?.addEventListener('change', e => setPref('showTime', e.target.checked));
     host.querySelector('.st-set-wi-hide-bound')?.addEventListener('change', e => setPref('wiHideBound', e.target.checked));
     host.querySelector('.st-set-wi-group-pos')?.addEventListener('change', e => setPref('wiGroupByPos', e.target.checked));
+    host.querySelector('.st-set-check-upd')?.addEventListener('click', () => {
+        void checkForUpdate({ force: true });
+    });
+    host.querySelector('.st-set-do-upd')?.addEventListener('click', () => {
+        openUpdateModal();
+    });
     host.querySelector('.st-set-reset')?.addEventListener('click', () => {
         resetPrefs();
-        applySkin();
-        onSkinChange?.();
-        rerender();
+        commitSkin();
     });
 }

@@ -1,0 +1,595 @@
+/* ------------------------------------------------------------------
+ * 内置阅读主题 · 暮色纸（源自「暮色纸 / 日轻风格-深色」）
+ *   - 严格限定在 body.st-modern[data-rd-skin='dusk'] 阅读舞台作用域内，
+ *     绝不泄漏至首页书架或设置工作台，支持「仅阅读页」与「全部影响」模式。
+ * ------------------------------------------------------------------ */
+
+body.st-modern[data-rd-skin='dusk'] {
+    --ril-paper:         #1a1e24;
+    --ril-paper-soft:    rgba(38, 44, 52, 0.94);
+    --ril-paper-deep:    rgba(29, 34, 41, 0.94);
+    --ril-ink:           #c9c5be;
+    --ril-ink-soft:      rgba(201, 197, 190, 0.54);
+    --ril-ink-faint:     rgba(201, 197, 190, 0.14);
+    --ril-navy:          #7395b3;
+    --ril-navy-faint:    rgba(115, 149, 179, 0.1);
+    --ril-apricot:       #c68263;
+    --ril-apricot-faint: rgba(198, 130, 99, 0.26);
+    --ril-rule:          #7395b3;
+    --ril-note-bg:       rgba(255, 255, 255, 0.04);
+    --ril-note-shadow:   0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* 阅读页两侧控件直接绑定暮色纸配色（声明在子节点上，压过 body 内联采样变量） */
+body.st-modern[data-rd-skin='dusk'] :is(#st-read-left, #st-read-right, #st-read-hint) {
+    --rd-surface:       rgba(32, 37, 45, 0.95);
+    --rd-hover:         rgba(44, 51, 61, 0.98);
+    --rd-fg:            #d4d0c8;
+    --rd-fg-muted:      rgba(201, 197, 190, 0.72);
+    --rd-border:        rgba(201, 197, 190, 0.16);
+    --rd-accent:        #7395b3;
+    --rd-accent-bg:     rgba(115, 149, 179, 0.18);
+    --rd-accent-border: rgba(115, 149, 179, 0.48);
+    --rd-shadow:        0 4px 16px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* 阅读舞台独立注入主题 10 色变量，保证无论酒馆底色多亮都能完整呈现暮色纸色 */
+body.st-modern[data-rd-skin='dusk'] #sheld,
+body.st-modern[data-rd-skin='dusk'] #chat,
+body.st-modern[data-rd-skin='dusk'] #form_sheld {
+    color-scheme: dark;
+    --SmartThemeBodyColor: #c9c5be;
+    --SmartThemeEmColor: #7395b3;
+    --SmartThemeUnderlineColor: #c68263;
+    --SmartThemeQuoteColor: #7395b3;
+    --SmartThemeBlurTintColor: rgba(28, 32, 39, 0.97);
+    --SmartThemeChatTintColor: rgba(26, 30, 36, 0.95);
+    --SmartThemeUserMesBlurTintColor: rgba(38, 44, 52, 0.94);
+    --SmartThemeBotMesBlurTintColor: rgba(29, 34, 41, 0.94);
+    --SmartThemeShadowColor: transparent;
+    --SmartThemeBorderColor: rgba(201, 197, 190, 0.14);
+    color: var(--ril-ink);
+    text-shadow: none;
+    scrollbar-color: rgba(201, 197, 190, 0.22) transparent;
+}
+
+body.st-modern[data-rd-skin='dusk']:not(.st-shelf-open) {
+    background-color: var(--ril-paper);
+}
+
+/* 超微夜色纸面颗粒：仅阅读页可见，不干扰交互也不覆写书架 */
+body.st-modern[data-rd-skin='dusk']:not(.st-shelf-open)::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 2990;
+    pointer-events: none;
+    opacity: 0.02;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat {
+    background-color: rgba(26, 30, 36, 0.95) !important;
+    background-image: none !important;
+    border-color: var(--ril-ink-faint) !important;
+    color: var(--ril-ink) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat *,
+body.st-modern[data-rd-skin='dusk'] #form_sheld * {
+    scrollbar-color: rgba(201, 197, 190, 0.22) transparent;
+}
+
+/* ---------------- 一、版式骨架（楼层便签 + 书页气泡） ---------------- */
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes {
+    position: relative;
+    flex-direction: column !important;
+    gap: 4px;
+    padding-top: 56px !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes::before {
+    display: none !important;
+    content: none !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mesAvatarWrapper {
+    position: absolute !important;
+    left: 34px;
+    top: 72px;
+    z-index: 3;
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center;
+    gap: 10px;
+    width: auto;
+    min-width: min(380px, calc(100% - 68px));
+    max-width: calc(100% - 68px);
+    height: 42px;
+    box-sizing: border-box;
+    padding: 0 16px 0 6px;
+    border: 1px solid var(--ril-ink-faint);
+    border-left: 2px solid var(--ril-apricot);
+    border-radius: 0;
+    background: var(--ril-note-bg);
+    box-shadow: var(--ril-note-shadow);
+    transform: rotate(-1.4deg);
+    transform-origin: 50px 21px;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes[is_user='true'] .mesAvatarWrapper {
+    transform: rotate(1.4deg);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mesAvatarWrapper .avatar,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mesAvatarWrapper .avatar img {
+    width: 36px;
+    height: 36px;
+    flex: none;
+    border-radius: 50%;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mesAvatarWrapper .avatar {
+    transform: rotate(-6deg);
+    box-shadow: 0 0 0 1px var(--ril-ink-faint), 0 1px 3px rgba(0, 0, 0, 0.32);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes[is_user='true'] .mesAvatarWrapper .avatar {
+    transform: rotate(6deg);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mesAvatarWrapper .mesIDDisplay {
+    width: 46px;
+    flex: none;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: var(--ril-navy);
+    opacity: 1;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mesAvatarWrapper .tokenCounterDisplay {
+    margin-left: auto;
+    padding-left: 10px;
+    font-size: 11px;
+    color: var(--ril-ink-soft);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mesAvatarWrapper .mes_timer,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .timestamp-icon {
+    display: none;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes.smallSysMes {
+    padding-top: 10px !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes.smallSysMes .mes_block {
+    padding-top: 20px !important;
+}
+
+/* ---------------- 二、消息气泡（方角暗纸书页） ---------------- */
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_block {
+    position: relative;
+    border-radius: 0 !important;
+    padding: 62px 26px 30px !important;
+    background: var(--ril-paper-deep) !important;
+    border: 1px solid var(--ril-ink-faint) !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18) !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes[is_user='true'] .mes_block {
+    background: var(--ril-paper-soft) !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .ch_name {
+    position: static;
+    height: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .ch_name .name_text {
+    display: none;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .ch_name .mes_buttons {
+    position: absolute;
+    top: 17px;
+    right: 26px;
+    z-index: 4;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .ch_name .mes_edit_buttons {
+    position: absolute;
+    top: 17px;
+    right: 78px;
+    z-index: 4;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_button,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .swipe_left,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .swipe_right,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .swipes-counter {
+    color: var(--ril-ink-soft);
+    text-shadow: none;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_button:hover,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .swipe_left:hover,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .swipe_right:hover {
+    color: var(--ril-navy);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .ch_name .mes_ghost {
+    position: absolute;
+    top: 19px;
+    left: 26px;
+    z-index: 4;
+    font-size: 12px;
+    color: var(--ril-ink-soft);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .ch_name .timestamp {
+    position: absolute;
+    left: 142px;
+    top: 33px;
+    z-index: 4;
+    line-height: 16px;
+    font-size: 11px;
+    color: var(--ril-ink-soft);
+    white-space: nowrap;
+    transform: rotate(-1.4deg);
+    transform-origin: -58px 8px;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes[is_user='true'] .ch_name .timestamp {
+    transform: rotate(1.4deg);
+}
+
+/* ---------------- 三、正文（文库本排版 + 笔记本行线） ---------------- */
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text {
+    padding: 4px 6px;
+    font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'Yu Mincho', 'Hiragino Mincho ProN', SimSun, serif;
+    font-size: calc(var(--mainFontSize, 15px) * 1.12);
+    font-size: round(calc(var(--mainFontSize, 15px) * 1.12), 1px);
+    font-weight: 500;
+    line-height: 1.85;
+    letter-spacing: 0;
+    color: var(--ril-ink) !important;
+    text-align: justify;
+    text-shadow: none !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text p {
+    margin: 0 0 0.6em;
+    text-indent: 2em;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='40' viewBox='0 0 9 40' preserveAspectRatio='none'%3E%3Crect x='0' y='33' width='4' height='1.5' fill='%237395B3' fill-opacity='0.55'/%3E%3C/svg%3E");
+    background-size: 9px 1.85em;
+    background-repeat: repeat;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text p:last-child {
+    margin-bottom: 0;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text blockquote p,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text li p,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text td p,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text th p,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text details p {
+    text-indent: 0;
+    margin: 0;
+    background-image: none;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text q {
+    color: var(--ril-navy) !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text em {
+    color: var(--ril-navy);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text > p:first-of-type::first-letter {
+    font-size: 1.5em;
+    line-height: 1;
+    font-weight: 700;
+    color: var(--ril-navy);
+    margin-right: 0.06em;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text h1,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text h2,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text h3,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text h4 {
+    color: var(--ril-navy);
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    margin: 1.1em 0 0.5em;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text h1::before,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text h2::before {
+    content: "";
+    display: inline-block;
+    width: 3px;
+    height: 0.95em;
+    margin-right: 0.5em;
+    vertical-align: -0.08em;
+    border-radius: 0;
+    background: var(--ril-apricot);
+}
+
+/* ---------------- 四、内嵌元素与夜色印刷代码高亮 ---------------- */
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text blockquote {
+    margin: 10px 0;
+    padding: 9px 14px 9px 16px;
+    border-left: 2px solid var(--ril-navy);
+    border-radius: 0;
+    background: var(--ril-navy-faint);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text blockquote blockquote {
+    background: rgba(115, 149, 179, 0.06);
+    border-left-color: rgba(115, 149, 179, 0.5);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text hr {
+    height: 1px;
+    border: none;
+    opacity: 0.55;
+    margin: 22px 12%;
+    background: repeating-linear-gradient(90deg, var(--ril-apricot) 0 4px, transparent 4px 10px);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text mark {
+    background: var(--ril-apricot-faint);
+    color: inherit;
+    padding: 0 0.15em;
+    border-radius: 0;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text u,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text ins {
+    text-decoration-color: rgba(198, 130, 99, 0.7);
+    text-underline-offset: 4px;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text a {
+    color: var(--ril-navy);
+    text-decoration-color: rgba(115, 149, 179, 0.45);
+    text-underline-offset: 4px;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text code {
+    background: rgba(201, 197, 190, 0.06);
+    border: 1px solid rgba(201, 197, 190, 0.13);
+    border-radius: 0;
+    padding: 0.08em 0.35em;
+    color: var(--ril-ink);
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre {
+    background: rgba(201, 197, 190, 0.05);
+    border: 1px solid rgba(201, 197, 190, 0.13);
+    border-radius: 0;
+    padding: 12px 14px;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_reasoning pre,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_reasoning pre code {
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.7;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-comment,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-quote { color: #837e76; font-style: italic; }
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-keyword,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-selector-tag,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-literal,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-doctag,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-name { color: #7395b3; font-weight: 600; }
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-string,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-regexp,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-addition { color: #9dbe8e; }
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-number,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-symbol,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-bullet,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-meta { color: #d9a184; }
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-title,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-section,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-built_in { color: #8fb0ce; font-weight: 600; }
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-type,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-class .hljs-title { color: #b39bc9; }
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-subst,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-params,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-property,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-attr,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-variable,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-template-variable { color: #c9c5be; }
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text pre code .hljs-deletion { color: #c98a8a; }
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text table {
+    border-collapse: collapse;
+    margin: 10px 0;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text th,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text td {
+    border: 1px solid var(--ril-ink-faint);
+    padding: 5px 10px;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text th {
+    background: rgba(115, 149, 179, 0.14);
+    font-weight: 600;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text ::selection,
+body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_text::selection {
+    background: rgba(115, 149, 179, 0.3);
+}
+
+/* 推理过程块：夜色绀蓝淡染 */
+body.st-modern[data-rd-skin='dusk'] #chat .mes_reasoning_header {
+    background: rgba(115, 149, 179, 0.14) !important;
+    color: var(--ril-ink) !important;
+    border-radius: 0;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes_reasoning_body {
+    background: rgba(115, 149, 179, 0.08) !important;
+    color: var(--ril-ink) !important;
+    border-radius: 0;
+}
+
+/* 欢迎页（第 0 条消息）还原普通段落 */
+body.st-modern[data-rd-skin='dusk'] #chat .mes[mesid='0'] .mes_text p {
+    text-indent: 0;
+    background-image: none;
+    margin: 0 0 0.5em;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes[mesid='0'] .mes_text > p:first-of-type::first-letter {
+    font-size: inherit;
+    line-height: inherit;
+    font-weight: inherit;
+    color: inherit;
+    margin-right: 0;
+}
+
+body.st-modern[data-rd-skin='dusk'] #chat .mes[mesid='0'] .mes_text .flex-container {
+    justify-content: center;
+    gap: 8px;
+    margin-top: 14px;
+}
+
+/* ---------------- 五、输入区与自动收起快速回复栏 ---------------- */
+
+body.st-modern[data-rd-skin='dusk'] #form_sheld {
+    background: transparent !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #send_form {
+    position: relative;
+    background: rgba(28, 32, 39, 0.97) !important;
+    border: 1px solid var(--ril-ink-faint) !important;
+    border-radius: 0 !important;
+    box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.28) !important;
+    color: var(--ril-ink) !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #send_form::before {
+    content: none !important;
+    display: none !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #send_form .interactable,
+body.st-modern[data-rd-skin='dusk'] #send_form #send_but,
+body.st-modern[data-rd-skin='dusk'] #send_form #options_button,
+body.st-modern[data-rd-skin='dusk'] #send_form #extensionsMenuButton {
+    color: var(--ril-ink) !important;
+    text-shadow: none !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #send_textarea {
+    background: rgba(201, 197, 190, 0.07) !important;
+    color: var(--ril-ink) !important;
+    border: 1px solid rgba(201, 197, 190, 0.14) !important;
+    border-radius: 0 !important;
+    text-shadow: none !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #send_textarea::placeholder {
+    color: rgba(201, 197, 190, 0.38) !important;
+}
+
+body.st-modern[data-rd-skin='dusk'] #qr--popoutTrigger {
+    flex-grow: 1;
+    max-width: 100%;
+    max-height: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 5px;
+}
+
+body.st-modern[data-rd-skin='dusk'] #qr--bar {
+    max-height: 0;
+    overflow-y: hidden;
+    position: absolute !important;
+    bottom: 100%;
+    left: 0;
+    right: 0;
+    z-index: 0;
+    border-radius: 0;
+    border: 1px solid var(--ril-ink-faint);
+    border-bottom: none;
+    background: var(--ril-paper) !important;
+    transition: max-height 0.35s ease;
+}
+
+body.st-modern[data-rd-skin='dusk'] #send_form:has(#send_textarea:focus-within) #qr--bar,
+body.st-modern[data-rd-skin='dusk'] #qr--bar:hover,
+body.st-modern[data-rd-skin='dusk'] #qr--bar:focus-within {
+    max-height: 80px;
+    z-index: 100;
+    overflow-y: auto;
+}
+
+body.st-modern[data-rd-skin='dusk'] #qr--bar .menu_button {
+    background: rgba(38, 44, 52, 0.9) !important;
+    color: var(--ril-ink) !important;
+    border: 1px solid var(--ril-ink-faint) !important;
+    border-radius: 0 !important;
+    text-shadow: none !important;
+}
+
+/* ---------------- 六、窄屏（手机）适配 ---------------- */
+
+@media screen and (max-width: 1000px) {
+    body.st-modern[data-rd-skin='dusk'] #chat .mes {
+        padding-top: 68px !important;
+    }
+
+    body.st-modern[data-rd-skin='dusk'] #chat .mes .mesAvatarWrapper {
+        top: 84px;
+        left: 20px;
+    }
+
+    body.st-modern[data-rd-skin='dusk'] #chat .mes .mes_block {
+        padding-top: 70px !important;
+    }
+
+    body.st-modern[data-rd-skin='dusk'] #chat .mes .mesAvatarWrapper .tokenCounterDisplay {
+        display: none;
+    }
+
+    body.st-modern[data-rd-skin='dusk'] #chat .mes .ch_name .timestamp {
+        font-size: 10px;
+    }
+}

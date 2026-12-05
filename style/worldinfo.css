@@ -39,8 +39,8 @@ body.st-modern .st-wi-studio[data-layer='editor'] .st-wi-editor-layer {
 /* ---------- 通用基础组件 ---------- */
 
 body.st-modern .st-wi-col-head {
-    flex: 0 0 54px;
-    height: 54px;
+    flex: 0 0 var(--st-bar-h);
+    height: var(--st-bar-h);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -56,7 +56,7 @@ body.st-modern .st-wi-cur-book {
     align-items: baseline;
     gap: 7px;
     min-width: 0;
-    font-size: 14px;
+    font-size: var(--st-fs-md);
     font-weight: 600;
 }
 
@@ -68,7 +68,7 @@ body.st-modern .st-wi-cur-book-title {
 
 body.st-modern .st-wi-entry-count,
 body.st-modern .st-wi-hub-count {
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     font-weight: 400;
     color: var(--sh-fg3);
     font-variant-numeric: tabular-nums;
@@ -87,21 +87,21 @@ body.st-modern .st-wi-head-pill {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    height: 24px;
+    height: var(--st-ctl-sm);
     padding: 0 7px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-xs);
     background: var(--sh-bg-card);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     cursor: pointer;
     white-space: nowrap;
     transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
 body.st-modern .st-wi-head-pill i {
-    font-size: 10px;
+    font-size: var(--st-ico-sm);
     color: var(--sh-accent-fg);
 }
 
@@ -128,7 +128,7 @@ body.st-modern .st-wi-chkbox {
     border: 1.5px solid var(--sh-line-strong);
     background: var(--sh-bg-card);
     color: var(--sh-primary-fg);
-    font-size: 10px;
+    font-size: var(--st-ico-sm);
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
@@ -178,7 +178,7 @@ body.st-modern .st-wi-link-btn {
     background: transparent;
     color: var(--sh-accent-fg);
     font-family: inherit;
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -194,14 +194,14 @@ body.st-modern .st-wi-mini-btn {
     align-items: center;
     justify-content: center;
     gap: 4px;
-    height: 27px;
+    height: var(--st-ctl-sm);
     padding: 0 8px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-card);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     cursor: pointer;
     white-space: nowrap;
 }
@@ -322,14 +322,14 @@ body.st-modern .st-wi-gitem {
     align-items: center;
     gap: 8px;
     width: 100%;
-    height: 36px;
+    height: var(--st-ctl-lg);
     padding: 0 9px;
     border: 1.5px solid transparent;
     border-radius: var(--st-r-sm);
     background: transparent;
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 13px;
+    font-size: var(--st-fs-md);
     text-align: left;
     cursor: pointer;
     box-sizing: border-box;
@@ -361,7 +361,7 @@ body.st-modern .st-wi-studio.is-wi-group-selecting .st-wi-gchk {
 body.st-modern .st-wi-nav-ico {
     width: 14px;
     text-align: center;
-    font-size: 12px;
+    font-size: var(--st-ico-sm);
     color: var(--sh-fg2);
     flex: 0 0 auto;
 }
@@ -377,7 +377,7 @@ body.st-modern .st-wi-nav-name {
 body.st-modern .st-wi-nav-cnt,
 body.st-modern .st-wi-gstat {
     flex: 0 0 auto;
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
     font-variant-numeric: tabular-nums;
 }
@@ -389,19 +389,19 @@ body.st-modern .st-wi-gstat.is-on {
 }
 
 body.st-modern .st-wi-gstat.is-empty {
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
     opacity: 0.72;
 }
 
 body.st-modern .st-wi-gadd-btn {
-    width: 24px;
-    height: 22px;
+    width: var(--st-ctl-sm);
+    height: var(--st-ctl-sm);
     border: 1px dashed var(--sh-line-strong);
     border-radius: 6px;
     background: var(--sh-bg-card);
     color: var(--sh-accent-fg);
-    font-size: 10.5px;
+    font-size: var(--st-fs-sm);
     display: grid;
     place-items: center;
     padding: 0;
@@ -487,7 +487,7 @@ body.st-modern .st-wi-zone-ops {
 }
 
 body.st-modern .st-wi-zone-label {
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     font-weight: 600;
     color: var(--sh-fg2);
     letter-spacing: 0.02em;
@@ -504,7 +504,7 @@ body.st-modern .st-wi-drag-tip {
     background: var(--sh-sel-bg);
     border: 1px solid var(--sh-sel-line);
     color: var(--sh-accent-fg);
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     font-weight: 500;
     pointer-events: none;
 }
@@ -516,7 +516,7 @@ body.st-modern .st-wi-drop-badge {
     border-radius: 999px;
     background: var(--sh-primary);
     color: var(--sh-primary-fg);
-    font-size: 10.5px;
+    font-size: var(--st-fs-sm);
     font-weight: 600;
     white-space: nowrap;
 }
@@ -532,7 +532,7 @@ body.st-modern .st-wi-drop-empty {
     background: transparent;
     color: var(--sh-fg3);
     font-family: inherit;
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     line-height: 1.55;
     text-align: left;
     cursor: pointer;
@@ -627,7 +627,7 @@ body.st-modern .st-wi-ebar-top {
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg2);
 }
 
@@ -686,7 +686,7 @@ body.st-modern .st-wi-gclear-color {
     background: var(--sh-bg-side);
     color: var(--sh-fg2);
     font-family: inherit;
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     cursor: pointer;
 }
 
@@ -698,8 +698,8 @@ body.st-modern .st-wi-col-foot {
 
 body.st-modern .st-wi-legacy-btn {
     width: 100%;
-    height: 31px;
-    font-size: 12px;
+    height: var(--st-ctl-md);
+    font-size: var(--st-fs-sm);
 }
 
 /* ==================================================================
@@ -754,7 +754,7 @@ body.st-modern .st-wi-guide-ico {
     color: var(--sh-accent-fg);
     display: grid;
     place-items: center;
-    font-size: 13px;
+    font-size: var(--st-ico-md);
     flex: 0 0 auto;
 }
 
@@ -766,13 +766,13 @@ body.st-modern .st-wi-guide-copy {
 }
 
 body.st-modern .st-wi-guide-copy strong {
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
     font-weight: 600;
     color: var(--sh-fg);
 }
 
 body.st-modern .st-wi-guide-copy span {
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg2);
     line-height: 1.4;
 }
@@ -786,9 +786,9 @@ body.st-modern .st-wi-guide-acts {
 }
 
 body.st-modern .st-wi-guide-close {
-    width: 26px;
-    height: 26px;
-    font-size: 12px;
+    width: var(--st-ctl-sm);
+    height: var(--st-ctl-sm);
+    font-size: var(--st-ico-sm);
 }
 
 /* 桌面端已有分组时隐藏手机快捷预设条（桌面端左侧分组栏常驻显示） */
@@ -818,7 +818,7 @@ body.st-modern .st-wi-gswitch.is-compact.is-partial span {
 
 body.st-modern .st-wi-hub-head {
     flex: 0 0 auto;
-    min-height: 54px;
+    min-height: var(--st-bar-h);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -839,7 +839,7 @@ body.st-modern .st-wi-hub-heading {
 
 body.st-modern .st-wi-hub-title {
     margin: 0;
-    font-size: 15.5px;
+    font-size: var(--st-fs-lg);
     font-weight: 600;
     color: var(--sh-fg);
     white-space: nowrap;
@@ -851,14 +851,14 @@ body.st-modern .st-wi-select-btn {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 28px;
+    height: var(--st-ctl-md);
     padding: 0 10px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-card);
     color: var(--sh-fg2);
     font-family: inherit;
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -886,14 +886,14 @@ body.st-modern .st-wi-hub-tools {
 
 body.st-modern .st-wi-book-search,
 body.st-modern .st-wi-entry-search {
-    height: 31px;
+    height: var(--st-ctl-md);
     padding: 0 10px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-card);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
     outline: 0;
     box-sizing: border-box;
     box-shadow: var(--sh-shadow-xs);
@@ -915,14 +915,14 @@ body.st-modern .st-wi-entry-search:focus {
 }
 
 body.st-modern .st-wi-book-sort {
-    height: 31px;
+    height: var(--st-ctl-md);
     padding: 0 8px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-card);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     outline: 0;
     cursor: pointer;
     box-shadow: var(--sh-shadow-xs);
@@ -933,14 +933,14 @@ body.st-modern .st-wi-filter-pill {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 31px;
+    height: var(--st-ctl-md);
     padding: 0 10px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-card);
     color: var(--sh-fg2);
     font-family: inherit;
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -970,7 +970,7 @@ body.st-modern .st-wi-hb-cnt {
     border-radius: 999px;
     background: var(--sh-primary);
     color: var(--sh-primary-fg);
-    font-size: 10.5px;
+    font-size: var(--st-fs-sm);
     line-height: 1.5;
     font-variant-numeric: tabular-nums;
 }
@@ -978,7 +978,7 @@ body.st-modern .st-wi-hb-cnt {
 body.st-modern .st-wi-view-seg {
     display: inline-flex;
     align-items: center;
-    height: 31px;
+    height: var(--st-ctl-md);
     padding: 2px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
@@ -989,14 +989,14 @@ body.st-modern .st-wi-view-seg {
 body.st-modern .st-wi-view-seg button {
     position: relative;
     width: 30px;
-    height: 25px;
+    height: var(--st-ctl-sm);
     display: grid;
     place-items: center;
     border: 0;
     border-radius: var(--st-r-xs);
     background: transparent;
     color: var(--sh-fg2);
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
     cursor: pointer;
 }
 
@@ -1037,7 +1037,7 @@ body.st-modern .st-wi-gb-info {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
+    font-size: var(--st-fs-md);
 }
 
 body.st-modern .st-wi-gb-name {
@@ -1046,7 +1046,7 @@ body.st-modern .st-wi-gb-name {
 }
 
 body.st-modern .st-wi-gb-stat {
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg2);
 }
 
@@ -1084,7 +1084,7 @@ body.st-modern .st-wi-active-meta {
     align-items: center;
     gap: 7px;
     flex: 0 0 auto;
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
     color: var(--sh-fg);
     white-space: nowrap;
 }
@@ -1095,7 +1095,7 @@ body.st-modern .st-wi-active-label strong {
 }
 
 body.st-modern .st-wi-active-hint {
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
 }
 
@@ -1133,7 +1133,7 @@ body.st-modern .st-wi-active-open {
     background: transparent;
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     font-weight: 500;
     cursor: pointer;
     max-width: 180px;
@@ -1154,7 +1154,7 @@ body.st-modern .st-wi-active-off {
     padding: 0;
     background: transparent;
     color: var(--sh-fg3);
-    font-size: 10.5px;
+    font-size: var(--st-ico-sm);
     cursor: pointer;
     display: grid;
     place-items: center;
@@ -1209,18 +1209,18 @@ body.st-modern .st-wi-hub-empty {
 }
 
 body.st-modern .st-wi-hub-empty i {
-    font-size: 32px;
+    font-size: var(--st-ico-xl);
     opacity: 0.45;
 }
 
 body.st-modern .st-wi-hub-empty-t {
-    font-size: 15px;
+    font-size: var(--st-fs-lg);
     font-weight: 600;
     color: var(--sh-fg);
 }
 
 body.st-modern .st-wi-hub-empty-d {
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
     max-width: 420px;
     line-height: 1.6;
 }
@@ -1271,7 +1271,7 @@ body.st-modern .st-wi-bcard-top {
 body.st-modern .st-wi-bcard-title {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 14px;
+    font-size: var(--st-fs-md);
     font-weight: 600;
     color: var(--sh-fg);
     overflow: hidden;
@@ -1320,7 +1320,7 @@ body.st-modern .st-wi-bcard-grp {
     background: transparent;
     color: var(--sh-fg2);
     font-family: inherit;
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     cursor: pointer;
     min-width: 0;
     white-space: nowrap;
@@ -1341,7 +1341,7 @@ body.st-modern .st-wi-bcard-grp-rm {
     padding: 0;
     background: transparent;
     color: var(--sh-fg3);
-    font-size: 9.5px;
+    font-size: var(--st-ico-sm);
     cursor: pointer;
     place-items: center;
     flex: 0 0 auto;
@@ -1369,7 +1369,7 @@ body.st-modern .st-wi-bcard-addgrp {
     background: var(--sh-bg-side);
     color: var(--sh-fg2);
     font-family: inherit;
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     cursor: pointer;
     max-width: 168px;
     white-space: nowrap;
@@ -1401,7 +1401,7 @@ body.st-modern .st-wi-bchar-aux {
     border-radius: 999px;
     background: var(--sh-bg-card);
     color: var(--sh-fg2);
-    font-size: 9.5px;
+    font-size: var(--st-fs-sm);
     line-height: 1.45;
     flex: 0 0 auto;
 }
@@ -1417,7 +1417,7 @@ body.st-modern .st-wi-bcard-standalone {
     border: 1px solid var(--sh-line);
     background: var(--sh-bg-side);
     color: var(--sh-fg3);
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     white-space: nowrap;
 }
 
@@ -1437,7 +1437,7 @@ body.st-modern .st-wi-bcard-addgrp {
 }
 
 body.st-modern .st-wi-bcard-more {
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
 }
 
@@ -1465,7 +1465,7 @@ body.st-modern .st-wi-brow-main {
 body.st-modern .st-wi-bcard.is-list-row .st-wi-bcard-title {
     flex: 0 1 auto;
     max-width: 340px;
-    font-size: 13.5px;
+    font-size: var(--st-fs-md);
 }
 
 body.st-modern .st-wi-brow-meta {
@@ -1486,8 +1486,8 @@ body.st-modern .st-wi-brow-right {
 
 body.st-modern .st-wi-brow-right .st-icon-btn {
     width: 26px;
-    height: 26px;
-    font-size: 12px;
+    height: var(--st-ctl-sm);
+    font-size: var(--st-ico-sm);
 }
 
 body.st-modern .st-wi-bcard-foot {
@@ -1500,7 +1500,7 @@ body.st-modern .st-wi-bcard-foot {
 }
 
 body.st-modern .st-wi-bcard-hint {
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
 }
 
@@ -1512,8 +1512,8 @@ body.st-modern .st-wi-bcard-ops {
 
 body.st-modern .st-wi-bcard-ops .st-icon-btn {
     width: 26px;
-    height: 26px;
-    font-size: 12px;
+    height: var(--st-ctl-sm);
+    font-size: var(--st-ico-sm);
 }
 
 /* 第一层顶部悬浮书本批量操作栏（明显层级，紧邻顶栏与筛选区） */
@@ -1543,7 +1543,7 @@ body.st-modern .st-wi-bbar-left {
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
     color: var(--sh-fg2);
 }
 
@@ -1556,7 +1556,7 @@ body.st-modern .st-wi-bbar-badge {
     border-radius: 999px;
     background: var(--sh-primary);
     color: var(--sh-primary-fg);
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     font-weight: 600;
     white-space: nowrap;
 }
@@ -1567,7 +1567,7 @@ body.st-modern .st-wi-bbar-badge strong {
 }
 
 body.st-modern .st-wi-bbar-hint {
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg2);
 }
 
@@ -1603,7 +1603,7 @@ body.st-modern .st-wi-trash-dock {
     border-radius: var(--st-r-pill);
     background: var(--sh-bg-card);
     color: var(--sh-danger);
-    font-size: 13.5px;
+    font-size: var(--st-fs-md);
     font-weight: 600;
     box-shadow: 0 14px 36px rgba(239, 90, 87, 0.28), 0 0 0 4px var(--sh-danger-bg);
     box-sizing: border-box;
@@ -1622,7 +1622,7 @@ body.st-modern .st-wi-trash-dock-ico {
     color: var(--sh-danger);
     display: grid;
     place-items: center;
-    font-size: 13px;
+    font-size: var(--st-ico-md);
     flex: 0 0 auto;
 }
 
@@ -1657,7 +1657,7 @@ body.st-modern .st-wi-drop-trash {
     border-radius: var(--st-r-sm);
     background: var(--sh-danger-bg);
     color: var(--sh-danger);
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     font-weight: 600;
     box-sizing: border-box;
     transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
@@ -1677,7 +1677,7 @@ body.st-modern .st-wi-drop-trash.is-drop-over {
 
 body.st-modern .st-wi-ed-banner {
     flex: 0 0 auto;
-    min-height: 52px;
+    min-height: var(--st-bar-h);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1697,9 +1697,9 @@ body.st-modern .st-wi-edb-left {
 }
 
 body.st-modern .st-wi-back-btn {
-    height: 30px;
+    height: var(--st-ctl-md);
     padding: 0 10px;
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
     font-weight: 500;
 }
 
@@ -1710,7 +1710,7 @@ body.st-modern .st-wi-edb-sep {
 }
 
 body.st-modern .st-wi-edb-title {
-    font-size: 14.5px;
+    font-size: var(--st-fs-lg);
     font-weight: 600;
     color: var(--sh-fg);
     max-width: 260px;
@@ -1720,7 +1720,7 @@ body.st-modern .st-wi-edb-title {
 }
 
 body.st-modern .st-wi-edb-cnt {
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -1731,13 +1731,13 @@ body.st-modern .st-wi-edb-global {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 26px;
+    height: var(--st-ctl-sm);
     padding: 0 10px;
     border-radius: 999px;
     border: 1px solid var(--sh-line-strong);
     background: var(--sh-bg-card);
     color: var(--sh-fg2);
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     cursor: pointer;
     user-select: none;
     white-space: nowrap;
@@ -1789,7 +1789,7 @@ body.st-modern .st-wi-edb-grp {
     border: 1px solid var(--sh-line);
     background: var(--sh-bg-card);
     color: var(--sh-fg2);
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
 }
 
 body.st-modern .st-wi-edb-ops {
@@ -1833,7 +1833,7 @@ body.st-modern .st-wi-bound-chip {
     background: var(--sh-bg-card);
     color: var(--sh-accent-fg);
     font-family: inherit;
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     cursor: pointer;
     box-shadow: var(--sh-shadow-xs);
 }
@@ -1862,22 +1862,22 @@ body.st-modern .st-wi-sort-row {
 body.st-modern .st-wi-pos-sel,
 body.st-modern .st-wi-sort-sel {
     width: 100%;
-    height: 29px;
+    height: var(--st-ctl-md);
     padding: 0 6px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-card);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     outline: 0;
     cursor: pointer;
     box-shadow: var(--sh-shadow-xs);
 }
 
 body.st-modern .st-wi-grp-btn {
-    width: 30px;
-    height: 29px;
+    width: var(--st-ctl-md);
+    height: var(--st-ctl-md);
     border: 1px solid var(--sh-line-strong);
     background: var(--sh-bg-card);
     box-shadow: var(--sh-shadow-xs);
@@ -1900,14 +1900,14 @@ body.st-modern .st-wi-filters {
 
 body.st-modern .st-wi-filters button {
     flex: 1 1 auto;
-    height: 24px;
+    height: var(--st-ctl-sm);
     padding: 0 5px;
     border: 0;
     border-radius: var(--st-r-xs);
     background: transparent;
     color: var(--sh-fg2);
     font-family: inherit;
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     cursor: pointer;
 }
 
@@ -1943,14 +1943,14 @@ body.st-modern .st-wi-group-head {
     align-items: center;
     gap: 6px;
     width: 100%;
-    height: 28px;
+    height: var(--st-ctl-sm);
     padding: 0 8px;
     border: 0;
     border-radius: var(--st-r-xs);
     background: var(--sh-bg-side);
     color: var(--sh-fg2);
     font-family: inherit;
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     font-weight: 600;
     cursor: pointer;
     text-align: left;
@@ -1962,7 +1962,7 @@ body.st-modern .st-wi-group-head:hover {
 }
 
 body.st-modern .st-wi-group-head i {
-    font-size: 9.5px;
+    font-size: var(--st-ico-sm);
     color: var(--sh-fg3);
     transition: transform 120ms ease;
 }
@@ -1989,7 +1989,7 @@ body.st-modern .st-wi-group-cnt {
     border-radius: 999px;
     background: var(--sh-hover);
     color: var(--sh-fg3);
-    font-size: 10.5px;
+    font-size: var(--st-fs-sm);
     font-weight: 500;
 }
 
@@ -2069,7 +2069,7 @@ body.st-modern .st-wi-lamp.is-off {
 body.st-modern .st-wi-ename {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 13px;
+    font-size: var(--st-fs-md);
     font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2078,7 +2078,7 @@ body.st-modern .st-wi-ename {
 
 body.st-modern .st-wi-eorder {
     flex: 0 0 auto;
-    font-size: 10.5px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
     font-variant-numeric: tabular-nums;
 }
@@ -2088,7 +2088,7 @@ body.st-modern .st-wi-eitem-sub {
     align-items: center;
     gap: 6px;
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
 }
 
@@ -2195,20 +2195,20 @@ body.st-modern .st-wi-ebpos-grid label {
     display: flex;
     flex-direction: column;
     gap: 3px;
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg2);
 }
 
 body.st-modern .st-wi-ebpos-grid select,
 body.st-modern .st-wi-ebpos-grid input {
-    height: 27px;
+    height: var(--st-ctl-sm);
     padding: 0 6px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-xs);
     background: var(--sh-bg-main);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     outline: 0;
     box-sizing: border-box;
 }
@@ -2247,17 +2247,17 @@ body.st-modern .st-wi-placeholder {
     justify-content: center;
     gap: 10px;
     color: var(--sh-fg3);
-    font-size: 13.5px;
+    font-size: var(--st-fs-md);
 }
 
 body.st-modern .st-wi-placeholder i {
-    font-size: 32px;
+    font-size: var(--st-ico-xl);
     opacity: 0.5;
 }
 
 body.st-modern .st-wi-ed-top {
     flex: 0 0 auto;
-    min-height: 54px;
+    min-height: var(--st-bar-h);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -2271,14 +2271,14 @@ body.st-modern .st-wi-ed-top {
 body.st-modern .st-wi-title-in {
     flex: 1 1 140px;
     min-width: 100px;
-    height: 34px;
+    height: var(--st-ctl-md);
     padding: 0 10px;
     border: 1px solid var(--sh-line);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-card);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 14.5px;
+    font-size: var(--st-fs-lg);
     font-weight: 600;
     outline: 0;
     box-shadow: var(--sh-shadow-xs);
@@ -2312,13 +2312,13 @@ body.st-modern .st-wi-ed-div {
 }
 
 body.st-modern .st-wi-close-btn {
-    height: 30px;
+    height: var(--st-ctl-md);
     padding: 0 10px;
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
 }
 
 body.st-modern .st-wi-save-status {
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
     margin-right: 4px;
     white-space: nowrap;
@@ -2380,7 +2380,7 @@ body.st-modern .st-wi-field.is-dim {
 }
 
 body.st-modern .st-wi-field > span {
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg2);
     font-weight: 500;
 }
@@ -2389,14 +2389,14 @@ body.st-modern .st-wi-field input[type='text'],
 body.st-modern .st-wi-field input[type='number'],
 body.st-modern .st-wi-field select {
     width: 100%;
-    height: 32px;
+    height: var(--st-ctl-md);
     padding: 0 9px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-card);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
     outline: 0;
     box-sizing: border-box;
     box-shadow: var(--sh-shadow-xs);
@@ -2438,7 +2438,7 @@ body.st-modern .st-wi-adv > summary {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg2);
     cursor: pointer;
     user-select: none;
@@ -2472,7 +2472,7 @@ body.st-modern .st-wi-chk {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg);
     cursor: pointer;
 }
@@ -2499,7 +2499,7 @@ body.st-modern .st-wi-content-title {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    font-size: 13px;
+    font-size: var(--st-fs-md);
     font-weight: 600;
     color: var(--sh-fg);
 }
@@ -2515,7 +2515,7 @@ body.st-modern .st-wi-content-tools {
 }
 
 body.st-modern .st-wi-content-stat {
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
     font-variant-numeric: tabular-nums;
 }
@@ -2536,7 +2536,7 @@ body.st-modern .st-wi-textarea {
     background: var(--sh-bg-main);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 14px;
+    font-size: var(--st-fs-md);
     line-height: 1.8;
     resize: none;
     overflow-x: hidden;
@@ -2584,16 +2584,16 @@ body.st-modern .st-wi-expand-bar[hidden] {
 
 body.st-modern .st-wi-expand-pill {
     pointer-events: auto;
-    height: 34px;
+    height: var(--st-ctl-md);
     padding: 0 18px;
     border-radius: var(--st-r-pill);
     box-shadow: var(--sh-shadow-md);
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
 }
 
 body.st-modern .st-wi-empty-sm {
     padding: 28px 14px;
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
     color: var(--sh-fg3);
     text-align: center;
     line-height: 1.65;
@@ -2657,7 +2657,7 @@ body.st-modern #st-wi-group-modal .st-wigm-title-wrap i {
 
 body.st-modern #st-wi-group-modal .st-wigm-title-wrap h3 {
     margin: 0;
-    font-size: 15px;
+    font-size: var(--st-fs-lg);
     font-weight: 600;
     white-space: nowrap;
 }
@@ -2667,7 +2667,7 @@ body.st-modern #st-wi-group-modal .st-wigm-sub {
     border-radius: 999px;
     background: var(--sh-hover);
     color: var(--sh-fg2);
-    font-size: 12px;
+    font-size: var(--st-fs-sm);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2702,9 +2702,9 @@ body.st-modern #st-wi-group-modal .st-wigm-pick-bar {
 }
 
 body.st-modern #st-wi-group-modal .st-wigm-pick-bar .st-wi-filter-pill {
-    height: 27px;
+    height: var(--st-ctl-sm);
     padding: 0 9px;
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
 }
 
 body.st-modern #st-wi-group-modal .st-wigm-pick-links {
@@ -2717,14 +2717,14 @@ body.st-modern #st-wi-group-modal .st-wigm-new-in,
 body.st-modern #st-wi-group-modal .st-wigm-search {
     flex: 1 1 auto;
     min-width: 0;
-    height: 32px;
+    height: var(--st-ctl-md);
     padding: 0 10px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-card);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 12.5px;
+    font-size: var(--st-fs-md);
     outline: 0;
     box-sizing: border-box;
 }
@@ -2745,14 +2745,14 @@ body.st-modern #st-wi-group-modal .st-wigm-row {
     align-items: center;
     gap: 9px;
     width: 100%;
-    height: 36px;
+    height: var(--st-ctl-lg);
     padding: 0 10px;
     border: 1px solid var(--sh-line);
     border-radius: var(--st-r-sm);
     background: var(--sh-bg-side);
     color: var(--sh-fg);
     font-family: inherit;
-    font-size: 13px;
+    font-size: var(--st-fs-md);
     text-align: left;
     cursor: pointer;
     box-sizing: border-box;
@@ -2775,7 +2775,7 @@ body.st-modern #st-wi-group-modal .st-wigm-box {
     background: var(--sh-bg-card);
     display: grid;
     place-items: center;
-    font-size: 10px;
+    font-size: var(--st-ico-sm);
     flex: 0 0 auto;
 }
 
@@ -2798,7 +2798,7 @@ body.st-modern #st-wi-group-modal .st-wigm-diff {
     flex: 0 0 auto;
     padding: 1px 7px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: var(--st-fs-sm);
     font-weight: 500;
 }
 
@@ -2830,7 +2830,7 @@ body.st-modern #st-wi-group-modal .st-wigm-foot {
 }
 
 body.st-modern #st-wi-group-modal .st-wigm-hint {
-    font-size: 11.5px;
+    font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
 }
 
@@ -2895,14 +2895,14 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        height: 28px;
+        height: var(--st-ctl-md);
         padding: 0 9px;
         border: 1px solid var(--sh-sel-line);
         border-radius: var(--st-r-sm);
         background: var(--sh-sel-bg);
         color: var(--sh-accent-fg);
         font-family: inherit;
-        font-size: 12px;
+        font-size: var(--st-fs-sm);
         font-weight: 500;
         cursor: pointer;
         flex: 0 0 auto;
@@ -2916,7 +2916,7 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         background: var(--sh-bg-card);
         border: 1px solid var(--sh-sel-line);
         color: var(--sh-accent-fg);
-        font-size: 10.5px;
+        font-size: var(--st-fs-sm);
         line-height: 1.45;
         font-variant-numeric: tabular-nums;
     }
@@ -2936,7 +2936,7 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
 
     body.st-modern .st-wi-select-btn {
         margin-left: auto;
-        height: 27px;
+        height: var(--st-ctl-md);
         padding: 0 8px;
     }
 
@@ -2948,27 +2948,27 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
     body.st-modern .st-wi-book-search {
         flex: 1 1 110px;
         width: auto;
-        height: 30px;
+        height: var(--st-ctl-md);
     }
 
     body.st-modern .st-wi-book-sort {
-        height: 30px;
+        height: var(--st-ctl-md);
         max-width: 106px;
     }
 
     body.st-modern .st-wi-filter-pill {
-        height: 30px;
+        height: var(--st-ctl-md);
         padding: 0 8px;
-        font-size: 11.5px;
+        font-size: var(--st-fs-sm);
     }
 
     body.st-modern .st-wi-view-seg {
-        height: 30px;
+        height: var(--st-ctl-md);
     }
 
     body.st-modern .st-wi-view-seg button {
         width: 26px;
-        height: 24px;
+        height: var(--st-ctl-sm);
     }
 
     body.st-modern .st-wi-bcard.is-list-row {
@@ -3018,7 +3018,7 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         background: var(--sh-bg-card);
         color: var(--sh-fg2);
         font-family: inherit;
-        font-size: 11.5px;
+        font-size: var(--st-fs-sm);
         white-space: nowrap;
         cursor: pointer;
     }
@@ -3059,7 +3059,7 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         align-items: center;
         gap: 4px;
         flex: 0 0 auto;
-        font-size: 11.5px;
+        font-size: var(--st-fs-sm);
         font-weight: 600;
         color: var(--sh-fg2);
         white-space: nowrap;
@@ -3113,7 +3113,7 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         background: transparent;
         color: var(--sh-fg);
         font-family: inherit;
-        font-size: 12px;
+        font-size: var(--st-fs-sm);
         font-weight: 500;
         cursor: pointer;
         white-space: nowrap;
@@ -3127,7 +3127,7 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
     }
 
     body.st-modern .st-wi-mpreset-cnt {
-        font-size: 11px;
+        font-size: var(--st-fs-sm);
         color: var(--sh-fg3);
         font-variant-numeric: tabular-nums;
     }
@@ -3141,14 +3141,14 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         display: inline-flex;
         align-items: center;
         gap: 3px;
-        height: 20px;
+        height: var(--st-ctl-sm);
         padding: 0 7px;
         border: 1px dashed var(--sh-sel-line);
         border-radius: 999px;
         background: var(--sh-sel-bg);
         color: var(--sh-accent-fg);
         font-family: inherit;
-        font-size: 10.5px;
+        font-size: var(--st-fs-sm);
         font-weight: 500;
         cursor: pointer;
         white-space: nowrap;
@@ -3160,11 +3160,11 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        height: 29px;
+        height: var(--st-ctl-sm);
         padding: 0 10px;
         border-radius: var(--st-r-pill);
         font-family: inherit;
-        font-size: 11.5px;
+        font-size: var(--st-fs-sm);
         font-weight: 500;
         cursor: pointer;
         white-space: nowrap;
@@ -3220,7 +3220,7 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         min-width: 240px;
         height: 42px;
         padding: 0 16px;
-        font-size: 12.5px;
+        font-size: var(--st-fs-md);
     }
 
     body.st-modern .st-wi-bbar-ops {
@@ -3244,7 +3244,7 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
 
     body.st-modern .st-wi-edb-title {
         max-width: 160px;
-        font-size: 13.5px;
+        font-size: var(--st-fs-md);
     }
 
     body.st-modern .st-wi-ed-mob-bar {
@@ -3261,9 +3261,9 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
     }
 
     body.st-modern .st-wi-mob-back {
-        height: 29px;
+        height: var(--st-ctl-md);
         padding: 0 9px;
-        font-size: 12px;
+        font-size: var(--st-fs-sm);
         flex: 0 0 auto;
     }
 
@@ -3275,13 +3275,13 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
 
     body.st-modern .st-wi-mob-tab {
         flex: 1 1 auto;
-        height: 29px;
+        height: var(--st-ctl-md);
         border: 1px solid transparent;
         border-radius: var(--st-r-sm);
         background: transparent;
         color: var(--sh-fg2);
         font-family: inherit;
-        font-size: 12.5px;
+        font-size: var(--st-fs-md);
         font-weight: 500;
         cursor: pointer;
     }
@@ -3294,9 +3294,9 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
 
     body.st-modern .st-wi-mob-close {
         flex: 0 0 auto;
-        height: 29px;
+        height: var(--st-ctl-md);
         padding: 0 9px;
-        font-size: 12px;
+        font-size: var(--st-fs-sm);
     }
 
     body.st-modern .st-wi-col-entries,

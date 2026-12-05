@@ -23,6 +23,7 @@ import {
 import * as detail from './detail.js';
 import { pruneDeletedBooksFromGroups } from './sync-store.js';
 import { setChromeMode, closeActiveWorkspace } from '../ui/chrome.js';
+import { getUpdateState, onUpdateStateChange, openUpdateModal } from '../ui/updater.js';
 
 const SHELF_ID = 'st-shelf';
 const TAG_MGR_ID = 'st-tag-manager';
@@ -62,7 +63,8 @@ const SORTS = [
 const SKIN_CYCLE = [
     { id: 'theme', label: '跟随主题', icon: 'fa-solid fa-circle-half-stroke' },
     { id: 'light', label: '阅读器浅色', icon: 'fa-regular fa-sun' },
-    { id: 'paper', label: '羊皮纸', icon: 'fa-solid fa-scroll' },
+    { id: 'paper', label: '文库纸', icon: 'fa-solid fa-book-open' },
+    { id: 'dusk', label: '暮色纸', icon: 'fa-regular fa-moon' },
 ];
 
 const state = {
@@ -78,6 +80,7 @@ const state = {
     randomRanks: new Map(),
     openMenu: null, // 'sort' | 'import' | 'width' | null
     enteringRead: false,
+    unsubUpdater: null,
     draggingCharAvatars: [],
     draggingTagIds: [],
     charSelectMode: false,
@@ -334,9 +337,17 @@ function renderTopbar() {
         els.resumeBtn.hidden = true;
     }
 
-    const skinId = getPrefs().skin;
+    const { skin: skinId, skinScope } = getPrefs();
     const meta = SKIN_CYCLE.find(s => s.id === skinId) ?? SKIN_CYCLE[0];
-    els.skinBtn.title = `当前外观：${meta.label}（点击切换）`;
+    const scopeLabel =
+        skinId === 'paper' || skinId === 'dusk'
+            ? skinScope === 'shell'
+                ? ' · 仅非阅读页'
+                : skinScope === 'read'
+                  ? ' · 仅阅读页'
+                  : ' · 全部影响'
+            : '';
+    els.skinBtn.title = `当前外观：${meta.label}${scopeLabel}（点击切换）`;
     els.skinBtn.innerHTML = `<i class="${meta.icon}"></i>`;
     els.searchClear.hidden = !state.query;
 }
@@ -2654,6 +2665,11 @@ function buildDom() {
                         </button>
                         <h1 class="st-main-title">角色卡</h1>
                         <span class="st-main-count"></span>
+                        <button type="button" class="st-update-pill" data-act="open-update" title="发现插件新版本，点击查看并确认更新" hidden>
+                            <span class="st-upd-dot" aria-hidden="true"></span>
+                            <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
+                            <span class="st-upd-pill-txt">发现新版本</span>
+                        </button>
                         <button type="button" class="st-char-select-btn" data-act="toggle-char-select" title="批量多选角色卡（也可长按任意卡片进入）">
                             <i class="fa-regular fa-square-check"></i>
                             <span>多选</span>
@@ -2756,6 +2772,8 @@ function buildDom() {
         sideScroll: shelf.querySelector('.st-col-scroll'),
         sideVeil: shelf.querySelector('.st-col-veil'),
         tagBatchBar: shelf.querySelector('.st-col-batch-bar'),
+        updatePill: shelf.querySelector('.st-update-pill'),
+        updatePillTxt: shelf.querySelector('.st-upd-pill-txt'),
         charSelectBtn: shelf.querySelector('.st-char-select-btn'),
         charBatchBar: shelf.querySelector('.st-char-batch-bar'),
         dragTrashDock: shelf.querySelector('.st-drag-trash-dock'),
@@ -2816,7 +2834,23 @@ function buildDom() {
         renderTopbar();
     });
 
-    /* 侧栏分组 + 手机快捷芯片 + 临时聊天 + 多选 + 标签管理交互 */
+    /* 侧栏分组 + 手机快捷芯片 + 临时聊天 + 多选 + 更新提示 + 标签管理交互 */
+    const syncUpdatePill = snap => {
+        if (!els.updatePill) return;
+        const show = Boolean(snap?.hasUpdate && !snap?.dismissed);
+        els.updatePill.hidden = !show;
+        if (!show) return;
+        const ver = snap.remoteVersion && snap.remoteVersion !== '新提交' ? `v${snap.remoteVersion.replace(/^v/i, '')}` : '新版本';
+        if (els.updatePillTxt) {
+            els.updatePillTxt.textContent = `有更新 ${ver}`;
+        }
+        els.updatePill.title = `发现 BetterTavern UI ${ver}（当前 v${snap.localVersion}），点击确认是否更新`;
+    };
+    syncUpdatePill(getUpdateState());
+    state.unsubUpdater?.();
+    state.unsubUpdater = onUpdateStateChange(syncUpdatePill);
+
+    els.updatePill?.addEventListener('click', () => openUpdateModal());
     els.charSelectBtn?.addEventListener('click', () => {
         if (state.charSelectMode) exitCharSelectMode();
         else enterCharSelectMode();
@@ -3540,6 +3574,8 @@ export function destroyShelf() {
     state.selectedTagIds.clear();
     clearCardDragState();
     clearTagDragState();
+    state.unsubUpdater?.();
+    state.unsubUpdater = null;
     state.els?.shelf.remove();
     state.els = null;
     state.mounted = false;

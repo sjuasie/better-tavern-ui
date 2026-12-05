@@ -17,6 +17,7 @@ import {
     formatPlayTime,
     fetchCharacterChats,
     computeChatWordStats,
+    removeChatFromStats,
 } from './stats.js';
 
 const DETAIL_ID = 'st-detail';
@@ -42,6 +43,7 @@ let openPopover = null; // 'tags' | 'export' | 'more' | null
 let tagSearchQuery = '';
 let deleteConfirmOpen = false;
 let deleteBusy = false;
+let deletingChatFile = null;
 
 let wiModCache = null;
 let tagsModCache = null;
@@ -984,6 +986,95 @@ function renderStatsCard(ch) {
         </div>`;
 }
 
+function formatChatDateLabel(raw) {
+    if (raw === null || raw === undefined || raw === '') return '';
+    const str = String(raw).trim();
+    if (!str) return '';
+    if (/^\d{10,13}$/.test(str)) {
+        const ms = str.length === 10 ? Number(str) * 1000 : Number(str);
+        const rel = relTime(ms);
+        if (rel) return rel;
+        try {
+            return new Date(ms).toLocaleString();
+        } catch {
+            return str;
+        }
+    }
+    return str;
+}
+
+async function deleteSingleChat(fileName) {
+    const ch = getChar();
+    const ctx = getCtx();
+    if (!ch || !fileName || deletingChatFile) return;
+
+    const cleanStem = String(fileName).replace(/\.jsonl$/i, '').trim();
+    if (!cleanStem) return;
+
+    const isLatest = cleanStem === String(ch.chat ?? '').replace(/\.jsonl$/i, '').trim();
+    const promptHtml = `
+        <p style="margin:0 0 6px;">确定要删除聊天记录 <strong>${esc(cleanStem)}</strong> 吗？</p>
+        <p style="margin:0;opacity:.72;">${isLatest ? '这是该角色当前的默认最新存档，删除后酒馆会自动切换到下一条存档或新建空白对话，此操作不可撤销。' : '删除后该聊天记录文件将被永久移除，此操作不可撤销。'}</p>`;
+
+    let confirmed = false;
+    if (typeof ctx?.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
+        const res = await ctx.callGenericPopup(promptHtml, ctx.POPUP_TYPE.CONFIRM, '', {
+            okButton: '确认删除',
+            cancelButton: '取消',
+        });
+        const affirmative = ctx.POPUP_RESULT?.AFFIRMATIVE ?? 1;
+        confirmed = res === affirmative || res === true;
+    } else {
+        confirmed = window.confirm(`确定要删除聊天记录「${cleanStem}」吗？此操作不可撤销。`);
+    }
+    if (!confirmed) return;
+
+    const targetAvatar = ch.avatar;
+    const targetIdx = currentIdx;
+    deletingChatFile = cleanStem;
+    if (currentTab === 'chats') renderBody();
+
+    try {
+        const scriptMod = await getScriptMod();
+        if (typeof scriptMod?.deleteCharacterChat === 'function') {
+            await scriptMod.deleteCharacterChat(targetAvatar, cleanStem);
+        } else if (typeof scriptMod?.deleteCharacterChatByName === 'function') {
+            await scriptMod.deleteCharacterChatByName(targetIdx, cleanStem);
+        } else {
+            const headers =
+                typeof ctx?.getRequestHeaders === 'function'
+                    ? ctx.getRequestHeaders()
+                    : { 'Content-Type': 'application/json' };
+            const res = await fetch('/api/chats/delete', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ chatfile: `${cleanStem}.jsonl`, avatar_url: targetAvatar }),
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            await ctx?.eventSource?.emit?.(ctx?.eventTypes?.CHAT_DELETED, cleanStem);
+        }
+
+        removeChatFromStats(targetAvatar, cleanStem);
+        deletingChatFile = null;
+        toast('success', `已删除聊天记录「${cleanStem}」`);
+
+        const latestChar = getChar();
+        if (latestChar && latestChar.avatar === targetAvatar) {
+            await loadChatsForCurrent(latestChar);
+            if (cachedChats.length > 0 && !statsComputing) {
+                void triggerStatsCompute(latestChar);
+            }
+            renderHead();
+            renderBody();
+        }
+        notifyChanged();
+    } catch (err) {
+        deletingChatFile = null;
+        if (currentIdx !== null && currentTab === 'chats') renderBody();
+        toast('error', `删除聊天记录失败：${err?.message || err}`);
+    }
+}
+
 function tabChats(ch) {
     const activeFile = String(ch.chat ?? '').replace(/\.jsonl$/i, '');
     const st = getCharStats(ch.avatar);
@@ -1003,8 +1094,10 @@ function tabChats(ch) {
                 const isLatest = item.fileName === activeFile;
                 const cStat = st?.chats?.[item.fileName];
                 const wordBadge = cStat?.totalChars ? `<span>${esc(formatWordCount(cStat.totalChars))}</span>` : '';
+                const dateLabel = formatChatDateLabel(item.lastMes);
+                const isDeleting = deletingChatFile === item.fileName;
                 return `
-                    <button type="button" class="st-chat-item${isLatest ? ' is-active' : ''}" data-chat-file="${esc(item.fileName)}">
+                    <div class="st-chat-item${isLatest ? ' is-active' : ''}" role="button" tabindex="0" data-chat-file="${esc(item.fileName)}">
                         <div class="st-chat-top">
                             <span class="st-chat-name">
                                 ${item.isBranch ? '<i class="fa-solid fa-code-branch st-branch-ico" title="分支/检查点"></i>' : '<i class="fa-regular fa-comments st-chat-ico"></i>'}
@@ -1012,15 +1105,18 @@ function tabChats(ch) {
                             </span>
                             ${isLatest ? '<span class="st-chat-pill">默认最新</span>' : ''}
                             ${item.isBranch ? '<span class="st-chat-pill is-branch">分支</span>' : ''}
+                            <button type="button" class="st-chat-del-btn" data-del-chat="${esc(item.fileName)}" title="删除此聊天记录" aria-label="删除聊天记录 ${esc(item.fileName)}"${isDeleting ? ' disabled' : ''}>
+                                <i class="${isDeleting ? 'fa-solid fa-spinner fa-spin' : 'fa-regular fa-trash-can'}"></i>
+                            </button>
                         </div>
                         ${item.preview ? `<div class="st-chat-preview">${esc(item.preview)}</div>` : ''}
                         <div class="st-chat-meta">
                             <span>${item.messageCount} 条消息</span>
                             ${wordBadge}
                             ${item.fileSize ? `<span>${esc(item.fileSize)}</span>` : ''}
-                            ${item.lastMes ? `<span class="st-chat-date">${esc(item.lastMes)}</span>` : ''}
+                            ${dateLabel ? `<span class="st-chat-date">${esc(dateLabel)}</span>` : ''}
                         </div>
-                    </button>`;
+                    </div>`;
             })
             .join('');
     }
@@ -1382,6 +1478,7 @@ export async function open(idx, { tab = 'chats' } = {}) {
     tagSearchQuery = '';
     deleteConfirmOpen = false;
     deleteBusy = false;
+    deletingChatFile = null;
     setPopover(null);
     renderDeleteOverlay();
 
@@ -1415,6 +1512,7 @@ export function close() {
     setPopover(null);
     deleteConfirmOpen = false;
     deleteBusy = false;
+    deletingChatFile = null;
     renderDeleteOverlay();
     root.classList.remove('is-open');
     root.setAttribute('aria-hidden', 'true');
@@ -1678,6 +1776,13 @@ export function mount({
 
     /* 主体区域事件委托 */
     refs.body.addEventListener('click', event => {
+        const delChatBtn = event.target.closest('[data-del-chat]');
+        if (delChatBtn && currentIdx !== null) {
+            event.stopPropagation();
+            void deleteSingleChat(delChatBtn.dataset.delChat);
+            return;
+        }
+
         const chatBtn = event.target.closest('[data-chat-file]');
         if (chatBtn && currentIdx !== null) {
             const idx = currentIdx;
@@ -1738,6 +1843,19 @@ export function mount({
         }
     });
 
+    refs.body.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        if (event.target.closest('button, input, select, textarea, a')) return;
+        const chatBtn = event.target.closest('[data-chat-file]');
+        if (chatBtn && currentIdx !== null) {
+            event.preventDefault();
+            const idx = currentIdx;
+            const fileName = chatBtn.dataset.chatFile;
+            close();
+            onOpenChat?.(idx, fileName);
+        }
+    });
+
     /* 下拉框绑定（主世界书 / 附加世界书 / 当前聊天世界书） */
     refs.body.addEventListener('change', event => {
         const sel = event.target.closest('[data-bind]');
@@ -1763,5 +1881,6 @@ export function unmount() {
     root = null;
     refs = null;
     currentIdx = null;
+    deletingChatFile = null;
     cachedChats = [];
 }

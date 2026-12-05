@@ -19,6 +19,18 @@ import { syncNativeWorldInfoSelectUI, handleWorldInfoBack } from './worldinfo.js
 
 const WS_ID = 'st-workspace';
 
+export const BUILTIN_DRAWER_IDS = new Set([
+    'ai-config-button',
+    'sys-settings-button',
+    'advanced-formatting-button',
+    'WI-SP-button',
+    'user-settings-button',
+    'backgrounds-button',
+    'extensions-settings-button',
+    'persona-management-button',
+    'rightNavHolder',
+]);
+
 const PANEL_META = {
     worldinfo: { title: '世界书', icon: 'fa-solid fa-book-atlas', mode: 'custom-wi' },
     'ai-config-button': { title: 'AI 响应配置', icon: 'fa-solid fa-sliders', mode: 'ai-config' },
@@ -158,7 +170,7 @@ function getAllRailModules() {
     if (holder) {
         for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
             const id = drawer.id;
-            if (!id) continue;
+            if (!id || !BUILTIN_DRAWER_IDS.has(id)) continue;
             if (id === 'WI-SP-button') {
                 list.push({ id: 'worldinfo', ...PANEL_META.worldinfo });
             } else {
@@ -311,10 +323,13 @@ function buildLevel3Tabs(scopeEl) {
         return;
     }
 
-    // 找出 contentRoot 内所有顶层嵌套 .inline-drawer（排除已隐藏或不可见的）
+    // 找出 contentRoot 内所有当前真正可见的顶层嵌套 .inline-drawer
+    // （用 getClientRects() 排除位于插件非激活标签页或 toggle-dependent 隐藏祖先内部的手风琴，避免升格出空白页签）
+    const scopeVisible = contentRoot.getClientRects().length > 0;
     const innerDrawers = [...contentRoot.querySelectorAll('.inline-drawer')].filter(d => {
         if (d === primaryDrawer || d.classList.contains('st-ws-sec-hidden')) return false;
         if (isIgnorableNode(d)) return false;
+        if (scopeVisible && d.getClientRects().length === 0) return false;
         const anc = d.parentElement?.closest('.inline-drawer');
         if (anc && anc !== primaryDrawer && contentRoot.contains(anc)) return false;
         return Boolean(d.querySelector(':scope > .inline-drawer-toggle')?.textContent?.trim());
@@ -330,6 +345,7 @@ function buildLevel3Tabs(scopeEl) {
     // 检查是否存在除手风琴外的“常规基础控件”
     const baseChildren = [...contentRoot.children].filter(child => {
         if (!(child instanceof HTMLElement) || isIgnorableNode(child)) return false;
+        if (scopeVisible && child.getClientRects().length === 0) return false;
         if (child.classList.contains('st-ws-sec-hidden')) return false;
         if (innerDrawers.includes(child)) return false;
         // 如果该子块仅包了一组 innerDrawers 且无其它文字控件，则不算基础区
@@ -707,6 +723,9 @@ function renderSubSidebar() {
 
 export function openWorkspace(moduleId, opts = {}) {
     if (!state.mounted) return;
+    if (moduleId !== 'worldinfo' && moduleId !== 'st-ui-settings' && !BUILTIN_DRAWER_IDS.has(moduleId)) {
+        return;
+    }
 
     if (state.activeModule === moduleId && !opts.forceOpen && !opts.bookName) {
         closeWorkspace();
