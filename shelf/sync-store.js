@@ -160,7 +160,7 @@ export function writeSyncedLastSession(session) {
 }
 
 export function notifySyncStoreChanged() {
-    for (const fn of listeners) {
+    for (const fn of [...listeners]) {
         try {
             fn();
         } catch {

@@ -11,17 +11,22 @@
 
 import { esc, getCtx } from '../shelf/util.js';
 
-const FALLBACK_VERSION = '0.5.1';
+const FALLBACK_VERSION = '0.5.2';
 const REPO_OWNER = 'sjuasie';
 const REPO_NAME = 'better-tavern-ui';
 const DEFAULT_BRANCH = 'master';
 const DEFAULT_REPO_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;
 const MODAL_ID = 'st-update-modal';
+const CHECK_CACHE_KEY = 'better-tavern-ui:update-check:v1';
+const AUTO_CHECK_COOLDOWN_MS = 6 * 60 * 60 * 1000; // 自动检测周期限制：6 小时内最多远端检测一次
+const ERROR_CHECK_COOLDOWN_MS = 15 * 60 * 1000; // 远端失败后的自动重试冷却：15 分钟
+const MANUAL_CHECK_COOLDOWN_MS = 15 * 1000; // 手动点击「检查更新」防连点冷却：15 秒
 
 const listeners = new Set();
 
 let localManifestPromise = null;
 let inflightCheck = null;
+let lastManualCheckAt = 0;
 let modalEl = null;
 let modalOpen = false;
 let updating = false;
@@ -50,12 +55,59 @@ function log(...args) {
 
 function notify() {
     const snap = getUpdateState();
-    for (const fn of listeners) {
+    for (const fn of [...listeners]) {
         try {
             fn(snap);
         } catch {
             /* 忽略 */
         }
+    }
+}
+
+function readCheckCache() {
+    try {
+        const raw = localStorage.getItem(CHECK_CACHE_KEY);
+        if (!raw) return null;
+        const data = JSON.parse(raw);
+        if (!data || typeof data !== 'object') return null;
+        const checkedAt = Number(data.checkedAt) || 0;
+        if (checkedAt <= 0) return null;
+        return {
+            status: String(data.status || 'idle'),
+            localVersion: String(data.localVersion || ''),
+            remoteVersion: String(data.remoteVersion || ''),
+            hasUpdate: Boolean(data.hasUpdate),
+            source: String(data.source || ''),
+            commitHash: String(data.commitHash || ''),
+            branch: String(data.branch || DEFAULT_BRANCH),
+            remoteUrl: String(data.remoteUrl || DEFAULT_REPO_URL),
+            error: String(data.error || ''),
+            checkedAt,
+        };
+    } catch {
+        return null;
+    }
+}
+
+function writeCheckCache(stateObj) {
+    try {
+        localStorage.setItem(
+            CHECK_CACHE_KEY,
+            JSON.stringify({
+                status: stateObj.status,
+                localVersion: stateObj.localVersion,
+                remoteVersion: stateObj.remoteVersion,
+                hasUpdate: stateObj.hasUpdate,
+                source: stateObj.source,
+                commitHash: stateObj.commitHash,
+                branch: stateObj.branch,
+                remoteUrl: stateObj.remoteUrl,
+                error: stateObj.error,
+                checkedAt: stateObj.checkedAt,
+            }),
+        );
+    } catch {
+        /* 忽略 */
     }
 }
 
@@ -222,30 +274,80 @@ async function fetchTextWithTimeout(url, timeoutMs = 4500) {
     }
 }
 
-async function fetchNativeExtensionVersionInfo() {
+async function fetchNativeExtensionVersionInfo(timeoutMs = 6000) {
     const ctx = getCtx();
     if (!ctx || typeof ctx.getRequestHeaders !== 'function') return null;
     const { externalId, isGlobal } = await resolveSelfExtension();
-    const res = await fetch('/api/extensions/version', {
-        method: 'POST',
-        headers: ctx.getRequestHeaders(),
-        body: JSON.stringify({ extensionName: externalId, global: isGlobal }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return {
-        currentBranchName: String(data?.currentBranchName ?? '').trim(),
-        currentCommitHash: String(data?.currentCommitHash ?? '').trim(),
-        isUpToDate: Boolean(data?.isUpToDate),
-        remoteUrl: String(data?.remoteUrl ?? '').trim(),
-    };
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? window.setTimeout(() => ctrl.abort(), timeoutMs) : 0;
+    try {
+        const res = await fetch('/api/extensions/version', {
+            method: 'POST',
+            headers: ctx.getRequestHeaders(),
+            body: JSON.stringify({ extensionName: externalId, global: isGlobal }),
+            signal: ctrl?.signal,
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        return {
+            currentBranchName: String(data?.currentBranchName ?? '').trim(),
+            currentCommitHash: String(data?.currentCommitHash ?? '').trim(),
+            isUpToDate: Boolean(data?.isUpToDate),
+            remoteUrl: String(data?.remoteUrl ?? '').trim(),
+        };
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 export async function checkForUpdate({ force = false } = {}) {
-    if (!force && updateState.checkedAt > 0 && updateState.status !== 'error') {
-        return getUpdateState();
-    }
     if (inflightCheck) return inflightCheck;
+
+    const now = Date.now();
+    if (force && lastManualCheckAt > 0 && now - lastManualCheckAt < MANUAL_CHECK_COOLDOWN_MS) {
+        return { ...getUpdateState(), throttled: true };
+    }
+
+    if (!force) {
+        const manifest = await getLocalManifest();
+        const localVer = manifest.version || FALLBACK_VERSION;
+        const cached =
+            updateState.checkedAt > 0
+                ? updateState
+                : readCheckCache();
+        if (cached && cached.checkedAt > 0) {
+            const age = now - cached.checkedAt;
+            const cooldown = cached.status === 'error' ? ERROR_CHECK_COOLDOWN_MS : AUTO_CHECK_COOLDOWN_MS;
+            if (age >= 0 && age < cooldown) {
+                const isCommitTag = cached.remoteVersion === '新提交';
+                const newer =
+                    cached.status === 'error'
+                        ? false
+                        : isCommitTag
+                          ? cached.localVersion === localVer && Boolean(cached.hasUpdate)
+                          : Boolean(cached.remoteVersion) && compareVersions(cached.remoteVersion, localVer) > 0;
+                const resolvedStatus =
+                    cached.status === 'error' ? 'error' : newer ? 'available' : 'latest';
+                updateState = {
+                    ...updateState,
+                    status: resolvedStatus,
+                    localVersion: localVer,
+                    remoteVersion: newer ? cached.remoteVersion : cached.remoteVersion || localVer,
+                    hasUpdate: newer,
+                    source: cached.source || updateState.source,
+                    commitHash: cached.commitHash || updateState.commitHash,
+                    branch: cached.branch || DEFAULT_BRANCH,
+                    remoteUrl: cached.remoteUrl || DEFAULT_REPO_URL,
+                    error: resolvedStatus === 'error' ? cached.error || '' : '',
+                    checkedAt: cached.checkedAt,
+                };
+                notify();
+                return getUpdateState();
+            }
+        }
+    } else {
+        lastManualCheckAt = now;
+    }
 
     inflightCheck = (async () => {
         const manifest = await getLocalManifest();
@@ -290,6 +392,7 @@ export async function checkForUpdate({ force = false } = {}) {
                     error: '',
                     checkedAt: Date.now(),
                 };
+                writeCheckCache(updateState);
                 if (newer) log(`发现新版本：v${localVer} → v${remoteVer} (${cand.source})`);
                 notify();
                 return getUpdateState();
@@ -300,7 +403,7 @@ export async function checkForUpdate({ force = false } = {}) {
 
         // 兜底：若浏览器无法直连 GitHub / CDN，回退至酒馆服务端 /api/extensions/version 检查 git 状态
         try {
-            const info = await fetchNativeExtensionVersionInfo();
+            const info = await fetchNativeExtensionVersionInfo(6000);
             if (info) {
                 const newer = !info.isUpToDate;
                 if (force && newer) dismissedForSession = false;
@@ -317,6 +420,7 @@ export async function checkForUpdate({ force = false } = {}) {
                     error: '',
                     checkedAt: Date.now(),
                 };
+                writeCheckCache(updateState);
                 notify();
                 return getUpdateState();
             }
@@ -332,6 +436,7 @@ export async function checkForUpdate({ force = false } = {}) {
             error: '无法连接更新源，请检查网络或稍后再试',
             checkedAt: Date.now(),
         };
+        writeCheckCache(updateState);
         notify();
         return getUpdateState();
     })().finally(() => {
@@ -483,11 +588,20 @@ export async function performExtensionUpdate() {
             ...updateState,
             status: 'latest',
             hasUpdate: false,
+            checkedAt: Date.now(),
         };
+        writeCheckCache(updateState);
         notify();
         return { isUpToDate: true, shortCommitHash: String(data?.shortCommitHash ?? '') };
     }
 
+    updateState = {
+        ...updateState,
+        status: 'latest',
+        hasUpdate: false,
+        checkedAt: Date.now(),
+    };
+    writeCheckCache(updateState);
     return {
         isUpToDate: false,
         shortCommitHash: String(data?.shortCommitHash ?? ''),
@@ -540,6 +654,13 @@ export async function reinstallExtension() {
         throw new Error(`重新安装失败：${await readErrorMessage(insRes)}`);
     }
 
+    updateState = {
+        ...updateState,
+        status: 'latest',
+        hasUpdate: false,
+        checkedAt: Date.now(),
+    };
+    writeCheckCache(updateState);
     return { remoteUrl, branch };
 }
 

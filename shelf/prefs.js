@@ -94,7 +94,7 @@ function extractOverrides(prefsObj) {
 }
 
 function notifyListeners(snapshot) {
-    for (const fn of listeners) {
+    for (const fn of [...listeners]) {
         try {
             fn(snapshot);
         } catch {

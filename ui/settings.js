@@ -80,18 +80,6 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
     const scope = p.skinScope === 'shell' || p.skinScope === 'read' || p.skinScope === 'both' ? p.skinScope : 'both';
     const skinDesc = SKIN_DESCRIPTIONS[p.skin] ?? SKIN_DESCRIPTIONS.theme;
     const skinTitle = p.skin === 'dusk' ? '暮色纸' : '文库纸';
-    const upd = getUpdateState();
-    const curVerLabel = `v${String(upd.localVersion || '0.4').replace(/^v/i, '')}`;
-    const updStatusText =
-        upd.status === 'checking'
-            ? '正在检查远端版本…'
-            : upd.hasUpdate
-              ? `发现新版本 ${upd.remoteVersion === '新提交' ? '（远端最新提交）' : `v${String(upd.remoteVersion).replace(/^v/i, '')}`}，可点击右侧按钮确认更新`
-              : upd.status === 'latest'
-                ? '当前已是最新版本'
-                : upd.status === 'error'
-                  ? upd.error || '检查更新失败，可稍后重试'
-                  : '每次启动时自动静默检查一次更新（需点击确认才会执行）';
 
     host.innerHTML = `
         <div class="st-set-page">
@@ -214,31 +202,7 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
                 </label>
             </section>
 
-            <section class="st-set-card">
-                <h3 class="st-set-card-h">版本与更新</h3>
-                <div class="st-set-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">
-                            BetterTavern UI · 当前 ${esc(curVerLabel)}
-                            ${upd.hasUpdate ? '<span class="st-set-badge-now">有新版本</span>' : ''}
-                        </span>
-                        <span class="st-set-row-s">${esc(updStatusText)}</span>
-                    </div>
-                    <div class="st-set-upd-acts">
-                        <button type="button" class="st-btn st-btn-ghost st-set-check-upd"${upd.status === 'checking' ? ' disabled' : ''}>
-                            <i class="fa-solid ${upd.status === 'checking' ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i>
-                            ${upd.status === 'checking' ? '检测中…' : '检查更新'}
-                        </button>
-                        ${
-                            upd.hasUpdate
-                                ? `<button type="button" class="st-btn st-btn-primary st-set-do-upd">
-                                       <i class="fa-solid fa-cloud-arrow-down"></i> 立即更新
-                                   </button>`
-                                : ''
-                        }
-                    </div>
-                </div>
-            </section>
+            <section class="st-set-card st-set-upd-card"></section>
 
             <div class="st-set-foot">
                 <button type="button" class="st-btn st-btn-ghost st-set-reset">恢复默认设置</button>
@@ -246,18 +210,71 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
             </div>
         </div>`;
 
+    const updCard = host.querySelector('.st-set-upd-card');
+    const renderUpdateCard = snap => {
+        if (!updCard || !updCard.isConnected) return;
+        const upd = snap || getUpdateState();
+        const curVerLabel = `v${String(upd.localVersion || '0.5.1').replace(/^v/i, '')}`;
+        const updStatusText =
+            upd.status === 'checking'
+                ? '正在检查远端版本…'
+                : upd.hasUpdate
+                  ? `发现新版本 ${upd.remoteVersion === '新提交' ? '（远端最新提交）' : `v${String(upd.remoteVersion).replace(/^v/i, '')}`}，可点击右侧按钮确认更新`
+                  : upd.status === 'latest'
+                    ? '当前已是最新版本（每 6 小时自动静默检查一次）'
+                    : upd.status === 'error'
+                      ? upd.error || '检查更新失败，可稍后重试'
+                      : '每 6 小时自动静默检查一次更新（需点击确认才会执行）';
+        updCard.innerHTML = `
+            <h3 class="st-set-card-h">版本与更新</h3>
+            <div class="st-set-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">
+                        BetterTavern UI · 当前 ${esc(curVerLabel)}
+                        ${upd.hasUpdate ? '<span class="st-set-badge-now">有新版本</span>' : ''}
+                    </span>
+                    <span class="st-set-row-s">${esc(updStatusText)}</span>
+                </div>
+                <div class="st-set-upd-acts">
+                    <button type="button" class="st-btn st-btn-ghost st-set-check-upd"${upd.status === 'checking' ? ' disabled' : ''}>
+                        <i class="fa-solid ${upd.status === 'checking' ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i>
+                        ${upd.status === 'checking' ? '检测中…' : '检查更新'}
+                    </button>
+                    ${
+                        upd.hasUpdate
+                            ? `<button type="button" class="st-btn st-btn-primary st-set-do-upd">
+                                   <i class="fa-solid fa-cloud-arrow-down"></i> 立即更新
+                               </button>`
+                            : ''
+                    }
+                </div>
+            </div>`;
+        updCard.querySelector('.st-set-check-upd')?.addEventListener('click', () => {
+            void checkForUpdate({ force: true }).then(res => {
+                if (res?.throttled) {
+                    globalThis.toastr?.info?.('刚刚已检查过更新，请稍后再试');
+                }
+            });
+        });
+        updCard.querySelector('.st-set-do-upd')?.addEventListener('click', () => {
+            openUpdateModal();
+        });
+    };
+
+    renderUpdateCard(getUpdateState());
+
     const rerender = () => renderSettingsPage(host, { onSkinChange });
     if (typeof host._btuUnsubUpdater === 'function') {
         host._btuUnsubUpdater();
         host._btuUnsubUpdater = null;
     }
-    host._btuUnsubUpdater = onUpdateStateChange(() => {
-        if (!host.isConnected || !host.querySelector('.st-set-page')) {
+    host._btuUnsubUpdater = onUpdateStateChange(snap => {
+        if (!host.isConnected || !updCard?.isConnected) {
             host._btuUnsubUpdater?.();
             host._btuUnsubUpdater = null;
             return;
         }
-        rerender();
+        renderUpdateCard(snap);
     });
     const commitSkin = () => {
         let called = false;
@@ -325,12 +342,6 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
     host.querySelector('.st-set-time')?.addEventListener('change', e => setPref('showTime', e.target.checked));
     host.querySelector('.st-set-wi-hide-bound')?.addEventListener('change', e => setPref('wiHideBound', e.target.checked));
     host.querySelector('.st-set-wi-group-pos')?.addEventListener('change', e => setPref('wiGroupByPos', e.target.checked));
-    host.querySelector('.st-set-check-upd')?.addEventListener('click', () => {
-        void checkForUpdate({ force: true });
-    });
-    host.querySelector('.st-set-do-upd')?.addEventListener('click', () => {
-        openUpdateModal();
-    });
     host.querySelector('.st-set-reset')?.addEventListener('click', () => {
         resetPrefs();
         commitSkin();

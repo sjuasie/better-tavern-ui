@@ -57,7 +57,7 @@ import {
     unmountUpdater,
 } from './ui/updater.js';
 
-const VERSION = '0.5.1';
+const VERSION = '0.5.2';
 const BUILD_ID = `${VERSION}+${Date.now().toString(36)}`;
 
 const CSS_FILES = [

@@ -1,4 +1,4 @@
-# 项目架构与维护指南（BetterTavern UI / `better-tavern-ui` v0.5.1）
+# 项目架构与维护指南（BetterTavern UI / `better-tavern-ui` v0.5.2）
 
 本文档面向后续迭代与维护，说明各模块边界、DOM/CSS 约定、状态存储、已验证工程红线以及**发版推送版本时的必检注意事项**。
 
@@ -102,6 +102,7 @@ better-tavern-ui/
 | `better-tavern-ui:stats:v1` | `shelf/stats.js` | 各角色高频累计游玩秒数（15s tick）、总字数、Char/User 字数与占比缓存 |
 | `better-tavern-ui:last-session:v1` | `shelf/stats.js` | `lastSession` 的本地快速镜像缓存 |
 | `better-tavern-ui:mob-read-hint:v2` | `ui/chrome.js` | 窄屏/手机端阅读页首次引导条是否已关闭 |
+| `better-tavern-ui:update-check:v1` | `ui/updater.js` | 自动更新检测周期缓存与冷却时间戳（每 6 小时最多远端自动检测 1 次，失败后 15 分钟冷却） |
 
 ---
 

@@ -63,7 +63,7 @@ function ensureEntry(avatar) {
 }
 
 function notify() {
-    for (const fn of listeners) {
+    for (const fn of [...listeners]) {
         try {
             fn();
         } catch {
