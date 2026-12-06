@@ -10,7 +10,7 @@
  *   - 安全删除角色卡弹窗：支持勾选连带删除全部聊天记录与绑定的世界书（附跨角色共用风险提醒）
  */
 
-import { esc, coverUrl, getCtx, isFav, relTime, getCharacterTags, getEmbeddedCharacterTags } from './util.js';
+import { esc, coverUrl, getCtx, isFav, relTime, getCharacterTags, getEmbeddedCharacterTags, syncModalOpenClass } from './util.js';
 import {
     getCharStats,
     formatWordCount,
@@ -1484,6 +1484,7 @@ export async function open(idx, { tab = 'chats' } = {}) {
 
     root.classList.add('is-open');
     root.setAttribute('aria-hidden', 'false');
+    syncModalOpenClass();
     renderHead();
     renderBody();
 
@@ -1516,6 +1517,7 @@ export function close() {
     renderDeleteOverlay();
     root.classList.remove('is-open');
     root.setAttribute('aria-hidden', 'true');
+    syncModalOpenClass();
     currentIdx = null;
 }
 
@@ -1879,6 +1881,7 @@ export function mount({
 export function unmount() {
     root?.remove();
     root = null;
+    syncModalOpenClass();
     refs = null;
     currentIdx = null;
     deletingChatFile = null;

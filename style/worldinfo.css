@@ -1236,7 +1236,9 @@ body.st-modern .st-wi-bcard {
     box-shadow: var(--sh-shadow-xs);
     cursor: pointer;
     box-sizing: border-box;
-    transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease, transform 120ms ease;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 138px;
+    transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
 }
 
 body.st-modern .st-wi-bcard:hover {
@@ -1447,6 +1449,7 @@ body.st-modern .st-wi-bcard.is-list-row {
     align-items: center;
     gap: 10px;
     padding: 9px 12px;
+    contain-intrinsic-size: auto 50px;
 }
 
 body.st-modern .st-wi-bcard.is-list-row:hover {
@@ -2009,7 +2012,9 @@ body.st-modern .st-wi-eitem {
     display: flex;
     flex-direction: column;
     gap: 5px;
-    transition: border-color 110ms ease, box-shadow 110ms ease, background-color 110ms ease;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 74px;
+    transition: border-color 110ms ease, background-color 110ms ease;
 }
 
 body.st-modern .st-wi-eitem:hover {

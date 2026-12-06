@@ -17,7 +17,7 @@
  *   - 已完成导入项不再参与冲突检测，导入完成后展示清晰的结果汇总与完成按钮。
  */
 
-import { esc, getCtx } from '../shelf/util.js';
+import { esc, getCtx, syncModalOpenClass } from '../shelf/util.js';
 
 const DROP_ID = 'st-drop-veil';
 const MODAL_ID = 'st-import-modal';
@@ -1544,12 +1544,14 @@ function openModal() {
     if (!modal) return;
     modal.classList.add('is-open');
     modal.setAttribute('aria-hidden', 'false');
+    syncModalOpenClass();
 }
 
 export function closeImporter() {
     if (!modal || importing) return;
     modal.classList.remove('is-open');
     modal.setAttribute('aria-hidden', 'true');
+    syncModalOpenClass();
     queue = [];
 }
 
@@ -1942,6 +1944,7 @@ export function unmountImporter() {
     window.removeEventListener('drop', onWindowDrop, true);
     dropVeil?.remove();
     modal?.remove();
+    syncModalOpenClass();
     dropVeil = null;
     modal = null;
     fileInput = null;

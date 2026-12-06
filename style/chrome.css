@@ -972,6 +972,11 @@ body.st-modern.st-read-edge-mode #st-read-right.is-collapsed {
     pointer-events: none;
 }
 
+/* 收起态同步将右侧面板移出布局流，防止社区插件通过 #top-settings-holder.getBoundingClientRect().bottom 误把竖排高度算成顶栏高度 */
+body.st-modern.st-read-edge-mode #st-read-right.is-collapsed:not(:has(.drawer-content.openDrawer)) .st-rr-panel {
+    display: none;
+}
+
 /* 窄屏/手机端展开第三方原生抽屉期间禁止右侧容器发生 transform/透明隐匿，避免其内固定定位抽屉一起消失 */
 body.st-modern.st-read-edge-mode #st-read-right.is-collapsed:has(.drawer-content.openDrawer) {
     transform: none !important;
@@ -1002,14 +1007,14 @@ body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left {
     transition: opacity 500ms ease, width 150ms ease, background-color 150ms ease, border-color 150ms ease;
 }
 
-/* 不可见扩展触控热区：视觉保持轻巧半透明，实际可点击范围扩大到约 50×110px，单手大拇指轻松点中 */
+/* 不可见扩展触控热区：视觉保持轻巧半透明，适度扩大触控范围同时避免吞掉下方独立悬浮球点击 */
 body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left::after {
     content: '';
     position: absolute;
-    top: -14px;
-    bottom: -22px;
+    top: -10px;
+    bottom: -10px;
     left: 0;
-    right: -22px;
+    right: -12px;
 }
 
 body.st-modern.st-read-edge-mode .st-edge-bar {
@@ -1107,7 +1112,32 @@ body.st-modern #st-read-hint .st-read-hint-ok {
 }
 
 /* ==================================================================
- * 三、扩展管理面板卡片（与竖向 flex 容器兼容）
+ * 三、社区工具悬浮按钮统一收纳（body.st-manage-floats，默认开启，设置可关闭）
+ *   - 互不重叠整齐停靠在阅读页左侧栏下方，不改写扩展原生内联坐标
+ *   - 首页书架、工作台打开、或窄屏/手机阅读页收起态同步隐藏；展开时可见
+ * ================================================================== */
+
+body.st-modern.st-manage-floats [data-btu-float-managed='1'] {
+    position: fixed !important;
+    left: var(--btu-float-x, 12px) !important;
+    top: var(--btu-float-y, 256px) !important;
+    right: auto !important;
+    bottom: auto !important;
+    transform: none !important;
+    z-index: 3008 !important;
+    transition: opacity 180ms ease, visibility 180ms ease, left 180ms ease, top 180ms ease !important;
+}
+
+body.st-modern.st-manage-floats.st-shelf-open [data-btu-float-managed='1'],
+body.st-modern.st-manage-floats.st-ws-open [data-btu-float-managed='1'],
+body.st-modern.st-manage-floats.st-read-edge-mode.st-read-edge-collapsed [data-btu-float-managed='1'] {
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+
+/* ==================================================================
+ * 四、扩展管理面板卡片（与竖向 flex 容器兼容）
  * ================================================================== */
 
 body.st-modern .st-modern-card {

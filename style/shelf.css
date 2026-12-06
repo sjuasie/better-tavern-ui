@@ -24,7 +24,11 @@ body.st-modern.st-shelf-open #st-shelf {
     display: flex;
 }
 
-body.st-modern.st-shelf-open #sheld,
+/* 首页展示期间将隐藏的 #sheld 彻底移出布局与合成树（退出聊天仍走 closeCurrentChat 沙箱清理红线） */
+body.st-modern.st-shelf-open #sheld {
+    display: none !important;
+}
+
 body.st-modern.st-shelf-open .welcomePanel,
 body.st-modern.st-shelf-open #chat {
     visibility: hidden !important;
@@ -1157,6 +1161,12 @@ body.st-modern #st-shelf .st-book-card {
     flex-direction: column;
     gap: 7px;
     min-width: 0;
+    padding: 3px;
+    margin: -3px;
+    box-sizing: border-box;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 240px;
+    overflow-clip-margin: 18px;
 }
 
 body.st-modern #st-shelf .st-book {
@@ -1168,9 +1178,8 @@ body.st-modern #st-shelf .st-book {
     border: 1px solid var(--sh-line);
     box-shadow: var(--sh-shadow-sm);
     cursor: pointer;
-    isolation: isolate;
     box-sizing: border-box;
-    transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+    transition: border-color 140ms ease, transform 140ms ease;
 }
 
 body.st-modern #st-shelf .st-book-card:hover .st-book {
@@ -1448,6 +1457,8 @@ body.st-modern #st-shelf .st-gcard {
     background: var(--sh-bg-card);
     cursor: pointer;
     box-sizing: border-box;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 114px;
 }
 
 body.st-modern #st-shelf .st-gcard:hover {
@@ -1556,6 +1567,8 @@ body.st-modern #st-shelf .st-row {
     border: 1px solid transparent;
     border-radius: var(--st-r-md);
     cursor: pointer;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 76px;
 }
 
 body.st-modern #st-shelf .st-row:hover {

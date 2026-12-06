@@ -159,24 +159,97 @@ export function collectShelfTags(characters, ctx = getCtx()) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 主题色阶合成 + 阅读页控件独立自定义 CSS 配色采集                      */
+/* 主题色阶合成 + 阅读页控件独立自定义 CSS 配色采集（零 DOM 探针 + Diff 写入） */
 /* ------------------------------------------------------------------ */
+
+let colorCanvasCtx = null;
+let paletteRafId = 0;
+let appliedVars = Object.create(null);
 
 function toRgba(colorStr) {
     const m = String(colorStr ?? '').match(/rgba?\(([^)]+)\)/i);
     if (!m) return null;
-    const parts = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+    const parts = m[1].split(/[,\s/]+/).filter(Boolean).map(p => {
+        if (p.endsWith('%')) return (Number.parseFloat(p) / 100) * 255;
+        return Number.parseFloat(p);
+    });
     if (parts.length < 3 || parts.some(n => Number.isNaN(n))) return null;
-    return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
+    const rawA = m[1].split(/[,\s/]+/).filter(Boolean)[3];
+    let a = 1;
+    if (rawA !== undefined) {
+        a = rawA.endsWith('%') ? Number.parseFloat(rawA) / 100 : Number.parseFloat(rawA);
+        if (!Number.isFinite(a)) a = 1;
+    }
+    return { r: Math.round(parts[0]), g: Math.round(parts[1]), b: Math.round(parts[2]), a };
 }
 
-function resolveColor(value) {
-    const probe = document.createElement('span');
-    probe.style.cssText = `position:fixed;left:-9999px;top:0;width:0;height:0;pointer-events:none;background-color:${value}`;
-    document.body.appendChild(probe);
-    const computed = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return toRgba(computed);
+function parseHexColor(str) {
+    const hex = str.slice(1);
+    if (hex.length === 3 || hex.length === 4) {
+        const r = Number.parseInt(hex[0] + hex[0], 16);
+        const g = Number.parseInt(hex[1] + hex[1], 16);
+        const b = Number.parseInt(hex[2] + hex[2], 16);
+        const a = hex.length === 4 ? Number.parseInt(hex[3] + hex[3], 16) / 255 : 1;
+        return Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b) ? null : { r, g, b, a };
+    }
+    if (hex.length === 6 || hex.length === 8) {
+        const r = Number.parseInt(hex.slice(0, 2), 16);
+        const g = Number.parseInt(hex.slice(2, 4), 16);
+        const b = Number.parseInt(hex.slice(4, 6), 16);
+        const a = hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) / 255 : 1;
+        return Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b) ? null : { r, g, b, a };
+    }
+    return null;
+}
+
+function resolveColorViaCanvas(expr) {
+    try {
+        if (!colorCanvasCtx) {
+            const cvs = document.createElement('canvas');
+            cvs.width = 1;
+            cvs.height = 1;
+            colorCanvasCtx = cvs.getContext('2d', { willReadFrequently: true });
+        }
+        if (!colorCanvasCtx) return null;
+        colorCanvasCtx.clearRect(0, 0, 1, 1);
+        colorCanvasCtx.fillStyle = 'rgba(0, 0, 0, 0)';
+        colorCanvasCtx.fillStyle = expr;
+        const normalized = String(colorCanvasCtx.fillStyle || '');
+        if (normalized.startsWith('#')) return parseHexColor(normalized);
+        if (normalized.startsWith('rgb')) return toRgba(normalized);
+        colorCanvasCtx.fillRect(0, 0, 1, 1);
+        const px = colorCanvasCtx.getImageData(0, 0, 1, 1).data;
+        return { r: px[0], g: px[1], b: px[2], a: px[3] / 255 };
+    } catch {
+        return null;
+    }
+}
+
+function parseCssColor(raw) {
+    const str = String(raw ?? '').trim();
+    if (!str) return null;
+    const low = str.toLowerCase();
+    if (low === 'transparent' || low === 'none' || low === 'initial' || low === 'unset' || low === 'inherit') {
+        return null;
+    }
+    if (low === 'white') return { r: 255, g: 255, b: 255, a: 1 };
+    if (low === 'black') return { r: 0, g: 0, b: 0, a: 1 };
+    if (str.startsWith('#')) return parseHexColor(str);
+    if (low.startsWith('rgb')) return toRgba(str);
+    return resolveColorViaCanvas(str);
+}
+
+function readVarColor(varName, bodyCs, rootCs, depth = 0) {
+    if (depth > 3) return null;
+    const raw = (bodyCs.getPropertyValue(varName) || rootCs.getPropertyValue(varName) || '').trim();
+    if (!raw) return null;
+    const varMatch = raw.match(/^var\(\s*(--[^,\s)]+)\s*(?:,\s*(.+))?\)$/);
+    if (varMatch) {
+        const inner = readVarColor(varMatch[1], bodyCs, rootCs, depth + 1);
+        if (inner) return inner;
+        return varMatch[2] ? parseCssColor(varMatch[2]) : null;
+    }
+    return parseCssColor(raw);
 }
 
 function sampleElementBg(selector) {
@@ -228,9 +301,9 @@ function luminance(c) {
     return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
 }
 
-function resolveFirstColor(candidates) {
-    for (const expr of candidates) {
-        const c = resolveColor(expr);
+function readFirstVarColor(varNames, bodyCs, rootCs) {
+    for (const name of varNames) {
+        const c = readVarColor(name, bodyCs, rootCs);
         if (c && c.a > 0.04) return c;
     }
     return null;
@@ -246,40 +319,88 @@ function pickContrastingAccent(candidates, bgRgb, fallback) {
 }
 
 /**
+ * 同步 body.st-skin-popup 与 data-popup-skin：
+ *   用单一顶层状态类替代 tokens.css 中 66 条巨型 :is(...) 与 8 条 body:has(...)，
+ *   让默认「跟随主题」与未开内置主题的阅读页实现 O(1) 样式短路，消除对第三方弹窗的样式重算拖累。
+ */
+export function syncPopupSkinState() {
+    const body = document.body;
+    if (!body) return;
+    const isShellView =
+        body.classList.contains('st-shelf-open') ||
+        body.classList.contains('st-ws-open') ||
+        body.classList.contains('st-modal-open');
+    const shSkin = body.dataset.shSkin || '';
+    const rdSkin = body.dataset.rdSkin || '';
+    const activePopupSkin = isShellView ? shSkin : rdSkin;
+
+    if (activePopupSkin) {
+        if (body.dataset.popupSkin !== activePopupSkin) body.dataset.popupSkin = activePopupSkin;
+        body.classList.add('st-skin-popup');
+    } else {
+        if ('popupSkin' in body.dataset) delete body.dataset.popupSkin;
+        body.classList.remove('st-skin-popup');
+    }
+}
+
+/** 同步详情弹窗 / 导入弹窗打开状态到 body.st-modal-open（替代 body:has(...)） */
+export function syncModalOpenClass() {
+    const body = document.body;
+    if (!body) return;
+    const open = Boolean(
+        document.getElementById('st-detail')?.classList.contains('is-open') ||
+            document.getElementById('st-import-modal')?.classList.contains('is-open'),
+    );
+    body.classList.toggle('st-modal-open', open);
+    syncPopupSkinState();
+}
+
+export function resetThemePaletteCache() {
+    if (paletteRafId) {
+        cancelAnimationFrame(paletteRafId);
+        paletteRafId = 0;
+    }
+    for (const k of Object.keys(appliedVars)) {
+        document.body?.style?.removeProperty(k);
+    }
+    appliedVars = Object.create(null);
+}
+
+/**
  * 1) 为首页/工作台合成跟随酒馆主题与社区自定义 CSS 的三层色阶（--sh-*，仅同步配色，不透传布局/圆角）；
- * 2) 独立采集酒馆当前主题 + 自定义 CSS（或内置阅读主题）的实时色彩写入 --rd-*，
- *    使阅读页左上/右下控件无论主页皮肤怎么设，颜色都严格与当前阅读舞台保持一致！
+ * 2) 独立采集酒馆当前主题 + 自定义 CSS（或内置阅读主题）的实时色彩写入 --rd-*；
+ * 3) 全程零 DOM 探针增删 + Diff 增量写入，避免切主题时触发几十次全树强制样式重算。
  */
 export function applyThemePalette() {
     try {
-        const hasBuiltinReadTheme = Boolean(document.body.dataset.rdSkin);
-        const bodyBg = toRgba(getComputedStyle(document.body).backgroundColor) ?? { r: 24, g: 24, b: 28, a: 1 };
-        let base = { r: bodyBg.r, g: bodyBg.g, b: bodyBg.b, a: 1 };
-        base = over(base, resolveColor('var(--SmartThemeChatTintColor)'));
-        base = over(base, resolveColor('var(--SmartThemeBlurTintColor)'));
+        const body = document.body;
+        const hasBuiltinReadTheme = Boolean(body.dataset.rdSkin);
+        const rootCs = getComputedStyle(document.documentElement);
+        const bodyCs = getComputedStyle(body);
 
-        // 优先采样社区主题常用背景令牌（如 底部栏 --ui-bg-primary / 泉此方 --izumi-bg / 仿ds --ds-bg-color）
-        const communityBg = resolveFirstColor([
-            'var(--ui-bg-primary)',
-            'var(--izumi-surface)',
-            'var(--izumi-bg)',
-            'var(--ds-bg-primary)',
-        ]);
-        const communityFg = resolveFirstColor([
-            'var(--ui-text-primary)',
-            'var(--izumi-ink)',
-            'var(--ds-text-primary)',
-        ]);
+        const bodyBg = toRgba(bodyCs.backgroundColor) ?? { r: 24, g: 24, b: 28, a: 1 };
+        let base = { r: bodyBg.r, g: bodyBg.g, b: bodyBg.b, a: 1 };
+        base = over(base, readVarColor('--SmartThemeChatTintColor', bodyCs, rootCs));
+        base = over(base, readVarColor('--SmartThemeBlurTintColor', bodyCs, rootCs));
+
+        // 优先采样社区主题常用背景令牌（如 底部栏 --ui-bg-primary / 泉此方 --izumi-bg / 仿ds --ds-bg-primary）
+        const communityBg = readFirstVarColor(
+            ['--ui-bg-primary', '--izumi-surface', '--izumi-bg', '--ds-bg-primary'],
+            bodyCs,
+            rootCs,
+        );
+        const communityFg = readFirstVarColor(['--ui-text-primary', '--izumi-ink', '--ds-text-primary'], bodyCs, rootCs);
 
         // 采样实际阅读区背景与文字（若开启了内置阅读主题，则 --rd-* 采内置阅读色，而不污染“仅阅读页”时的首页 --sh-*）
         const customChatBg = sampleElementBg('#chat') || sampleElementBg('#sheld');
         const customFormBg = sampleElementBg('#send_form') || sampleElementBg('#form_sheld');
         const customBorder =
             sampleElementColor('#send_form', 'borderColor') ||
-            resolveFirstColor(['var(--ui-border-color)', 'var(--izumi-border)', 'var(--SmartThemeBorderColor)']);
+            readFirstVarColor(['--ui-border-color', '--izumi-border', '--SmartThemeBorderColor'], bodyCs, rootCs);
+        const smartBodyFg = readVarColor('--SmartThemeBodyColor', bodyCs, rootCs);
         const customFg =
             sampleElementColor('#chat', 'color') ||
-            resolveColor('var(--SmartThemeBodyColor)') ||
+            smartBodyFg ||
             communityFg || { r: 238, g: 238, b: 242, a: 1 };
 
         let readBase = { ...base };
@@ -300,21 +421,24 @@ export function applyThemePalette() {
         const shellFgRaw =
             (!hasBuiltinReadTheme ? customFg : null) ||
             communityFg ||
-            resolveColor('var(--SmartThemeBodyColor)') || { r: 238, g: 238, b: 242, a: 1 };
+            smartBodyFg || { r: 238, g: 238, b: 242, a: 1 };
 
+        const quote = readVarColor('--SmartThemeQuoteColor', bodyCs, rootCs);
         const accentCandidates = [
-            resolveColor('var(--ui-accent-primary)'),
-            resolveColor('var(--izumi-toolbar-active-ink)'),
-            resolveColor('var(--izumi-accent)'),
-            resolveColor('var(--ds-primary-color)'),
-            resolveColor('var(--SmartThemeQuoteColor)'),
-            resolveColor('var(--SmartThemeUnderlineColor)'),
+            readVarColor('--ui-accent-primary', bodyCs, rootCs),
+            readVarColor('--izumi-toolbar-active-ink', bodyCs, rootCs),
+            readVarColor('--izumi-accent', bodyCs, rootCs),
+            readVarColor('--ds-primary-color', bodyCs, rootCs),
+            quote,
+            readVarColor('--SmartThemeUnderlineColor', bodyCs, rootCs),
         ];
-        const quote = resolveColor('var(--SmartThemeQuoteColor)');
 
         const isDark = luminance(base) < 0.44;
         const readIsDark = luminance(readSurfaceRgb) < 0.45;
-        document.body.dataset.stThemeTone = isDark ? 'dark' : 'light';
+        const nextTone = isDark ? 'dark' : 'light';
+        if (body.dataset.stThemeTone !== nextTone) {
+            body.dataset.stThemeTone = nextTone;
+        }
 
         // 保证文字与背景始终具备充足对比度
         const safeFg =
@@ -353,7 +477,11 @@ export function applyThemePalette() {
             : readIsDark
               ? 'rgba(255, 255, 255, 0.12)'
               : 'rgba(15, 23, 42, 0.12)';
-        const rdAccent = pickContrastingAccent([resolveColor('var(--ril-navy)'), ...accentCandidates, quote], rdSurface, accent);
+        const rdAccent = pickContrastingAccent(
+            [readVarColor('--ril-navy', bodyCs, rootCs), ...accentCandidates, quote],
+            rdSurface,
+            accent,
+        );
 
         const vars = {
             /* 首页与工作台色板 */
@@ -402,10 +530,22 @@ export function applyThemePalette() {
                 : '0 4px 14px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9)',
         };
 
+        // 增量 Diff 写入：仅对实际变更的键写入 style，避免无效触发全树 CSS 变量继承失效
         for (const [k, v] of Object.entries(vars)) {
-            document.body.style.setProperty(k, v);
+            if (appliedVars[k] === v) continue;
+            appliedVars[k] = v;
+            body.style.setProperty(k, v);
         }
     } catch {
         /* 保持 tokens.css 兜底值 */
     }
+}
+
+/** 将同一帧内多次主题色重算合并为 1 次 rAF 执行 */
+export function scheduleThemePalette() {
+    if (paletteRafId) return;
+    paletteRafId = requestAnimationFrame(() => {
+        paletteRafId = 0;
+        applyThemePalette();
+    });
 }

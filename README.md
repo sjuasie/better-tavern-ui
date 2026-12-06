@@ -1,6 +1,6 @@
 # BetterTavern UI
 
-> **v0.5.2** · 面向 SillyTavern（及 TauriTavern）的现代书架与沉浸式阅读界面插件  
+> **v0.5.3** · 面向 SillyTavern（及 TauriTavern）的现代书架与沉浸式阅读界面插件  
 > 在不改动酒馆原生功能的前提下优化前端交互 · 致力于兼容社区自定义 CSS、酒馆助手（JS-Slash-Runner）及各类酒馆扩展生态
 
 **BetterTavern UI** 为 SillyTavern 打造了一套更清晰的「书架首页 + 沉浸阅读页」交互界面：打开酒馆先进入清爽直观的角色卡书架，点开角色卡即可无缝切入熟悉的原生聊天舞台，兼顾高效的日常整理与原汁原味的阅读排版。
@@ -90,6 +90,7 @@
 如需二次开发、了解内部模块设计或接入新的内置阅读页 CSS 预设，请参阅 `docs/` 目录下的维护文档：
 
 - [项目架构与维护指南](docs/ARCHITECTURE.md)
+- [社区生态兼容方案与性能优化红线](docs/COMPATIBILITY_INVARIANTS.md)
 - [SillyTavern 仓库接口速查](docs/SILLYTAVERN_GUIDE.md)
 - [TauriTavern 适配与精简仓库索引](docs/TAURITAVERN_GUIDE.md)
 - [主题架构与新增内置自定义 CSS 指南](docs/CUSTOM_CSS_THEMES.md)

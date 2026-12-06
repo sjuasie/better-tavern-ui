@@ -2951,7 +2951,7 @@ function bindColumnResizer(resizer, { cssVar, prefKey, min, max, getAnchorLeft }
     if (!resizer) return;
     const apply = w => {
         const clamped = Math.max(min, Math.min(max, Math.round(w)));
-        document.body.style.setProperty(cssVar, `${clamped}px`);
+        if (state.els?.studio) state.els.studio.style.setProperty(cssVar, `${clamped}px`);
         return clamped;
     };
 
@@ -4092,18 +4092,37 @@ export async function mountWorldInfoView(
         if (state.groupModalOpen) renderGroupAssignModal();
     });
 
+    let lastWiSort = prefs.wiSort;
+    let lastWiGroupByPos = Boolean(prefs.wiGroupByPos);
     state.unsubPrefs = onPrefsChange(p => {
         if (!state.els) return;
-        state.bookView = p.wiBookView === 'list' ? 'list' : 'grid';
-        state.hideBound = Boolean(p.wiHideBound);
-        state.bookSort = p.wiBookSort || 'active';
+        const nextBookView = p.wiBookView === 'list' ? 'list' : 'grid';
+        const nextHideBound = Boolean(p.wiHideBound);
+        const nextBookSort = p.wiBookSort || 'active';
+        const nextWiSort = p.wiSort;
+        const nextWiGroupByPos = Boolean(p.wiGroupByPos);
+
         if (Number.isFinite(p.wiBooksWidth)) {
-            document.body.style.setProperty('--st-wi-books-w', `${p.wiBooksWidth}px`);
+            state.els.studio.style.setProperty('--st-wi-books-w', `${p.wiBooksWidth}px`);
         }
         if (Number.isFinite(p.wiEntriesWidth)) {
-            document.body.style.setProperty('--st-wi-entries-w', `${p.wiEntriesWidth}px`);
+            state.els.studio.style.setProperty('--st-wi-entries-w', `${p.wiEntriesWidth}px`);
         }
-        renderAll();
+
+        const needRender =
+            nextBookView !== state.bookView ||
+            nextHideBound !== state.hideBound ||
+            nextBookSort !== state.bookSort ||
+            nextWiSort !== lastWiSort ||
+            nextWiGroupByPos !== lastWiGroupByPos;
+
+        state.bookView = nextBookView;
+        state.hideBound = nextHideBound;
+        state.bookSort = nextBookSort;
+        lastWiSort = nextWiSort;
+        lastWiGroupByPos = nextWiGroupByPos;
+
+        if (needRender) renderAll();
     });
 
     await syncBookList();

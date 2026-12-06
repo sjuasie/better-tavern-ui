@@ -1,6 +1,9 @@
-# 项目架构与维护指南（BetterTavern UI / `better-tavern-ui` v0.5.2）
+# 项目架构与维护指南（BetterTavern UI / `better-tavern-ui` v0.5.3）
 
 本文档面向后续迭代与维护，说明各模块边界、DOM/CSS 约定、状态存储、已验证工程红线以及**发版推送版本时的必检注意事项**。
+
+> [!IMPORTANT]
+> 在开展任何**性能优化、CSS 精简或事件重构**前，请务必先阅读专项文档 **[社区生态兼容方案与性能优化红线](COMPATIBILITY_INVARIANTS.md)**，避免为了局部提速误伤社区插件、自定义 CSS 与双端兼容契约。
 
 ---
 
@@ -19,12 +22,13 @@ better-tavern-ui/
 │   └── detail.js          # 居中角色卡详情与全功能管理弹窗：存档分支与单条聊天记录原生删除（deleteCharacterChat + 毫秒时间戳格式化）、标签增删新建、主/附/聊天世界书绑定、Persona、原生操作与分项可选安全删除
 ├── ui/                    # 外壳与通用工作台模块
 │   ├── chrome.js          # 双层外壳：首页导航栏（桌面左栏/手机底栏，TT 环境下附带「同步面板」「刷新前端」快捷入口）、阅读页磁吸条、PC 窄屏与手机端统一的同步贴边收起逻辑；仅拦截 9 个原生核心模块，第三方顶栏插件原生放行并支持切页/返回键自动收起原生抽屉（closeThirdPartyNativeDrawers）
+│   ├── floats.js          # 社区工具悬浮按钮收纳管理（默认开启，设置可关闭）：仅通过 data-btu-float-managed 与 --btu-float-x/y 无损排版，互不重叠停靠于阅读页左侧栏下方，首页/工作台及窄屏收起态同步隐藏，展开时可见
 │   ├── workspace.js       # 统一三级反手风琴工作台：仅托管 BUILTIN_DRAWER_IDS 9 个酒馆核心模块与界面设置，buildLevel3Tabs 以 getClientRects() 过滤隐藏祖先内手风琴，兼容 TauriTavern 抽屉状态机、Panel Runtime 休眠解挂与内置应用助手（#tt-assistant）
 │   ├── worldinfo.js       # 现代两层世界书工作室：第一层为书库（网格/列表双视图、角色卡头像与主/附绑定展示、隐藏角色绑定过滤、顶部多选条与拖拽悬浮垃圾桶）与跨设备同步分组管理；第二层为左侧条目目录（含批量操作）+ 右侧宽敞无限展开编辑区；通过原生 #world_info Select2 同步全局激活
 │   ├── importer.js        # 导入中心：资源管理器多选 + 多行 URL 批量导入 + 全局拖拽（屏蔽站内拖拽）；自动识别角色卡 / 世界书 / 预设 / 正则 / 快速回复 / UI 主题（UI 主题走原生 #ui_preset_import_file 且同名强阻断拒绝导入）
 │   ├── settings.js        # 插件「界面设置」页：4 套外观皮肤、文库纸/暮色纸三档作用域开关、按需挂载/清理 style/themes/*.css、书架与世界书默认项、版本与手动检查更新卡片
 │   └── updater.js         # 轻量版本检测与一键更新：启动单次静默检测（raw.githubusercontent.com -> jsDelivr -> /api/extensions/version）、更新确认弹窗（#st-update-modal）、复用酒馆原生 POST /api/extensions/update 与失败重装兜底
-└── style/                 # 全部样式严格限定在 body.st-modern（及 html:has(body.st-modern)）作用域下
+└── style/                 # 全部样式严格限定在 body.st-modern（及 html.st-modern-root）作用域下
     ├── tokens.css         # 令牌系统（--sh-* / --rd-*）、严格三级文字字号（15/13/11.5px）与三级控件高度（26/32/36px，顶栏 50px）、light/paper/dusk 皮肤变量重映射及 body 级原生弹窗/Select2 下拉层防漏黑覆盖、html transform/height 修复
     ├── chrome.css         # #st-rail、#st-read-left / #st-read-right、5-ID 社区自定义 CSS 顶边栏硬隔离层（ST/TT FontAwesome 双端图标还原）、第三方顶栏原生抽屉防裁切 fixed 定位与窄屏防折叠、扩大触控热区的半透明贴边耳标与引导条
     ├── shelf.css          # #st-shelf 顶栏、侧栏、三视图卡片、更新提示胶囊与 #st-update-modal 弹窗、多选栏/悬浮删除区与 960px/768px 响应式布局
@@ -60,7 +64,7 @@ better-tavern-ui/
 
 ## 3. 核心设计红线（维护时务必遵守）
 
-1. **绝不写裸全局 CSS 选择器**：除 `html:has(body.st-modern)` 这一条修复规则外，所有样式（含 `style/themes/*.css`）必须以 `body.st-modern` 为前缀，且保证 `onDisable()` 移除 `body.st-modern`、`<link data-st-modern-ui>` 与 `<link data-st-modern-theme>` 后页面 100% 还原原生酒馆。
+1. **绝不写裸全局 CSS 选择器**：除 `html.st-modern-root` 这一条修复规则外，所有样式（含 `style/themes/*.css`）必须以 `body.st-modern` 为前缀，且保证 `onDisable()` 移除 `html.st-modern-root`、`body.st-modern`、`<link data-st-modern-ui>` 与 `<link data-st-modern-theme>` 后页面 100% 还原原生酒馆。
 2. **绝不往 `#chat` 内部插入持久 DOM**：酒馆的消息流渲染、编辑、Swipe 与第三方扩展脚本（如酒馆助手）高度依赖 `#chat > .mes` 的干净结构。
 3. **托管 `#top-settings-holder` 的容器禁止设置 `opacity < 1` / `transform` / `filter`**：`#top-settings-holder` 通过 DOM 搬迁在 `#st-rail .st-rail-drawers` 与 `#st-read-right .st-rr-drawers` 间复用，卸载时必须还原到 `holderHomeParent`。`style/chrome.css` 中对 `#top-settings-holder` 使用 **5-ID 选择器 + `!important`** 锁死几何与显隐，对抗「底部栏」「泉此方」「仿 DS」等高权重社区 CSS。
 4. **退出阅读页返回首页的顺序不可颠倒**（`shelf/shelf.js` `openShelf()`）：
@@ -68,7 +72,7 @@ better-tavern-ui/
 5. **双令牌与作用域严格隔离（`--sh-*` vs `--rd-*`）**：
    - `data-sh-skin`（`"" | "light" | "paper" | "dusk"`）控制非阅读页外壳、工作台及由其唤起的 `<body>` 级酒馆原生弹窗 / Select2 下拉层。
    - `data-rd-skin`（`"" | "paper" | "dusk"`）仅在「文库纸 / 暮色纸」选择「仅阅读页」或「全部影响」时激活并按需加载 `style/themes/<id>.css`；`--rd-*` 控件色在内置阅读主题中声明在子容器 `:is(#st-read-left, #st-read-right, #st-read-hint)` 上以压过 `body` 内联采样值。
-6. **保留 `html:has(body.st-modern)` 修复规则**（`style/tokens.css`）：解除酒馆原生 `html { -webkit-transform: translateZ(0) }` 导致的 ≤1000px 视口 `fixed` 面板塌陷。
+6. **保留 `html.st-modern-root` 修复规则**（`style/tokens.css` + `index.js`）：解除酒馆原生 `html { -webkit-transform: translateZ(0) }` 导致的 ≤1000px 视口 `fixed` 面板塌陷，同时避免根级 `html:has(...)` 触发全页样式失效。
 7. **FontAwesome 双端兼容红线（ST vs TT 重要差异）**：
    - 在 `workspace.css` 重置托管面板字体时必须排除 `:not([class*='fa-'])`。
    - **TauriTavern** 内置 FA 6.7+（使用 `--fa` 变量渲染字形），而 **SillyTavern** 内置经典 FA 6.4/6.5（直接写 `.fa-xxx::before { content: "\f..." }`，**不定义 `--fa`**）。**严禁**在通用 `.drawer-icon::before` 上写 `content: var(--fa) !important`（会导致 ST 顶栏图标全部透明消失）；仅对常被仿 DS 主题劫持的 `#leftNavDrawerIcon.fa-sliders` 与 `#rightNavDrawerIcon.fa-address-card` 使用带静态兜底的 `content: var(--fa, '\f1de') !important` / `content: var(--fa, '\f2bb') !important`。
@@ -79,8 +83,10 @@ better-tavern-ui/
 10. **TauriTavern 寄宿抽屉与休眠兼容红线**（详见 `docs/TAURITAVERN_GUIDE.md`）：
     - 托管原生 `.drawer-content` 期间必须保留 `.pinnedOpen` 与 `clip-path: none !important; translate: none !important; z-index: auto !important;`，并在 `.st-ws-main` / `.st-ws-stage` 保持 `isolation: isolate`。
     - 搬迁或读取可能被 Panel Runtime 休眠的面板（如 `#WorldInfo`、`#user-settings-block`）前，必须先保持 `isConnected === true` 再调用 `setVisible(slotId, true) + reconcile()`。
-11. **第三方社区顶栏插件原生放行与隐藏祖先过滤红线**：
-    - `interceptDrawerClick`、`syncRailHighlight` 与 `openWorkspace` **严禁接管** `BUILTIN_DRAWER_IDS` 9 个原生核心模块之外的顶栏节点：弹窗类插件没有 `.drawer-content`，抽屉类插件常自带内部页签与点击钩子，一律原样放行其事件与 DOM，仅在 `chrome.css` 中对展开态 `.drawer-content:not(.closedDrawer)` 施加 `position: fixed` 视口定位防裁切（严禁覆写其 `display` / `overflow` / `height` / 配色）。
+11. **第三方社区顶栏插件原生放行、悬浮窗收纳与隐藏祖先过滤红线**（完整细则与性能优化避坑见 [COMPATIBILITY_INVARIANTS.md](COMPATIBILITY_INVARIANTS.md)）：
+    - `interceptDrawerClick`、`syncRailHighlight` 与 `openWorkspace` **严禁接管** `BUILTIN_DRAWER_IDS` 9 个原生核心模块之外的顶栏节点，也严禁在 `#st-rail` / `#st-read-right` / `.st-rail-drawers` 上添加 `contain` / `content-visibility` / `transform` 以免裁切第三方 `position: fixed` 原生抽屉。
+    - 窄屏收起态必须保持 `#st-read-right.is-collapsed .st-rr-panel { display: none; }` 并在点击托管悬浮球时同步收起，防止社区插件读取 `#top-settings-holder.getBoundingClientRect().bottom` 导致弹窗塌陷到下半屏。
+    - `ui/floats.js` 仅用 `data-btu-float-managed` + `--btu-float-x/y` 无损排版，严禁改写插件内联坐标或用 `id.startsWith('st-')` 过滤自身节点。
     - `buildLevel3Tabs` 扫描扩展面板内的 `.inline-drawer` 时必须用 `getClientRects().length === 0` 排除位于非激活标签页或条件隐藏祖先内的手风琴（`getComputedStyle(child).display` 在父级为 `display: none` 时仍会返回 `'block'`，切勿单靠它判断可见性）。
 
 ---

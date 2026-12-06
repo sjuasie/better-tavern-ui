@@ -6,7 +6,7 @@
  */
 
 import { getPrefs, setPref, resetPrefs } from '../shelf/prefs.js';
-import { esc } from '../shelf/util.js';
+import { esc, syncPopupSkinState } from '../shelf/util.js';
 import { getUpdateState, onUpdateStateChange, checkForUpdate, openUpdateModal } from './updater.js';
 
 const THEME_BUST = Date.now().toString(36);
@@ -28,8 +28,9 @@ function syncBuiltinThemeLink(rdSkin, onThemeReady) {
     }
 
     if (existing && existing.dataset.stModernTheme === rdSkin) {
-        // 确保内置阅读主题永远晚于酒馆 #custom-style，避免切主题后优先级被压制
-        if (existing !== document.head.lastElementChild) {
+        // 仅当酒馆 #custom-style 实际排在内置主题之后时才移动位置，避免重复触发样式表重解析
+        const customStyle = document.getElementById('custom-style');
+        if (customStyle && existing.compareDocumentPosition(customStyle) & Node.DOCUMENT_POSITION_FOLLOWING) {
             document.head.appendChild(existing);
         }
         onThemeReady?.();
@@ -52,6 +53,8 @@ export function removeBuiltinThemeStyles() {
     }
     delete document.body.dataset.shSkin;
     delete document.body.dataset.rdSkin;
+    delete document.body.dataset.popupSkin;
+    document.body.classList.remove('st-skin-popup');
 }
 
 export function applySkin({ onThemeReady } = {}) {
@@ -67,8 +70,9 @@ export function applySkin({ onThemeReady } = {}) {
               : '';
     const rdSkin = isDual && (scope === 'read' || scope === 'both') ? skin : '';
 
-    document.body.dataset.shSkin = shSkin;
-    document.body.dataset.rdSkin = rdSkin;
+    if (document.body.dataset.shSkin !== shSkin) document.body.dataset.shSkin = shSkin;
+    if (document.body.dataset.rdSkin !== rdSkin) document.body.dataset.rdSkin = rdSkin;
+    syncPopupSkinState();
     syncBuiltinThemeLink(rdSkin, onThemeReady);
 }
 
@@ -199,6 +203,14 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
                 <label class="st-set-check">
                     <input type="checkbox" class="st-set-wi-group-pos"${p.wiGroupByPos ? ' checked' : ''}>
                     <span>条目目录按注入位置与深度自动分组</span>
+                </label>
+            </section>
+
+            <section class="st-set-card">
+                <h3 class="st-set-card-h">阅读页与社区扩展兼容</h3>
+                <label class="st-set-check">
+                    <input type="checkbox" class="st-set-manage-floats"${p.manageFloatingWidgets !== false ? ' checked' : ''}>
+                    <span>自动收纳管理社区工具悬浮按钮（互不重叠，首页隐藏、窄屏阅读页随左侧耳标同步显隐；如已用其他悬浮窗管理插件可关闭）</span>
                 </label>
             </section>
 
@@ -342,6 +354,7 @@ export function renderSettingsPage(host, { onSkinChange } = {}) {
     host.querySelector('.st-set-time')?.addEventListener('change', e => setPref('showTime', e.target.checked));
     host.querySelector('.st-set-wi-hide-bound')?.addEventListener('change', e => setPref('wiHideBound', e.target.checked));
     host.querySelector('.st-set-wi-group-pos')?.addEventListener('change', e => setPref('wiGroupByPos', e.target.checked));
+    host.querySelector('.st-set-manage-floats')?.addEventListener('change', e => setPref('manageFloatingWidgets', e.target.checked));
     host.querySelector('.st-set-reset')?.addEventListener('click', () => {
         resetPrefs();
         commitSkin();

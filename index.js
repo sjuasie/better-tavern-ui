@@ -23,10 +23,10 @@ import {
     handleShelfBack,
 } from './shelf/shelf.js';
 import * as detail from './shelf/detail.js';
-import { applyThemePalette, isTauriTavern } from './shelf/util.js';
+import { applyThemePalette, scheduleThemePalette, resetThemePaletteCache, isTauriTavern } from './shelf/util.js';
 import { getPrefs, hydratePrefsFromSyncStore } from './shelf/prefs.js';
 import { notifySyncStoreChanged } from './shelf/sync-store.js';
-import { startPlayTracker, stopPlayTracker, snapshotActiveChat } from './shelf/stats.js';
+import { startPlayTracker, stopPlayTracker, scheduleSnapshotActiveChat } from './shelf/stats.js';
 import {
     mountChrome,
     unmountChrome,
@@ -57,7 +57,7 @@ import {
     unmountUpdater,
 } from './ui/updater.js';
 
-const VERSION = '0.5.2';
+const VERSION = '0.5.3';
 const BUILD_ID = `${VERSION}+${Date.now().toString(36)}`;
 
 const CSS_FILES = [
@@ -453,7 +453,7 @@ function bindEvents(ctx) {
 
     const onChatChanged = () => {
         if (!isShelfOpen()) {
-            snapshotActiveChat();
+            scheduleSnapshotActiveChat();
             window.setTimeout(redirectStrandedWelcomePage, 160);
         }
         scheduleRefresh();
@@ -467,11 +467,11 @@ function bindEvents(ctx) {
         hydratePrefsFromSyncStore();
         applySkin({
             onThemeReady: () => {
-                applyThemePalette();
+                scheduleThemePalette();
                 syncReadingAnchors();
             },
         });
-        applyThemePalette();
+        scheduleThemePalette();
         scheduleRefresh();
         notifySyncStoreChanged();
         void refreshWorldInfoView();
@@ -488,7 +488,7 @@ function bindEvents(ctx) {
     }
 
     const onStatsEvent = () => {
-        if (!isShelfOpen()) snapshotActiveChat();
+        if (!isShelfOpen()) scheduleSnapshotActiveChat();
     };
     for (const key of STATS_EVENTS) {
         const name = et[key];
@@ -501,11 +501,11 @@ function bindEvents(ctx) {
         hydratePrefsFromSyncStore();
         applySkin({
             onThemeReady: () => {
-                applyThemePalette();
+                scheduleThemePalette();
                 syncReadingAnchors();
             },
         });
-        applyThemePalette();
+        scheduleThemePalette();
         syncReadingAnchors();
         scheduleRefresh();
         notifySyncStoreChanged();
@@ -547,7 +547,7 @@ function unbindEvents() {
 function waitForCharacters(tries = 28) {
     const ctx = getCtx();
     if (ctx?.characters?.length) {
-        applyThemePalette();
+        scheduleThemePalette();
         refreshShelf();
         return;
     }
@@ -596,11 +596,11 @@ function mountExtensionCard() {
             await injectStyles();
             applySkin({
                 onThemeReady: () => {
-                    applyThemePalette();
+                    scheduleThemePalette();
                     syncReadingAnchors();
                 },
             });
-            applyThemePalette();
+            scheduleThemePalette();
             syncReadingAnchors();
             log('样式已重载');
         });
@@ -628,11 +628,12 @@ async function bootstrap() {
         // 同步遮罩首帧，与 7 份样式表并行拉取同步进行，消除样式加载期间原生第 0 页闪露
         mountBootVeil();
         await injectStyles();
+        document.documentElement.classList.add('st-modern-root');
         document.body.classList.add('st-modern', 'st-shelf-open');
         hydratePrefsFromSyncStore();
         applySkin({
             onThemeReady: () => {
-                applyThemePalette();
+                scheduleThemePalette();
                 syncReadingAnchors();
             },
         });
@@ -643,7 +644,7 @@ async function bootstrap() {
         mountWorkspace({
             onStateChange: modId => syncRailHighlight(modId),
             onSkinChange: () => {
-                applyThemePalette();
+                scheduleThemePalette();
                 syncReadingAnchors();
                 refreshShelf();
             },
@@ -676,11 +677,11 @@ async function bootstrap() {
             onSkinCycle: () => {
                 applySkin({
                     onThemeReady: () => {
-                        applyThemePalette();
+                        scheduleThemePalette();
                         syncReadingAnchors();
                     },
                 });
-                applyThemePalette();
+                scheduleThemePalette();
                 syncReadingAnchors();
             },
             onOpenWorldInfo: bookName => openWorkspace('worldinfo', { forceOpen: true, bookName }),
@@ -707,7 +708,8 @@ async function bootstrap() {
         removeBootVeil();
         uninstallBackNavigation();
         uninstallWelcomeGuard();
-        document.body.classList.remove('st-modern', 'st-shelf-open', 'st-ws-open');
+        document.documentElement.classList.remove('st-modern-root');
+        document.body.classList.remove('st-modern', 'st-shelf-open', 'st-ws-open', 'st-modal-open', 'st-skin-popup');
         state.booted = false;
     }
 }
@@ -724,8 +726,10 @@ function unmount() {
     destroyShelf();
     unmountWorkspace();
     unmountChrome();
-    document.body.classList.remove('st-modern', 'st-shelf-open', 'st-ws-open', 'st-read-compact');
+    document.documentElement.classList.remove('st-modern-root');
+    document.body.classList.remove('st-modern', 'st-shelf-open', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup');
     removeBuiltinThemeStyles();
+    resetThemePaletteCache();
     delete document.body.dataset.stThemeTone;
     document.querySelector('.st-modern-card')?.remove();
     removeStyles();
@@ -766,11 +770,11 @@ const api = {
         await injectStyles();
         applySkin({
             onThemeReady: () => {
-                applyThemePalette();
+                scheduleThemePalette();
                 syncReadingAnchors();
             },
         });
-        applyThemePalette();
+        scheduleThemePalette();
         syncReadingAnchors();
         log('样式已重载');
     },

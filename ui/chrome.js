@@ -15,7 +15,14 @@
  */
 
 import { BUILTIN_DRAWER_IDS, openWorkspace, closeWorkspace, getActiveWorkspaceModule, isWorkspaceOpen } from './workspace.js';
-import { applyThemePalette, isTauriTavern } from '../shelf/util.js';
+import { scheduleThemePalette, isTauriTavern } from '../shelf/util.js';
+import { getPrefs, onPrefsChange } from '../shelf/prefs.js';
+import {
+    mountFloatingManager,
+    unmountFloatingManager,
+    refreshFloatingWidgets,
+    setFloatingManagerEnabled,
+} from './floats.js';
 
 const MOB_HINT_KEY = 'better-tavern-ui:mob-read-hint:v2';
 const LEGACY_MOB_HINT_KEY = 'st-modern-ui:mob-read-hint:v2';
@@ -33,11 +40,13 @@ let readHint = null;
 let holderHomeParent = null;
 let holderNextSibling = null;
 let sheldResizeObserver = null;
+let unsubPrefs = null;
 let rafId = 0;
 
 let edgeMode = false;
 let edgeCollapsed = false; // 窄屏/手机端左右两栏唯一同步收起态
 let justEnteredRead = false;
+let lastAnchorSnap = { leftX: null, rightX: null, compact: null };
 let idleFadeTimer = 0;
 let hintAutoTimer = 0;
 
@@ -144,15 +153,19 @@ function applyEdgeCollapseState() {
 
     if (!edgeMode) {
         clearTimeout(idleFadeTimer);
+        document.body.classList.remove('st-read-edge-collapsed');
         readLeft.classList.remove('is-collapsed', 'is-idle', 'is-guided');
         readRight.classList.remove('is-collapsed');
         hideReadHint(false);
+        refreshFloatingWidgets();
         return;
     }
 
+    document.body.classList.toggle('st-read-edge-collapsed', edgeCollapsed);
     readLeft.classList.toggle('is-collapsed', edgeCollapsed);
     readRight.classList.toggle('is-collapsed', edgeCollapsed);
     scheduleIdleFade();
+    if (!edgeCollapsed) refreshFloatingWidgets();
 }
 
 function setEdgeCollapsed(collapsed) {
@@ -196,11 +209,21 @@ function handleChatAreaTap(event) {
     if (!edgeMode || edgeCollapsed || document.body.classList.contains('st-shelf-open')) return;
     if (
         event.target.closest(
-            '#st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, .drawer-content.openDrawer',
+            '#st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
         )
     ) {
         return;
     }
+    setEdgeCollapsed(true);
+}
+
+/**
+ * 窄屏/手机端点击被收纳的社区悬浮按钮时：在插件自身 click 回调执行前同步收起两侧栏，
+ * 既让开屏幕空间，又确保 #top-settings-holder 先退出布局流，防止插件弹窗误把竖排高度算作顶栏偏移。
+ */
+function handleManagedFloatClick(event) {
+    if (!edgeMode || edgeCollapsed || document.body.classList.contains('st-shelf-open')) return;
+    if (!event.target?.closest?.('[data-btu-float-managed="1"]')) return;
     setEdgeCollapsed(true);
 }
 
@@ -268,19 +291,29 @@ export function syncReadingAnchors() {
 
         const wasEdge = edgeMode;
         edgeMode = compact;
-        if (edgeMode && (!wasEdge || justEnteredRead)) {
+        const needCollapseInit = edgeMode && (!wasEdge || justEnteredRead);
+        if (needCollapseInit) {
             edgeCollapsed = true;
         }
+        const enteredRead = justEnteredRead;
         justEnteredRead = false;
 
+        // 仅当横向锚点、紧凑模式或首次进入阅读页发生实际变更时才写样式，
+        // 避免输入框增高 / 消息流增长触发 ResizeObserver 时无谓重绘与全树失效
+        const geometryChanged =
+            lastAnchorSnap.leftX !== leftX ||
+            lastAnchorSnap.rightX !== rightX ||
+            lastAnchorSnap.compact !== compact;
+        if (!geometryChanged && !enteredRead && !needCollapseInit) return;
+
+        lastAnchorSnap = { leftX, rightX, compact };
         document.body.classList.toggle('st-read-compact', compact);
-        document.body.style.setProperty('--st-read-left-x', `${leftX}px`);
-        document.body.style.setProperty('--st-read-right-x', `${rightX}px`);
-        document.body.style.setProperty('--st-sheld-left', `${Math.round(rect.left)}px`);
-        document.body.style.setProperty('--st-sheld-right', `${Math.round(rect.right)}px`);
-        document.body.style.setProperty('--st-sheld-w', `${Math.round(rect.width)}px`);
+        // 锚点坐标下沉写入 #st-read-left / #st-read-right 自身，避免污染 document.body 导致全 DOM 样式失效
+        readLeft.style.setProperty('--st-read-left-x', `${leftX}px`);
+        readRight.style.setProperty('--st-read-right-x', `${rightX}px`);
 
         applyEdgeCollapseState();
+        if (!edgeMode || !edgeCollapsed) refreshFloatingWidgets();
         if (edgeMode) maybeShowMobileReadHint();
     });
 }
@@ -495,6 +528,16 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     });
 
     document.addEventListener('pointerdown', handleChatAreaTap, { passive: true });
+    document.addEventListener('click', handleManagedFloatClick, true);
+
+    mountFloatingManager({
+        enabled: getPrefs().manageFloatingWidgets !== false,
+        getReadLeft: () => readLeft,
+        isEdgeMode: () => edgeMode,
+    });
+    unsubPrefs = onPrefsChange(p => {
+        setFloatingManagerEnabled(p.manageFloatingWidgets !== false);
+    });
 
     const holder = document.getElementById('top-settings-holder');
     if (holder) {
@@ -522,9 +565,11 @@ export function setChromeMode(mode) {
     }
     syncRailHighlight();
     if (mode === 'read') {
-        applyThemePalette();
+        scheduleThemePalette();
         justEnteredRead = true;
+        lastAnchorSnap = { leftX: null, rightX: null, compact: null };
         syncReadingAnchors();
+        refreshFloatingWidgets();
     } else {
         justEnteredRead = false;
         hideReadHint(false);
@@ -536,6 +581,10 @@ export function unmountChrome() {
     sheldResizeObserver = null;
     window.removeEventListener('resize', handleWindowResize);
     document.removeEventListener('pointerdown', handleChatAreaTap);
+    document.removeEventListener('click', handleManagedFloatClick, true);
+    unsubPrefs?.();
+    unsubPrefs = null;
+    unmountFloatingManager();
     if (rafId) cancelAnimationFrame(rafId);
     clearTimeout(idleFadeTimer);
     clearTimeout(hintAutoTimer);
@@ -563,5 +612,5 @@ export function unmountChrome() {
     readRightDrawers = null;
     readSettingsBtn = null;
     readHint = null;
-    document.body.classList.remove('st-read-compact', 'st-read-edge-mode');
+    document.body.classList.remove('st-read-compact', 'st-read-edge-mode', 'st-read-edge-collapsed');
 }

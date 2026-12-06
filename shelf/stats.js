@@ -116,15 +116,30 @@ export function getLastSession() {
 /* 文本字数计算（剔除思考块、HTML 标签与多余空白）                       */
 /* ------------------------------------------------------------------ */
 
+const RE_THINK = /<think>[\s\S]*?<\/think>/gi;
+const RE_THINKING = /<thinking>[\s\S]*?<\/thinking>/gi;
+const RE_STYLE = /<style[\s\S]*?<\/style>/gi;
+const RE_SCRIPT = /<script[\s\S]*?<\/script>/gi;
+const RE_HTML_TAG = /<[^>]+>/g;
+const RE_WS = /\s+/g;
+
+let snapshotTimer = 0;
+let snapshotIdleId = 0;
+
 export function countReadableChars(text) {
     if (!text) return 0;
-    const cleaned = String(text)
-        .replace(/<think>[\s\S]*?<\/think>/gi, '')
-        .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
-        .replace(/<style[\s\S]*?<\/style>/gi, '')
-        .replace(/<script[\s\S]*?<\/script>/gi, '')
-        .replace(/<[^>]+>/g, '')
-        .replace(/\s+/g, '');
+    const raw = String(text);
+    // 快路径：绝大多数普通对话不含 HTML/思考标签，跳过 5 个复杂正则，直接去空白计数
+    if (raw.indexOf('<') === -1) {
+        return raw.replace(RE_WS, '').length;
+    }
+    const cleaned = raw
+        .replace(RE_THINK, '')
+        .replace(RE_THINKING, '')
+        .replace(RE_STYLE, '')
+        .replace(RE_SCRIPT, '')
+        .replace(RE_HTML_TAG, '')
+        .replace(RE_WS, '');
     return cleaned.length;
 }
 
@@ -161,7 +176,35 @@ export function analyzeMessages(messages) {
 /* 实时同步当前活跃聊天                                                 */
 /* ------------------------------------------------------------------ */
 
+export function scheduleSnapshotActiveChat(delayMs = 1200) {
+    if (snapshotTimer) clearTimeout(snapshotTimer);
+    if (snapshotIdleId && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(snapshotIdleId);
+        snapshotIdleId = 0;
+    }
+    snapshotTimer = window.setTimeout(() => {
+        snapshotTimer = 0;
+        const run = () => {
+            snapshotIdleId = 0;
+            snapshotActiveChat();
+        };
+        if (typeof requestIdleCallback === 'function') {
+            snapshotIdleId = requestIdleCallback(run, { timeout: 2000 });
+        } else {
+            run();
+        }
+    }, delayMs);
+}
+
 export function snapshotActiveChat() {
+    if (snapshotTimer) {
+        clearTimeout(snapshotTimer);
+        snapshotTimer = 0;
+    }
+    if (snapshotIdleId && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(snapshotIdleId);
+        snapshotIdleId = 0;
+    }
     const ctx = getCtx();
     const idx = Number(ctx?.characterId);
     const ch = Number.isFinite(idx) ? ctx?.characters?.[idx] : null;
@@ -454,6 +497,14 @@ export function startPlayTracker() {
 
 export function stopPlayTracker() {
     flushPlayTime();
+    if (snapshotTimer) {
+        clearTimeout(snapshotTimer);
+        snapshotTimer = 0;
+    }
+    if (snapshotIdleId && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(snapshotIdleId);
+        snapshotIdleId = 0;
+    }
     if (tickTimer) {
         window.clearInterval(tickTimer);
         tickTimer = 0;

@@ -33,6 +33,7 @@ export const DEFAULTS = {
     skinScope: 'both', // both(全部影响) | shell(仅非阅读页) | read(仅阅读页) —— 仅 paper / dusk 生效
     showBadge: true,
     showTime: true,
+    manageFloatingWidgets: true, // 是否自动收纳管理社区工具悬浮按钮（互不重叠，随阅读页侧栏同步显隐）
 };
 
 let cache = null;

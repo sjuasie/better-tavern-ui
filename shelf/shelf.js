@@ -9,7 +9,17 @@
  */
 
 import { getPrefs, onPrefsChange, setPref } from './prefs.js';
-import { esc, coverUrl, getCtx, isFav, isTauriTavern, relTime, getCharacterTags, collectShelfTags } from './util.js';
+import {
+    esc,
+    coverUrl,
+    getCtx,
+    isFav,
+    isTauriTavern,
+    relTime,
+    getCharacterTags,
+    collectShelfTags,
+    syncPopupSkinState,
+} from './util.js';
 import {
     getCharStats,
     formatWordCount,
@@ -1104,14 +1114,44 @@ async function confirmQuickDeleteTag(tagId) {
 /* 多选模式控制（角色卡主区 & 左侧标签栏）与通用长按手势                  */
 /* ------------------------------------------------------------------ */
 
+function syncCharSelectionDom() {
+    const els = state.els;
+    if (!els) return;
+
+    els.shelf.classList.toggle('is-char-selecting', state.charSelectMode);
+    if (els.charSelectBtn) {
+        els.charSelectBtn.classList.toggle('is-active', state.charSelectMode);
+        els.charSelectBtn.innerHTML = state.charSelectMode
+            ? `<i class="fa-solid fa-check-double"></i><span>退出多选</span>`
+            : `<i class="fa-regular fa-square-check"></i><span>多选</span>`;
+    }
+
+    const cards = els.grid.querySelectorAll('[data-idx]');
+    for (const card of cards) {
+        const av = card.dataset.avatar || '';
+        const selected = state.charSelectMode && Boolean(av) && state.selectedCharAvatars.has(av);
+        card.classList.toggle('is-selected', selected);
+        const chk = card.querySelector('.st-sel-chk');
+        if (chk) {
+            const wasChecked = chk.classList.contains('is-checked');
+            if (wasChecked !== selected) {
+                chk.classList.toggle('is-checked', selected);
+                chk.innerHTML = selected ? '<i class="fa-solid fa-check"></i>' : '';
+            }
+        }
+    }
+
+    renderCharBatchBar();
+    renderTagBatchBar();
+}
+
 function enterCharSelectMode(initialAvatar = null) {
     state.charSelectMode = true;
     if (initialAvatar) {
         state.selectedCharAvatars.add(initialAvatar);
         state.lastSelectedCharAvatar = initialAvatar;
     }
-    renderMain();
-    renderTagBatchBar();
+    syncCharSelectionDom();
 }
 
 function exitCharSelectMode() {
@@ -1121,8 +1161,7 @@ function exitCharSelectMode() {
     state.lastSelectedCharAvatar = null;
     closeBatchTagModal();
     closeBatchDeleteModal();
-    renderMain();
-    renderTagBatchBar();
+    syncCharSelectionDom();
 }
 
 function toggleCharSelect(avatar, { shiftKey = false } = {}) {
@@ -1143,8 +1182,7 @@ function toggleCharSelect(avatar, { shiftKey = false } = {}) {
                 else state.selectedCharAvatars.delete(av);
             }
             state.lastSelectedCharAvatar = avatar;
-            renderMain();
-            renderTagBatchBar();
+            syncCharSelectionDom();
             return;
         }
     }
@@ -1155,8 +1193,7 @@ function toggleCharSelect(avatar, { shiftKey = false } = {}) {
         state.selectedCharAvatars.add(avatar);
     }
     state.lastSelectedCharAvatar = avatar;
-    renderMain();
-    renderTagBatchBar();
+    syncCharSelectionDom();
 }
 
 function enterTagSelectMode(initialTagId = null) {
@@ -2453,9 +2490,11 @@ export async function openShelf({ resetFilter = false, skipCloseChat = false } =
     }
 
     document.body.classList.add('st-shelf-open');
+    syncPopupSkinState();
     setChatHidden(true);
     setChromeMode('shelf');
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    state.dirty = false;
     render();
 
     // 2. 在首页已经完全遮罩后，再于后台静默调用酒馆原生 closeCurrentChat() 退回欢迎状态，自动销毁角色沙箱脚本
@@ -2478,6 +2517,7 @@ export function closeShelf() {
     clearTagDragState();
     setOpenMenu(null);
     document.body.classList.remove('st-shelf-open');
+    syncPopupSkinState();
     setChatHidden(false);
     setChromeMode('read');
 }
@@ -2501,6 +2541,12 @@ export async function ensureWelcomeStateOnHome() {
 
 export function refreshShelf() {
     if (!state.mounted) return;
+    // 阅读页期间书架处于隐藏态：仅标脏，不在后台同步重建全部角色卡 DOM
+    if (!isShelfOpen()) {
+        state.dirty = true;
+        return;
+    }
+    state.dirty = false;
     render();
 }
 
@@ -2580,7 +2626,7 @@ function setChatHidden(hidden) {
 function bindSidebarResizer(resizer) {
     const applyWidth = w => {
         const clamped = Math.max(180, Math.min(360, Math.round(w)));
-        document.body.style.setProperty('--st-col-w', `${clamped}px`);
+        if (state.els?.shelf) state.els.shelf.style.setProperty('--st-col-w', `${clamped}px`);
         return clamped;
     };
 
@@ -3017,8 +3063,7 @@ function buildDom() {
         if (act === 'exit') return exitCharSelectMode();
         if (act === 'clear') {
             state.selectedCharAvatars.clear();
-            renderMain();
-            renderTagBatchBar();
+            syncCharSelectionDom();
             return;
         }
         if (act === 'select-all') {
@@ -3029,8 +3074,7 @@ function buildDom() {
             } else {
                 for (const av of vis) state.selectedCharAvatars.add(av);
             }
-            renderMain();
-            renderTagBatchBar();
+            syncCharSelectionDom();
             return;
         }
         if (act === 'invert') {
@@ -3039,8 +3083,7 @@ function buildDom() {
                 if (state.selectedCharAvatars.has(av)) state.selectedCharAvatars.delete(av);
                 else state.selectedCharAvatars.add(av);
             }
-            renderMain();
-            renderTagBatchBar();
+            syncCharSelectionDom();
             return;
         }
         const chars = getSelectedCharacters();
@@ -3358,7 +3401,7 @@ function buildDom() {
     window.addEventListener(
         'resize',
         () => {
-            if (!state.els) return;
+            if (!state.els || !isShelfOpen()) return;
             state.els.grid.style.setProperty('--st-card-w', `${getEffectiveCardWidth(getPrefs())}px`);
             syncWidthPopoverUI();
         },
@@ -3415,11 +3458,12 @@ function buildDom() {
         const btn = event.target.closest('[data-sort]');
         if (!btn) return;
         const nextSort = btn.dataset.sort;
+        const sameSort = nextSort === state.sort;
         if (nextSort === 'random') state.randomRanks.clear();
         state.sort = nextSort;
         setPref('shelfSort', nextSort);
         setOpenMenu(null);
-        renderMain();
+        if (sameSort) renderMain();
     });
 
     shelf.querySelector('.st-split-main').addEventListener('click', () => triggerImportAction('batch'));
@@ -3520,13 +3564,36 @@ function buildDom() {
         }
     });
 
+    let lastPrefsSnap = { ...getPrefs() };
     onPrefsChange(prefs => {
+        const prev = lastPrefsSnap;
+        lastPrefsSnap = { ...prefs };
+
         state.sort = prefs.shelfSort || 'recent';
-        if (Number.isFinite(prefs.sidebarWidth)) {
-            document.body.style.setProperty('--st-col-w', `${prefs.sidebarWidth}px`);
+        if (Number.isFinite(prefs.sidebarWidth) && state.els?.shelf && prefs.sidebarWidth !== prev.sidebarWidth) {
+            state.els.shelf.style.setProperty('--st-col-w', `${prefs.sidebarWidth}px`);
         }
-        renderTopbar();
-        renderMain();
+
+        const cardWChanged =
+            prefs.cardWidthDesktop !== prev.cardWidthDesktop || prefs.cardWidthMobile !== prev.cardWidthMobile;
+        if (cardWChanged && state.els?.grid) {
+            state.els.grid.style.setProperty('--st-card-w', `${getEffectiveCardWidth(prefs)}px`);
+            syncWidthPopoverUI();
+        }
+
+        const skinChanged = prefs.skin !== prev.skin;
+        const mainChanged =
+            prefs.view !== prev.view ||
+            prefs.shelfSort !== prev.shelfSort ||
+            prefs.showBadge !== prev.showBadge ||
+            prefs.showTime !== prev.showTime;
+
+        if (!isShelfOpen()) {
+            if (mainChanged || skinChanged) state.dirty = true;
+            return;
+        }
+        if (skinChanged) renderTopbar();
+        if (mainChanged) renderMain();
     });
 
     onStatsChange(() => {
@@ -3580,6 +3647,7 @@ export function destroyShelf() {
     state.els = null;
     state.mounted = false;
     document.body.classList.remove('st-shelf-open');
+    syncPopupSkinState();
     setChatHidden(false);
     setChromeMode('read');
 }

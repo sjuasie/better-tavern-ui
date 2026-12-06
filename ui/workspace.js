@@ -12,7 +12,7 @@
  *            绝不把多组手风琴堆在一起或暴力全展开！）
  */
 
-import { esc, getCtx, isTauriTavern } from '../shelf/util.js';
+import { esc, getCtx, isTauriTavern, syncPopupSkinState } from '../shelf/util.js';
 import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
 import { renderSettingsPage } from './settings.js';
 import { syncNativeWorldInfoSelectUI, handleWorldInfoBack } from './worldinfo.js';
@@ -742,6 +742,7 @@ export function openWorkspace(moduleId, opts = {}) {
     state.subQuery = '';
 
     document.body.classList.add('st-ws-open');
+    syncPopupSkinState();
     syncMobileFullscreenState();
     state.root.classList.add('is-open');
     state.root.setAttribute('aria-hidden', 'false');
@@ -851,6 +852,7 @@ export function closeWorkspace() {
     releaseHostedPanel();
     state.activeModule = null;
     document.body.classList.remove('st-ws-open');
+    syncPopupSkinState();
     state.root.classList.remove('is-open');
     state.root.setAttribute('aria-hidden', 'true');
     state.onStateChange?.(null);
@@ -884,7 +886,7 @@ export function handleWorkspaceBack() {
 function bindSubResizer(resizer, subCol) {
     const apply = w => {
         const clamped = Math.max(176, Math.min(380, Math.round(w)));
-        document.body.style.setProperty('--st-ws-sub-w', `${clamped}px`);
+        if (state.root) state.root.style.setProperty('--st-ws-sub-w', `${clamped}px`);
         return clamped;
     };
     apply(getPrefs().wsSubWidth);
@@ -1028,8 +1030,8 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
     });
 
     onPrefsChange(prefs => {
-        if (Number.isFinite(prefs.wsSubWidth)) {
-            document.body.style.setProperty('--st-ws-sub-w', `${prefs.wsSubWidth}px`);
+        if (state.root && Number.isFinite(prefs.wsSubWidth)) {
+            state.root.style.setProperty('--st-ws-sub-w', `${prefs.wsSubWidth}px`);
         }
     });
 

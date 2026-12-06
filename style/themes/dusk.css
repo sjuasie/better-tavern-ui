@@ -57,16 +57,7 @@ body.st-modern[data-rd-skin='dusk']:not(.st-shelf-open) {
     background-color: var(--ril-paper);
 }
 
-/* 超微夜色纸面颗粒：仅阅读页可见，不干扰交互也不覆写书架 */
-body.st-modern[data-rd-skin='dusk']:not(.st-shelf-open)::after {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: 2990;
-    pointer-events: none;
-    opacity: 0.02;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-}
+/* 避免在全屏顶层叠加 fixed SVG feTurbulence 噪点层造成滚动与流式输出全屏重绘掉帧 */
 
 body.st-modern[data-rd-skin='dusk'] #chat {
     background-color: rgba(26, 30, 36, 0.95) !important;
@@ -77,8 +68,8 @@ body.st-modern[data-rd-skin='dusk'] #chat {
     -webkit-backdrop-filter: none !important;
 }
 
-body.st-modern[data-rd-skin='dusk'] #chat *,
-body.st-modern[data-rd-skin='dusk'] #form_sheld * {
+body.st-modern[data-rd-skin='dusk'] #chat,
+body.st-modern[data-rd-skin='dusk'] #form_sheld {
     scrollbar-color: rgba(201, 197, 190, 0.22) transparent;
 }
 
