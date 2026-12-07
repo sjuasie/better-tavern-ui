@@ -6,17 +6,18 @@
 
 ---
 
-## 一、总览：最容易被性能优化误伤的 7 大兼容契约
+## 一、总览：最容易被性能优化误伤的 8 大兼容契约
 
 | # | 兼容对象 | 核心实现位置 | 绝对不能踩的"性能优化"坑 |
 |---|---|---|---|
 | 1 | 酒馆助手 / 角色沙箱脚本 | `shelf/shelf.js` (`openShelf`)、`style/shelf.css` | 省略 `closeCurrentChat()` 只隐藏 `#sheld`；往 `#chat` 插持久 DOM |
-| 2 | 第三方顶栏插件（弹窗 / 原生抽屉） | `ui/workspace.js`、`ui/chrome.js`、`style/chrome.css` | 给 `#st-rail`/`#st-read-right` 加 `contain`/`content-visibility`/`transform`；统一拦截顶栏点击；删 `:has(.drawer-content.openDrawer)` |
+| 2 | 第三方顶栏插件（弹窗 / 原生抽屉） | `ui/workspace.js`、`ui/chrome.js`、`style/chrome.css` | 给 `#st-rail`/`#st-read-right`/`.st-rail-drawers`（含手机底栏「酒馆」网格/列表弹窗）加 `contain`/`content-visibility`/`transform`/`filter`；统一拦截顶栏点击；删 `:has(.drawer-content.openDrawer)` |
 | 3 | 社区弹窗下半屏防塌陷（智绘姬等） | `style/chrome.css`（`.st-rr-panel`）、`ui/chrome.js`（`handleManagedFloatClick`） | 收起态改成纯 GPU `transform+opacity` 而去掉 `display: none`；把点击悬浮球后的收起改成 `rAF`/冒泡异步执行 |
 | 4 | 社区工具悬浮按钮收纳管理 | `ui/floats.js`、`ui/chrome.js`、`style/chrome.css` | 用 `id.startsWith('st-')` 过滤自身节点；直接改写内联 `left/top` 取代 CSS 变量；删 `MutationObserver`/`ResizeObserver` |
-| 5 | 扩展设置页内插件（正则 / 多页签扩展） | `ui/workspace.js`（`buildLevel3Tabs`）、`style/tokens.css` | 为避免 reflow 把 `getClientRects()` 改回 `getComputedStyle().display`；给复选框加 `display: inline-block !important` |
-| 6 | 社区自定义 CSS & ST/TT 双端图标/弹窗 | `style/chrome.css`、`style/tokens.css`、`style/themes/*.css` | 降低 5-ID 权重；在 `.drawer-icon::before` 加 `content: var(--fa) !important`；在 `html`/`body` 加 `transform`/`contain` |
+| 5 | 扩展设置页内插件（正则 / 多页签扩展 / 动态条件控件） | `ui/workspace.js`（`collectTopLevelVisibleDrawers` / `applyDrawerExpandMemory`）、`style/tokens.css` | 为避免 reflow 把 `getClientRects()` 改回 `getComputedStyle().display`；给复选框加 `display: inline-block !important`；恢复破坏性子 DOM 隐藏机制 |
+| 6 | 社区自定义 CSS & ST/TT 双端图标/弹窗 & 原生主题切换 | `style/chrome.css`、`style/tokens.css`、`ui/builtin-themes.js` | 降低 5-ID 权重；在 `.drawer-icon::before` 加 `content: var(--fa) !important`；在 `html`/`body` 加 `transform`/`contain`；恢复阅读页叠加式 CSS 覆盖 |
 | 7 | TauriTavern 休眠槽位 & 事件广播安全 | `ui/workspace.js`、`ui/worldinfo.js`、`ui/importer.js`、`ui/updater.js` 等 | 离屏调 `reconcile()`；为省拷贝把 `[...listeners]` 改回直接遍历 `Set` |
+| 8 | 第 0 页社区弹窗层级 & 进卡防阻塞清理 | `style/shelf.css`（`#st-shelf`）、`ui/chrome.js`（`dismissStaleThirdPartyOverlays`）、`shelf/shelf.js` | 把 `#st-shelf` 的 `z-index` 重新抬高到 `2900+` 埋住社区弹窗；直接 `remove()` 销毁第三方弹窗节点或写单插件硬编码特判 |
 
 ---
 
@@ -47,9 +48,9 @@
   - [style/chrome.css](file:///D:/111/项目/better-tavern-ui/style/chrome.css) 对展开态第三方原生抽屉 `#top-settings-holder > .drawer > .drawer-content:not(.closedDrawer)` 施加 `position: fixed !important` 与视口安全边界，使其脱离左侧 `#st-rail`（64px）和右侧 `#st-read-right`（42px）局部滚动容器裁切；**刻意不覆写 `display` / `overflow` / `height` / 背景配色**，完整保留插件自身 flex 布局与手风琴。
   - 阅读页窄屏展开第三方原生抽屉期间，靠 `#st-read-right:has(.drawer-content.openDrawer)` 抬升层级至 `3025` 并强制禁止 `.is-collapsed` 产生 `transform` / 透明隐匿；同时在切页、回书架、打开核心模块及手机返回键（[index.js](file:///D:/111/项目/better-tavern-ui/index.js)）时统一调用 `closeThirdPartyNativeDrawers()`。
 - **禁止的"性能优化"**：
-  - **严禁**给 `#st-rail`、`.st-rail-drawers`、`#st-read-right`、`.st-rr-panel`、`.st-rr-drawers` 或 `#top-settings-holder` 添加 `contain: layout` / `contain: paint` / `contain: strict`、`content-visibility: auto`、`will-change: transform`、`transform: translateZ(0)`、`filter` 或 `backdrop-filter`！**上述任意属性都会为后代 `position: fixed` 创建新的局部包含块**，瞬间把第三方原生抽屉裁切成 `64px` 或 `42px` 宽的残缺条。
+  - **严禁**给 `#st-rail`、`.st-rail-drawers`（含手机底栏「酒馆」多行网格 / 竖向列表弹出容器）、`#st-read-right`、`.st-rr-panel`、`.st-rr-drawers` 或 `#top-settings-holder` 添加 `contain: layout` / `contain: paint` / `contain: strict`、`content-visibility: auto`、`will-change: transform`、`transform: translateZ(0)`、`filter` 或 `backdrop-filter`！**上述任意属性都会为后代 `position: fixed` 创建新的局部包含块**，瞬间把第三方原生抽屉裁切成 `64px` 或 `42px` 宽的残缺条。
   - **严禁**为了"减少 `:has()` 选择器匹配成本"删除 `:has(.drawer-content.openDrawer)` 保护规则，否则手机端打开记忆表格等第三方抽屉时会直接随右侧栏隐匿或被压在底层。
-  - **严禁**将第三方顶栏抽屉强行塞回 `#st-workspace` 或套用 `buildLevel3Tabs`。
+  - **严禁**将第三方顶栏抽屉强行塞回 `#st-workspace` 或对其内部节点施加分页隐藏类。
 
 ---
 
@@ -89,13 +90,14 @@
 
 ---
 
-### 5. 扩展设置页内的社区插件兼容（`#extensions_settings` / `#extensions_settings2`）
+### 5. 扩展设置页内的社区插件与动态条件控件兼容（`#extensions_settings` / `#extensions_settings2` / `#left-nav-panel`）
 
 - **现状方案**：
-  - [ui/workspace.js](file:///D:/111/项目/better-tavern-ui/ui/workspace.js) 的 `buildLevel3Tabs(scopeEl)` 在扫描嵌套 `.inline-drawer` 时，必须使用 `scopeVisible && d.getClientRects().length === 0` 过滤隐藏项。
+  - [ui/workspace.js](file:///D:/111/项目/better-tavern-ui/ui/workspace.js)（v3.0）彻底移除了旧版会隐藏内部子节点的 `.st-ws-l3` / `isolateChildPath`，默认全量纵向铺开并通过锚点目录 + ScrollSpy 定位；即使切换到「每页一组（`wsLayoutMode === 'paged'`）」，也只以 `.st-ws-paged-hidden` 隔离顶层独立分组块，绝不触碰酒馆原生动态条件控件（如流式传输、请求思维链、推理强度）。
+  - 扫描嵌套 `.inline-drawer` 以建立锚点与执行默认全展开 / 折叠记忆（`collectTopLevelVisibleDrawers` / `applyDrawerExpandMemory`）时，必须使用 `scopeVisible && d.getClientRects().length === 0` 过滤隐藏项。
   - [style/tokens.css](file:///D:/111/项目/better-tavern-ui/style/tokens.css) 与 [style/workspace.css](file:///D:/111/项目/better-tavern-ui/style/workspace.css) 对 `input[type='checkbox']` 仅修复 `appearance: auto !important; accent-color: var(--sh-accent); filter: none !important;`，**绝不写 `display: inline-block !important`**。
 - **禁止的"性能优化"**：
-  - **严禁**为了"消除 layout reflow"把 `d.getClientRects().length === 0` 改成 `getComputedStyle(d).display === 'none'`——Chromium 规范下，当祖先元素（如社区插件的非激活内部页签或 `.toggle-dependent` 容器）为 `display: none` 时，子级 `.inline-drawer` 的 `getComputedStyle().display` 依然返回 `'block'`，改回后立刻导致带内部页签的扩展出现空白三级页签！
+  - **严禁**为了"消除 layout reflow"把 `d.getClientRects().length === 0` 改成 `getComputedStyle(d).display === 'none'`——Chromium 规范下，当祖先元素（如社区插件的非激活内部页签或 `.toggle-dependent` 容器）为 `display: none` 时，子级 `.inline-drawer` 的 `getComputedStyle().display` 依然返回 `'block'`，改回后立刻导致带内部页签的扩展被误展开或生成空白目录项！
   - **严禁**给复选框加 `display: inline-block !important`——酒馆正则扩展（`disable_regex`、`enable_scoped`、`regex_bulk_checkbox`、`regex_expand`、`#regex_bulk_edit`）依赖 `display: none` 隐藏原生框并用图标代替开关，覆写 `display` 会立刻渲染出 3 个幽灵开关。
 
 ---
@@ -109,10 +111,10 @@
     - **严禁**在通用 `.drawer-icon::before` 上写 `content: var(--fa) !important`，仅对 `#leftNavDrawerIcon.fa-sliders` / `#rightNavDrawerIcon.fa-address-card` 写带静态字形兜底的 `content: var(--fa, '\f1de') !important` / `content: var(--fa, '\f2bb') !important`；
     - `workspace.css` 重置字体时必须排除 `:not([class*='fa-'])`。
   - **`html` 视口塌陷修复**（[style/tokens.css](file:///D:/111/项目/better-tavern-ui/style/tokens.css)、[index.js](file:///D:/111/项目/better-tavern-ui/index.js)）：保留 `html.st-modern-root { width: 100% !important; height: 100% !important; min-height: 100dvh !important; transform: none !important; }`（由 `index.js` 在挂载/卸载时同步切换 `html.st-modern-root`，替代根级 `html:has(body.st-modern)` 以消除全页 `:has()` 样式失效开销），解除酒馆原生 `html { -webkit-transform: translateZ(0) }` 在 ≤1000px 视口造成的 `fixed` 面板全屏塌陷。
-  - **双令牌与按需主题 CSS**（[style/tokens.css](file:///D:/111/项目/better-tavern-ui/style/tokens.css)、[ui/settings.js](file:///D:/111/项目/better-tavern-ui/ui/settings.js)、`style/themes/*.css`）：`paper.css` / `dusk.css` 仅在启用对应阅读皮肤时动态挂载，其 `--rd-*` 声明在子容器 `:is(#st-read-left, #st-read-right, #st-read-hint)` 上以压过 `body` 内联采样。
+  - **双令牌与原生主题切换**（[style/tokens.css](file:///D:/111/项目/better-tavern-ui/style/tokens.css)、[ui/builtin-themes.js](file:///D:/111/项目/better-tavern-ui/ui/builtin-themes.js)、[ui/settings.js](file:///D:/111/项目/better-tavern-ui/ui/settings.js)）：内置主题「文库纸 / 暮色纸」仅保留「仅书架（`shell`）」与「全开启（`all`）」两档；「全开启」直接安装并切换酒馆原生主题预设（`BetterTavern - 文库纸` / `BetterTavern - 暮色纸`），不再向阅读页叠盖额外 CSS，切离后自动还原 `prefs.prevNativeTheme`；外壳与原生弹窗防漏黑由单一 `body.st-skin-popup` 门控。
 - **禁止的"性能优化"**：
   - **严禁**为了"压缩 CSS 体积 / 优化选择器性能"削弱 5-ID 特异性或删除 `!important`——会立刻被社区高权重主题反杀。
-  - **严禁**把 `style/themes/paper.css` / `dusk.css` 静态拼入首屏 CSS——违背未启用零开销且易误伤默认主题。
+  - **严禁**把「文库纸 / 暮色纸」改回叠加式阅读页 CSS 覆盖——会与用户原酒馆 `custom_css` 产生串色和冲突。
   - **严禁**在 `html` 或 `body` 上引入 `transform`、`perspective`、`filter`、`contain: layout/paint` 或 `will-change: transform`——会立刻复发 ≤1000px 视口 `fixed` 面板塌陷并破坏全站弹窗定位。
 
 ---
@@ -129,9 +131,25 @@
 
 ---
 
+### 8. 第 0 页社区弹窗层级兼容与进入角色卡防阻塞清理
+
+- **真实根因**：
+  - 首页书架覆盖在酒馆原生第 0 页（欢迎页）之上。如果 `#st-shelf` 的 `z-index` 设为 `2900`，在第 0 页触发的部分社区扩展弹窗（常用 `z-index: 999`–`2000`）会被埋在书架之下；同时，部分社区插件在第 0 页打开的模态框或全屏遮罩不会监听角色切换事件，导致进入角色卡后无法正确渲染且阻塞页面交互。
+- **现状方案**：
+  - [style/shelf.css](file:///D:/111/项目/better-tavern-ui/style/shelf.css)：将 `#st-shelf` 的 `z-index` 保持在 `200`（高于酒馆原生背景与舞台，低于社区插件常用弹窗层级），确保第 0 页社区弹窗正常浮于书架之上。
+  - [ui/chrome.js](file:///D:/111/项目/better-tavern-ui/ui/chrome.js)（`dismissStaleThirdPartyOverlays()`）与 [shelf/shelf.js](file:///D:/111/项目/better-tavern-ui/shelf/shelf.js)（`closeShelf()` 及进卡加载后的 `rAF` 复检）：
+    - 仅扫描 `document.body` 直接子节点中排除 `OWN_OVERLAY_IDS`、`NATIVE_CORE_IDS` 及已托管悬浮球后的可见大尺寸 / 高层级第三方遮罩与弹窗；
+    - 优先按通用优雅路径关闭（触发语义化关闭按钮 → 派发 `Escape` → 点击纯遮罩背景）；若节点仍残留阻塞，则采用**可逆非破坏隐藏**并挂载一次性 `class` 变化自动恢复观察器，同时清除卡死的 `body/html` `overflow: hidden` / `inert`；
+    - 严格遵守**不针对单个社区插件写特判规则**的底层通用原则。
+- **禁止的"性能优化"**：
+  - **严禁**把 `#st-shelf` 的 `z-index` 改回 `2900+`——会立即导致第 0 页打开的社区插件弹窗被埋在书架下方。
+  - **严禁**为了省去优雅关闭探测而直接对第三方弹窗调用 `el.remove()`——会永久破坏复用单例 DOM 的社区扩展，使其此后在阅读页再也打不开。
+
+---
+
 ## 三、后续可以安全推进的性能优化方向（白名单）
 
-在不触碰上述 7 条契约的前提下，以下方向的优化是**安全且高收益**的：
+在不触碰上述 8 条契约的前提下，以下方向的优化是**安全且高收益**的：
 1. **书架大卡库渲染优化**（`shelf/shelf.js`）：角色卡超百张时，可对 `#st-shelf .st-grid` 内部卡片做分批/增量 DOM 复用、封面图 `decoding="async"` / `loading="lazy"`、排序索引与搜索字符串缓存（切勿把 `contain` 放到 `#st-rail` 或 `body`）。
 2. **世界书海量条目编辑优化**（`ui/worldinfo.js`）：条目列表增量渲染、正文输入防抖保存、分组统计结果按书目版本号 memoize。
 3. **字数统计扫描节流**（`shelf/stats.js`）：`/api/chats/get` 并发/批次限流与空闲调度（`requestIdleCallback`），避免同时打开多卡详情造成短暂主线程抖动。
@@ -141,13 +159,14 @@
 
 ## 四、每次性能优化后的兼容性回归必检清单
 
-凡涉及 `chrome.js` / `chrome.css` / `workspace.js` / `tokens.css` / `floats.js` / `shelf.js` 的性能优化，合并前务必实测核对以下 8 项：
+凡涉及 `chrome.js` / `chrome.css` / `workspace.js` / `tokens.css` / `floats.js` / `shelf.js` 的性能优化，合并前务必实测核对以下 9 项：
 
-- [ ] **ST 桌面 & 手机顶栏图标**：9 个核心图标 + 第三方顶栏图标全部正常显形，无透明消失。
-- [ ] **第三方顶栏插件（首页 + 阅读页）**：弹窗类（如柏宝书/排版按钮）点击直接弹出原弹窗；抽屉类（如增强记忆表格）完整显示自身页签与手风琴，不被 64px/42px 裁切。
+- [ ] **ST 桌面 & 手机顶栏图标**：9 个核心图标 + 第三方顶栏图标全部正常显形，无透明消失；SillyTavern 与 TauriTavern 启动零控制台报错。
+- [ ] **第三方顶栏插件（首页 + 阅读页）**：弹窗类（如柏宝书/排版按钮）点击直接弹出原弹窗；抽屉类（如增强记忆表格）在桌面左栏及手机底栏「酒馆」网格/列表弹窗内点击后完整显示自身页签与手风琴，不被裁切。
+- [ ] **第 0 页社区弹窗防阻塞**：在首页通过「社区扩展」菜单打开插件弹窗后正常浮于书架之上；进入角色卡时滞留弹窗自动清理不阻塞聊天舞台，且进卡后再次打开该插件依然正常。
 - [ ] **手机端阅读页弹窗位置（TT & ST）**：展开耳标后点击智绘姬等悬浮球，弹窗应占满顶部至输入栏之间全高，**不会压到下半屏**。
 - [ ] **社区悬浮按钮收纳与开关**：默认开启时首页隐藏、窄屏阅读页随耳标同步隐藏/展开、多悬浮球互不重叠；在设置关闭后所有悬浮球立即无损恢复原位。
-- [ ] **扩展设置页内插件**：正则扩展每条仅显示 1 个原生图标开关（无多出的 3 个复选框）；带内部页签的扩展无空白三级页签。
-- [ ] **社区自定义 CSS 回归**：开启「底部栏 / 泉此方 / 仿 DS」等主题时，左侧栏与阅读页工具条结构、间距、对齐不乱；浅色/文库纸模式下酒馆原生确认弹窗与 Select2 不漏黑。
+- [ ] **扩展设置页内插件与动态控件**：正则扩展每条仅显示 1 个原生图标开关（无多出的 3 个复选框）；预设页「流式传输 / 请求思维链 / 推理强度」切换全量平铺与分页后稳定可见；带内部页签的扩展无空白目录项。
+- [ ] **社区自定义 CSS 与内置主题回归**：开启「底部栏 / 泉此方 / 仿 DS」等主题时，左侧栏与阅读页工具条结构、间距、对齐不乱；「文库纸 / 暮色纸」全开启直切原生主题且切回自动还原原主题；浅色/文库纸模式下酒馆原生确认弹窗与 Select2 不漏黑。
 - [ ] **返回首页沙箱安全卸载**：从带酒馆助手脚本的角色退回书架，无原生欢迎页闪现且角色脚本正常卸载。
 - [ ] **更新检测与设置页**：点击「检查更新」与启动自动检测均流畅不卡顿，6 小时冷却期内刷新不重复打远端请求。

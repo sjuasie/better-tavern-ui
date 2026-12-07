@@ -113,11 +113,11 @@ body.st-modern {
 }
 
 /* 跟随酒馆主题模式时，让原生表单控件（复选框/滚动条等）自动同步明暗配色方案 */
-body.st-modern[data-st-theme-tone='dark'] :is(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
+body.st-modern[data-st-theme-tone='dark'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
     color-scheme: dark;
 }
 
-body.st-modern[data-st-theme-tone='light'] :is(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
+body.st-modern[data-st-theme-tone='light'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
     color-scheme: light;
     --sh-warn: #b8640b;
 }
@@ -126,7 +126,7 @@ body.st-modern[data-st-theme-tone='light'] :is(#st-rail, #st-shelf, #st-workspac
  * 皮肤一：阅读器浅色（仅作用于非阅读页及由其唤起的原生弹窗/下拉层）
  * ================================================================== */
 
-body.st-modern[data-sh-skin='light'] :is(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
+body.st-modern[data-sh-skin='light'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
 body.st-modern[data-popup-skin='light'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
     color-scheme: light;
 
@@ -211,11 +211,11 @@ body.st-modern[data-popup-skin='light'] :is(dialog.popup, .popup, #dialogue_popu
 }
 
 /* ==================================================================
- * 皮肤二：文库纸（内置自制「便签纸 / 日轻风格-日间」，支持三档作用域）
+ * 皮肤二：文库纸（内置自制「文库纸 / 日轻风格-日间」，支持两档作用域：仅书架 / 全开启）
  *   燕麦再生纸 #E4DFD5 · 软碳素墨 #2C3036 · 水洗绀蓝 #4A6984 · 落日杏木 #C68263
  * ================================================================== */
 
-body.st-modern[data-sh-skin='paper'] :is(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
+body.st-modern[data-sh-skin='paper'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
 body.st-modern[data-popup-skin='paper'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
     color-scheme: light;
 
@@ -300,11 +300,11 @@ body.st-modern[data-popup-skin='paper'] :is(dialog.popup, .popup, #dialogue_popu
 }
 
 /* ==================================================================
- * 皮肤三：暮色纸（内置自制「暮色纸 / 日轻风格-深色」，支持三档作用域）
+ * 皮肤三：暮色纸（内置自制「暮色纸 / 日轻风格-深色」，支持两档作用域：仅书架 / 全开启）
  *   暮色黛蓝灰 #1A1E24 · 石膏白 #C9C5BE · 夜色绀蓝 #7395B3 · 落日杏木 #C68263
  * ================================================================== */
 
-body.st-modern[data-sh-skin='dusk'] :is(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
+body.st-modern[data-sh-skin='dusk'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
 body.st-modern[data-popup-skin='dusk'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
     color-scheme: dark;
 
@@ -500,6 +500,7 @@ body.st-modern.st-skin-popup :is(#options, #extensionsMenu, .list-group) :is(a:h
 /* ---------- 全局外壳级自定义 CSS 屏蔽（只保护插件自身外壳，不碰 #chat / #form_sheld） ---------- */
 
 body.st-modern #st-rail,
+body.st-modern #st-rail-menu,
 body.st-modern #st-shelf,
 body.st-modern #st-workspace,
 body.st-modern #st-detail,
@@ -543,8 +544,8 @@ body.st-modern #st-update-modal button {
 }
 
 /* 屏蔽社区主题（如简约灰）对裸 i（斜体）与 strong 的全局着色，避免把插件外壳里的 FontAwesome <i> 图标全部染成灰色 */
-body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil) i,
-body.st-modern :where(#st-rail, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-import-modal, #st-update-modal, #st-drop-veil) strong {
+body.st-modern :where(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) i,
+body.st-modern :where(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) strong {
     color: inherit;
 }
 

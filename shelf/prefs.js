@@ -28,9 +28,13 @@ export const DEFAULTS = {
     wiBookSort: 'active', // active | name_asc | name_desc | bound
     wiSort: 'priority', // priority | order_asc | order_desc | title_asc | title_desc | length_desc | length_asc | depth_asc | depth_desc | uid_asc | prob_desc
     wiGroupByPos: true, // 世界书目录是否按注入位置/深度+角色分组
+    wiExpandContentByDefault: false, // 打开长条目时默认全部展开，不折叠截断
+    wsLayoutMode: 'scroll', // scroll (全量平铺) | paged (每页一组)
+    mobHubLayout: 'grid', // grid (多行网格) | list (竖向列表) —— 手机端底栏「酒馆」弹出样式
     clickAction: 'open', // open | detail
     skin: 'theme', // theme | light | paper(文库纸) | dusk(暮色纸)
-    skinScope: 'both', // both(全部影响) | shell(仅非阅读页) | read(仅阅读页) —— 仅 paper / dusk 生效
+    skinScope: 'all', // all(全开启) | shell(仅书架) —— 仅 paper / dusk 生效
+    prevNativeTheme: '', // 切至内置全开启主题前记住的原酒馆主题名，便于切回时自动还原
     showBadge: true,
     showTime: true,
     manageFloatingWidgets: true, // 是否自动收纳管理社区工具悬浮按钮（互不重叠，随阅读页侧栏同步显隐）
@@ -56,8 +60,14 @@ function sanitizeOverrides(raw) {
             const n = Number(val);
             if (Number.isFinite(n)) out[key] = n;
         } else if (typeof def === 'string') {
-            if (typeof val === 'string' && val.length > 0) out[key] = val;
+            if (typeof val === 'string' && (val.length > 0 || key === 'prevNativeTheme')) {
+                out[key] = val;
+            }
         }
+    }
+    // 兼容老版本 skinScope（both / read 均平滑迁移为 all，已彻底移除「仅阅读页」）
+    if (out.skinScope && out.skinScope !== 'shell') {
+        out.skinScope = 'all';
     }
     return out;
 }

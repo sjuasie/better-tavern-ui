@@ -6,7 +6,7 @@
     "js": "index.js",
     "css": "",
     "author": "ASH",
-    "version": "0.5.3",
+    "version": "0.5.4",
     "homePage": "https://github.com/sjuasie/better-tavern-ui",
     "auto_update": true,
     "hooks": {

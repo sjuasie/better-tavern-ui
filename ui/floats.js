@@ -16,6 +16,7 @@
 
 const OWN_IDS = new Set([
     'st-rail',
+    'st-rail-menu',
     'st-shelf',
     'st-workspace',
     'st-detail',
@@ -29,6 +30,7 @@ const OWN_IDS = new Set([
     'st-batch-tag-modal',
     'st-batch-del-modal',
     'st-wi-group-modal',
+    'st-wi-transfer-modal',
 ]);
 
 const NATIVE_ST_IDS = new Set([

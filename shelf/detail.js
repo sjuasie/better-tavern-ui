@@ -10,7 +10,7 @@
  *   - 安全删除角色卡弹窗：支持勾选连带删除全部聊天记录与绑定的世界书（附跨角色共用风险提醒）
  */
 
-import { esc, coverUrl, getCtx, isFav, relTime, getCharacterTags, getEmbeddedCharacterTags, syncModalOpenClass } from './util.js';
+import { esc, coverUrl, getCtx, isFav, relTime, getCharacterTags, getEmbeddedCharacterTags, syncModalOpenClass, deleteCharactersSilently } from './util.js';
 import {
     getCharStats,
     formatWordCount,
@@ -44,6 +44,14 @@ let tagSearchQuery = '';
 let deleteConfirmOpen = false;
 let deleteBusy = false;
 let deletingChatFile = null;
+
+// 防抖自动保存状态（#1 角色卡详情全项可编辑）
+let pendingPatch = null; // { avatar, idx, top: {}, data: {}, depthPrompt: null }
+let autoSaveTimer = 0;
+let saveStatus = 'idle'; // 'idle' | 'pending' | 'saving' | 'saved' | 'error'
+let saveStatusTimer = 0;
+let saveErrorMsg = '';
+let saveChain = Promise.resolve();
 
 let wiModCache = null;
 let tagsModCache = null;
@@ -102,6 +110,8 @@ function isCurrentActiveChar(idx = currentIdx) {
 
 export function getField(ch, ctx = getCtx()) {
     const d = ch?.data ?? {};
+    const dp = d.extensions?.depth_prompt && typeof d.extensions.depth_prompt === 'object' ? d.extensions.depth_prompt : null;
+    const rawDepth = Number(dp?.depth);
     return {
         name: ch?.name ?? d.name ?? '未命名',
         creator: d.creator ?? ch?.creator ?? '',
@@ -115,6 +125,11 @@ export function getField(ch, ctx = getCtx()) {
         systemPrompt: d.system_prompt ?? '',
         postHistory: d.post_history_instructions ?? '',
         greetings: Array.isArray(d.alternate_greetings) ? d.alternate_greetings : [],
+        depthPrompt: {
+            prompt: String(dp?.prompt ?? ''),
+            depth: Number.isFinite(rawDepth) ? rawDepth : 4,
+            role: String(dp?.role || 'system'),
+        },
         tags: getCharacterTags(ch, ctx),
         world: d.extensions?.world ?? '',
         characterBook: d.character_book ?? null,
@@ -163,6 +178,182 @@ async function mergeCharacterAttributes(avatar, attrs) {
         body: JSON.stringify({ avatar, ...attrs }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+}
+
+function updateSaveStatusUI(status, errMsg = '') {
+    saveStatus = status;
+    saveErrorMsg = errMsg;
+    clearTimeout(saveStatusTimer);
+    saveStatusTimer = 0;
+
+    const el = refs?.saveStatusEl;
+    if (!el) return;
+    el.className = `st-d-save-status is-${status}`;
+
+    if (status === 'pending') {
+        el.innerHTML = `<i class="fa-regular fa-pen-to-square"></i><span>等待自动保存…</span>`;
+    } else if (status === 'saving') {
+        el.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>正在保存…</span>`;
+    } else if (status === 'saved') {
+        el.innerHTML = `<i class="fa-solid fa-check"></i><span>已自动保存</span>`;
+        saveStatusTimer = window.setTimeout(() => {
+            if (saveStatus === 'saved' && refs?.saveStatusEl) {
+                refs.saveStatusEl.className = 'st-d-save-status is-idle';
+                refs.saveStatusEl.innerHTML = '';
+                saveStatus = 'idle';
+            }
+        }, 2400);
+    } else if (status === 'error') {
+        el.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i><span>保存失败${errMsg ? `（${esc(errMsg)}）` : ''}</span>`;
+    } else {
+        el.innerHTML = '';
+    }
+}
+
+function syncNativeActiveCharInputs(ch, payload) {
+    if (!isCurrentActiveChar()) return;
+    const setVal = (id, val) => {
+        if (val === undefined) return;
+        const el = document.getElementById(id);
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+            el.value = String(val);
+        }
+    };
+    const d = payload.data ?? {};
+    setVal('description_textarea', d.description);
+    setVal('personality_textarea', d.personality);
+    setVal('scenario_pole', d.scenario);
+    setVal('firstmessage_textarea', d.first_mes);
+    setVal('mes_example_textarea', d.mes_example);
+    setVal('creator_notes_textarea', d.creator_notes);
+    setVal('system_prompt_textarea', d.system_prompt);
+    setVal('post_history_instructions_textarea', d.post_history_instructions);
+    setVal('creator_textarea', d.creator);
+    setVal('character_version_textarea', d.character_version);
+    const dp = d.extensions?.depth_prompt;
+    if (dp) {
+        setVal('depth_prompt_prompt', dp.prompt);
+        setVal('depth_prompt_depth', dp.depth);
+        setVal('depth_prompt_role', dp.role);
+    }
+    try {
+        const ctx = getCtx();
+        if (ctx?.eventSource?.emit && ctx?.eventTypes?.CHARACTER_EDITED) {
+            void ctx.eventSource.emit(ctx.eventTypes.CHARACTER_EDITED, { detail: { id: currentIdx, character: ch } });
+        }
+    } catch {
+        /* 忽略 */
+    }
+}
+
+function flushPendingSave() {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = 0;
+    const batch = pendingPatch;
+    if (!batch) return saveChain;
+    pendingPatch = null;
+
+    const payload = { ...batch.top };
+    if (Object.keys(batch.data).length > 0 || batch.depthPrompt) {
+        payload.data = { ...batch.data };
+        if (batch.depthPrompt) {
+            payload.data.extensions = {
+                ...(payload.data.extensions ?? {}),
+                depth_prompt: { ...batch.depthPrompt },
+            };
+        }
+    }
+
+    updateSaveStatusUI('saving');
+
+    saveChain = saveChain
+        .catch(() => {})
+        .then(async () => {
+            try {
+                await mergeCharacterAttributes(batch.avatar, payload);
+                const ch = getCtx()?.characters?.find(c => c?.avatar === batch.avatar);
+                if (ch) syncNativeActiveCharInputs(ch, payload);
+                if (!pendingPatch) updateSaveStatusUI('saved');
+                notifyChanged();
+            } catch (err) {
+                console.warn('[BetterTavern UI] 自动保存角色卡字段失败:', err);
+                updateSaveStatusUI('error', err?.message || '网络异常');
+                toast('error', `自动保存失败：${err?.message || err}`);
+            }
+        });
+
+    return saveChain;
+}
+
+function queueCharacterFieldEdit(field, value, { immediate = false } = {}) {
+    const ch = getChar();
+    if (!ch || !ch.avatar) return;
+
+    // 切卡保护：若未落盘的改动属于另一张卡，先立即 flush
+    if (pendingPatch && pendingPatch.avatar !== ch.avatar) {
+        void flushPendingSave();
+    }
+
+    ch.data = ch.data || {};
+    if (!pendingPatch) {
+        pendingPatch = { avatar: ch.avatar, idx: currentIdx, top: {}, data: {}, depthPrompt: null };
+    }
+
+    const dualFields = new Set(['description', 'personality', 'scenario', 'first_mes', 'mes_example']);
+    if (dualFields.has(field)) {
+        const str = String(value ?? '');
+        ch[field] = str;
+        ch.data[field] = str;
+        pendingPatch.top[field] = str;
+        pendingPatch.data[field] = str;
+    } else if (field === 'creator_notes') {
+        const str = String(value ?? '');
+        ch.creatorcomment = str;
+        ch.data.creator_notes = str;
+        pendingPatch.top.creatorcomment = str;
+        pendingPatch.data.creator_notes = str;
+    } else if (field === 'creator') {
+        const str = String(value ?? '');
+        ch.creator = str;
+        ch.data.creator = str;
+        pendingPatch.data.creator = str;
+        renderHead();
+    } else if (field === 'character_version') {
+        const str = String(value ?? '');
+        ch.data.character_version = str;
+        pendingPatch.data.character_version = str;
+        renderHead();
+    } else if (field === 'system_prompt' || field === 'post_history_instructions') {
+        const str = String(value ?? '');
+        ch.data[field] = str;
+        pendingPatch.data[field] = str;
+    } else if (field === 'alternate_greetings') {
+        const arr = Array.isArray(value) ? value.map(v => String(v ?? '')) : [];
+        ch.data.alternate_greetings = arr;
+        pendingPatch.data.alternate_greetings = arr;
+    } else if (field === 'depth_prompt') {
+        ch.data.extensions = ch.data.extensions || {};
+        const prev =
+            ch.data.extensions.depth_prompt && typeof ch.data.extensions.depth_prompt === 'object'
+                ? ch.data.extensions.depth_prompt
+                : { prompt: '', depth: 4, role: 'system' };
+        const next = { ...prev, ...value };
+        ch.data.extensions.depth_prompt = next;
+        pendingPatch.depthPrompt = { ...next };
+    } else {
+        return;
+    }
+
+    if (immediate) {
+        void flushPendingSave();
+        return;
+    }
+
+    updateSaveStatusUI('pending');
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = window.setTimeout(() => {
+        void flushPendingSave();
+    }, 650);
 }
 
 async function toggleFavorite() {
@@ -786,11 +977,9 @@ async function executeDeleteCharacter() {
     if (cancelBtn) cancelBtn.disabled = true;
 
     try {
-        const scriptMod = await getScriptMod();
-        if (typeof scriptMod.deleteCharacter === 'function') {
-            await scriptMod.deleteCharacter(ch.avatar, { deleteChats });
-        } else {
-            throw new Error('酒馆未暴露 deleteCharacter 接口');
+        const { deleted, failed } = await deleteCharactersSilently([ch.avatar], { deleteChats });
+        if (deleted.length === 0) {
+            throw new Error(failed[0]?.error || '服务端拒绝删除该角色卡');
         }
 
         if (worldsToDelete.length > 0) {
@@ -826,7 +1015,28 @@ async function executeDeleteCharacter() {
 /* 头部 Popover（标签选择/新建、导出、更多原生功能）                      */
 /* ------------------------------------------------------------------ */
 
-function setPopover(name) {
+function positionHeaderPopover(popEl, anchorEl) {
+    if (!(popEl instanceof HTMLElement) || !(anchorEl instanceof HTMLElement)) return;
+    const rect = anchorEl.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const popRect = popEl.getBoundingClientRect();
+    const popW = Math.min(Math.max(popRect.width || 184, 168), vw - 16);
+    const popH = Math.min(popRect.height || 180, Math.round(vh * 0.56));
+    let left = rect.left;
+    if (left + popW > vw - 8) left = Math.max(8, rect.right - popW);
+    left = Math.max(8, Math.min(vw - popW - 8, left));
+    let top = rect.bottom + 6;
+    if (top + popH > vh - 12 && rect.top - popH - 6 >= 8) {
+        top = rect.top - popH - 6;
+    }
+    popEl.style.left = `${Math.round(left)}px`;
+    popEl.style.top = `${Math.round(Math.max(8, top))}px`;
+    popEl.style.right = 'auto';
+    popEl.style.bottom = 'auto';
+}
+
+function setPopover(name, anchorEl = null) {
     openPopover = name;
     if (!refs) return;
     refs.tagPop.hidden = name !== 'tags';
@@ -834,6 +1044,21 @@ function setPopover(name) {
     refs.morePop.hidden = name !== 'more';
     if (name === 'tags') renderTagPopover();
     if (name === 'more') renderMorePopover();
+
+    const activePop = name === 'export' ? refs.exportPop : name === 'more' ? refs.morePop : null;
+    if (activePop) {
+        if (window.innerWidth <= 768) {
+            const trigger =
+                anchorEl ||
+                refs.head?.querySelector(`[data-head-act="${name}"]`);
+            positionHeaderPopover(activePop, trigger);
+        } else {
+            activePop.style.removeProperty('left');
+            activePop.style.removeProperty('top');
+            activePop.style.removeProperty('right');
+            activePop.style.removeProperty('bottom');
+        }
+    }
 }
 
 function renderTagPopover() {
@@ -1161,87 +1386,91 @@ function tabWorld(ch) {
             .join('');
 
     return `
-        <div class="st-d-card">
-            <div class="st-d-card-head">
-                <div>
-                    <h4 class="st-d-card-t"><i class="fa-solid fa-globe"></i> 角色主世界书</h4>
-                    <p class="st-d-card-s">每当与此角色对话时自动激活的主世界书</p>
+        <div class="st-d-world-wrap">
+            <div class="st-d-card is-compact">
+                <div class="st-d-card-head">
+                    <div class="st-d-card-head-text">
+                        <h4 class="st-d-card-t"><i class="fa-solid fa-globe"></i> 角色主世界书</h4>
+                        <span class="st-d-card-s">对话时自动激活</span>
+                    </div>
+                    <div class="st-d-card-ops">
+                        ${f.world ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-open-world="${esc(f.world)}"><i class="fa-solid fa-book-open"></i> 打开编辑</button>` : ''}
+                        <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="new-primary-world"><i class="fa-solid fa-plus"></i> 新建并绑定</button>
+                    </div>
                 </div>
-                <div class="st-d-card-ops">
-                    ${f.world ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-open-world="${esc(f.world)}"><i class="fa-solid fa-book-open"></i> 打开编辑</button>` : ''}
-                    <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="new-primary-world"><i class="fa-solid fa-plus"></i> 新建并绑定</button>
-                </div>
+                <select class="st-d-select" data-bind="primary-world">
+                    ${optionsHtml(f.world)}
+                </select>
             </div>
-            <select class="st-d-select" data-bind="primary-world">
-                ${optionsHtml(f.world)}
-            </select>
-        </div>
 
-        <div class="st-d-card">
-            <div class="st-d-card-head">
-                <div>
-                    <h4 class="st-d-card-t"><i class="fa-solid fa-layer-group"></i> 附加世界书（Auxiliary）</h4>
-                    <p class="st-d-card-s">与主世界书同时生效的额外绑定世界书，可多选</p>
-                </div>
-            </div>
-            <div class="st-d-aux-chips">
-                ${
-                    auxWorlds.length === 0
-                        ? `<span class="st-d-empty-inline">暂未绑定附加世界书</span>`
-                        : auxWorlds
-                              .map(
-                                  w => `
-                        <span class="st-d-aux-chip">
-                            <button type="button" class="st-d-aux-open" data-open-world="${esc(w)}" title="打开世界书">${esc(w)}</button>
-                            <button type="button" class="st-d-aux-rm" data-rm-aux="${esc(w)}" title="移除绑定"><i class="fa-solid fa-xmark"></i></button>
-                        </span>`,
-                              )
-                              .join('')
-                }
-            </div>
-            ${
-                availAux.length > 0
-                    ? `<select class="st-d-select" data-bind="add-aux-world">
-                           <option value="">+ 选择并添加一本附加世界书…</option>
-                           ${availAux.map(w => `<option value="${esc(w)}">${esc(w)}</option>`).join('')}
-                       </select>`
-                    : ''
-            }
-        </div>
-
-        <div class="st-d-card">
-            <div class="st-d-card-head">
-                <div>
-                    <h4 class="st-d-card-t"><i class="fa-solid fa-passport"></i> 当前聊天世界书（Chat Lorebook）</h4>
-                    <p class="st-d-card-s">仅对当前这一条聊天存档生效的专属世界书</p>
+            <div class="st-d-card is-compact">
+                <div class="st-d-card-head">
+                    <div class="st-d-card-head-text">
+                        <h4 class="st-d-card-t"><i class="fa-solid fa-layer-group"></i> 附加世界书</h4>
+                        <span class="st-d-card-s">与主世界书同时生效，可多选</span>
+                    </div>
                 </div>
                 ${
-                    isCurrent && chatWorld
-                        ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-open-world="${esc(chatWorld)}"><i class="fa-solid fa-book-open"></i> 打开编辑</button>`
+                    auxWorlds.length > 0
+                        ? `<div class="st-d-aux-chips">
+                               ${auxWorlds
+                                   .map(
+                                       w => `
+                               <span class="st-d-aux-chip">
+                                   <button type="button" class="st-d-aux-open" data-open-world="${esc(w)}" title="打开世界书">${esc(w)}</button>
+                                   <button type="button" class="st-d-aux-rm" data-rm-aux="${esc(w)}" title="移除绑定"><i class="fa-solid fa-xmark"></i></button>
+                               </span>`,
+                                   )
+                                   .join('')}
+                           </div>`
                         : ''
                 }
+                ${
+                    availAux.length > 0
+                        ? `<select class="st-d-select" data-bind="add-aux-world">
+                               <option value="">+ 选择并添加一本附加世界书…</option>
+                               ${availAux.map(w => `<option value="${esc(w)}">${esc(w)}</option>`).join('')}
+                           </select>`
+                        : auxWorlds.length === 0
+                          ? `<span class="st-d-empty-inline">暂未绑定附加世界书</span>`
+                          : ''
+                }
             </div>
-            ${
-                isCurrent
-                    ? `<select class="st-d-select" data-bind="chat-world">${optionsHtml(chatWorld)}</select>`
-                    : `<div class="st-d-inline-note">
-                           <span>聊天世界书绑定在具体对话存档上。进入该角色对话后即可在此直接切换或解绑。</span>
-                           <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="enter-for-chat-world">进入最新对话</button>
-                       </div>`
-            }
-        </div>
 
-        <div class="st-d-card">
-            <div class="st-d-card-head">
-                <div>
-                    <h4 class="st-d-card-t"><i class="fa-solid fa-book-bookmark"></i> 角色卡内嵌世界书</h4>
-                    <p class="st-d-card-s">${bookEntries > 0 ? `内含「${esc(f.characterBook?.name || '未命名')}」· 共 ${bookEntries} 条设定` : '该角色卡未携带内嵌世界书'}</p>
+            <div class="st-d-card is-compact">
+                <div class="st-d-card-head">
+                    <div class="st-d-card-head-text">
+                        <h4 class="st-d-card-t"><i class="fa-solid fa-passport"></i> 当前聊天世界书</h4>
+                        <span class="st-d-card-s">仅对当前存档生效</span>
+                    </div>
+                    ${
+                        isCurrent && chatWorld
+                            ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-open-world="${esc(chatWorld)}"><i class="fa-solid fa-book-open"></i> 打开编辑</button>`
+                            : ''
+                    }
                 </div>
                 ${
-                    bookEntries > 0
-                        ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="import-embed-lore"><i class="fa-solid fa-download"></i> 导入并绑定</button>`
-                        : ''
+                    isCurrent
+                        ? `<select class="st-d-select" data-bind="chat-world">${optionsHtml(chatWorld)}</select>`
+                        : `<div class="st-d-inline-note">
+                               <span>进入该角色对话后即可直接切换或解绑当前聊天世界书。</span>
+                               <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="enter-for-chat-world">进入最新对话</button>
+                           </div>`
                 }
+            </div>
+
+            <div class="st-d-card is-compact">
+                <div class="st-d-card-head">
+                    <div class="st-d-card-head-text">
+                        <h4 class="st-d-card-t"><i class="fa-solid fa-book-bookmark"></i> 角色卡内嵌世界书</h4>
+                        <span class="st-d-card-s">${bookEntries > 0 ? `内含「${esc(f.characterBook?.name || '未命名')}」· 共 ${bookEntries} 条` : '该角色卡未携带内嵌世界书'}</span>
+                    </div>
+                    ${
+                        bookEntries > 0
+                            ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="import-embed-lore"><i class="fa-solid fa-download"></i> 导入并绑定</button>`
+                            : ''
+                    }
+                </div>
             </div>
         </div>`;
 }
@@ -1305,44 +1534,136 @@ function tabPersonas(ch) {
 
 function tabOverview(ch) {
     const f = getField(ch);
-    return [
-        section('描述', f.description),
-        section('性格', f.personality),
-        section('场景', f.scenario),
-        section('系统提示', f.systemPrompt),
-    ].join('');
+    return `
+        <div class="st-d-edit-form">
+            <div class="st-d-meta-grid">
+                <label class="st-d-field">
+                    <span class="st-d-h">创作者（Creator）</span>
+                    <input type="text" class="st-d-input" data-edit-field="creator" value="${esc(f.creator)}" placeholder="作者名（可选）">
+                </label>
+                <label class="st-d-field">
+                    <span class="st-d-h">版本号（Version）</span>
+                    <input type="text" class="st-d-input" data-edit-field="character_version" value="${esc(f.version)}" placeholder="如 1.0.0（可选）">
+                </label>
+            </div>
+            <label class="st-d-field">
+                <span class="st-d-h">角色描述（Description）</span>
+                <textarea class="st-d-textarea" rows="7" data-edit-field="description" placeholder="输入角色的外貌、背景与人设描述…">${esc(f.description)}</textarea>
+            </label>
+            <label class="st-d-field">
+                <span class="st-d-h">性格摘要（Personality）</span>
+                <textarea class="st-d-textarea" rows="3" data-edit-field="personality" placeholder="输入简短性格摘要（可选）…">${esc(f.personality)}</textarea>
+            </label>
+            <label class="st-d-field">
+                <span class="st-d-h">情景（Scenario）</span>
+                <textarea class="st-d-textarea" rows="3" data-edit-field="scenario" placeholder="输入当前对话背景情景（可选）…">${esc(f.scenario)}</textarea>
+            </label>
+            <label class="st-d-field">
+                <span class="st-d-h">系统提示词覆盖（System Prompt）</span>
+                <textarea class="st-d-textarea" rows="3" data-edit-field="system_prompt" placeholder="留空则使用全局预设系统提示词…">${esc(f.systemPrompt)}</textarea>
+            </label>
+            <label class="st-d-field">
+                <span class="st-d-h">后置历史指令（Post-History Instructions）</span>
+                <textarea class="st-d-textarea" rows="3" data-edit-field="post_history_instructions" placeholder="插入在聊天历史之后的指令（可选）…">${esc(f.postHistory)}</textarea>
+            </label>
+        </div>`;
 }
 
 function tabGreetings(ch) {
     const f = getField(ch);
-    const alt = f.greetings
-        .map(
-            (g, i) => `
-            <section class="st-d-section">
-                <h4 class="st-d-h">备选开场白 ${i + 1}</h4>
-                <div class="st-d-text">${esc(g)}</div>
-            </section>`,
-        )
-        .join('');
+    const altHtml =
+        f.greetings.length === 0
+            ? `<div class="st-d-empty">暂无备选开场白，点击右上角「新增备选开场白」添加。</div>`
+            : f.greetings
+                  .map(
+                      (g, i) => `
+                <div class="st-d-alt-card">
+                    <div class="st-d-alt-head">
+                        <span class="st-d-alt-idx">备选开场白 #${i + 1}</span>
+                        <span class="st-d-alt-len">${String(g ?? '').length} 字</span>
+                        <div class="st-d-alt-ops">
+                            ${
+                                i > 0
+                                    ? `<button type="button" class="st-icon-btn st-d-alt-btn" data-alt-act="up" data-alt-idx="${i}" title="上移"><i class="fa-solid fa-arrow-up"></i></button>`
+                                    : ''
+                            }
+                            ${
+                                i < f.greetings.length - 1
+                                    ? `<button type="button" class="st-icon-btn st-d-alt-btn" data-alt-act="down" data-alt-idx="${i}" title="下移"><i class="fa-solid fa-arrow-down"></i></button>`
+                                    : ''
+                            }
+                            <button type="button" class="st-icon-btn st-d-alt-btn is-danger" data-alt-act="delete" data-alt-idx="${i}" title="删除此备选开场白">
+                                <i class="fa-regular fa-trash-can"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <textarea class="st-d-textarea" rows="4" data-alt-greeting-idx="${i}" placeholder="输入第 ${i + 1} 条备选开场白…">${esc(g)}</textarea>
+                </div>`,
+                  )
+                  .join('');
+
     return `
-        <section class="st-d-section">
-            <h4 class="st-d-h">默认开场白</h4>
-            ${f.firstMes.trim() ? `<div class="st-d-text">${esc(f.firstMes)}</div>` : '<div class="st-d-empty">（未填写）</div>'}
-        </section>
-        ${alt}`;
+        <div class="st-d-edit-form">
+            <label class="st-d-field">
+                <span class="st-d-h">默认开场白（First Message）</span>
+                <textarea class="st-d-textarea" rows="6" data-edit-field="first_mes" placeholder="输入角色的默认第一条开场白…">${esc(f.firstMes)}</textarea>
+            </label>
+            <div class="st-d-alt-section">
+                <div class="st-chats-head">
+                    <h4 class="st-d-h">备选开场白（${f.greetings.length}）</h4>
+                    <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-alt-act="add">
+                        <i class="fa-solid fa-plus"></i> 新增备选开场白
+                    </button>
+                </div>
+                <div class="st-d-alt-list">${altHtml}</div>
+            </div>
+        </div>`;
 }
 
 function tabExample(ch) {
     const f = getField(ch);
-    return section('示例对话', f.example, { empty: '（无示例对话）' });
+    return `
+        <div class="st-d-edit-form">
+            <label class="st-d-field">
+                <span class="st-d-h">示例对话（Messages Example）</span>
+                <textarea class="st-d-textarea is-code" rows="13" data-edit-field="mes_example" placeholder="<START>&#10;{{user}}: ...&#10;{{char}}: ...">${esc(f.example)}</textarea>
+            </label>
+        </div>`;
 }
 
 function tabNotes(ch) {
     const f = getField(ch);
-    return [
-        section('作者注释', f.notes, { empty: '（作者没有留下说明）' }),
-        section('后置提示', f.postHistory),
-    ].join('');
+    const dp = f.depthPrompt;
+    return `
+        <div class="st-d-edit-form">
+            <label class="st-d-field">
+                <span class="st-d-h">创作者备注（Creator Notes，不发送给模型）</span>
+                <textarea class="st-d-textarea" rows="6" data-edit-field="creator_notes" placeholder="记录角色卡用法说明、推荐预设或游玩备注…">${esc(f.notes)}</textarea>
+            </label>
+            <div class="st-d-card is-compact">
+                <div class="st-d-card-head">
+                    <div class="st-d-card-head-text">
+                        <h4 class="st-d-card-t"><i class="fa-solid fa-note-sticky"></i> 角色深度注释（Character's Note）</h4>
+                        <span class="st-d-card-s">按指定深度注入上下文</span>
+                    </div>
+                </div>
+                <textarea class="st-d-textarea" rows="4" data-edit-dp="prompt" placeholder="留空则不注入角色深度注释…">${esc(dp.prompt)}</textarea>
+                <div class="st-d-dp-row">
+                    <label class="st-d-dp-item">
+                        <span>注入深度 (Depth)</span>
+                        <input type="number" class="st-d-input st-d-dp-num" min="0" max="999" step="1" data-edit-dp="depth" value="${esc(dp.depth)}">
+                    </label>
+                    <label class="st-d-dp-item">
+                        <span>消息角色 (Role)</span>
+                        <select class="st-d-select st-d-dp-sel" data-edit-dp="role">
+                            <option value="system"${dp.role === 'system' ? ' selected' : ''}>System</option>
+                            <option value="user"${dp.role === 'user' ? ' selected' : ''}>User</option>
+                            <option value="assistant"${dp.role === 'assistant' ? ' selected' : ''}>Assistant</option>
+                        </select>
+                    </label>
+                </div>
+            </div>
+        </div>`;
 }
 
 function renderBody() {
@@ -1472,6 +1793,9 @@ export async function open(idx, { tab = 'chats' } = {}) {
     const ch = getCtx()?.characters?.[n];
     if (!Number.isFinite(n) || !ch) return;
 
+    await flushPendingSave();
+    updateSaveStatusUI('idle');
+
     currentIdx = n;
     currentTab = tab;
     chatFilterQuery = '';
@@ -1510,6 +1834,8 @@ export function openCurrent(opts = {}) {
 
 export function close() {
     if (!root) return;
+    void flushPendingSave();
+    updateSaveStatusUI('idle');
     setPopover(null);
     deleteConfirmOpen = false;
     deleteBusy = false;
@@ -1604,8 +1930,11 @@ export function mount({
             <div class="st-d-body"></div>
 
             <footer class="st-d-foot">
-                <button type="button" class="st-btn st-btn-ghost" data-act="close">关闭</button>
-                <button type="button" class="st-btn st-btn-primary" data-act="open-chat">进入最新对话</button>
+                <span class="st-d-save-status is-idle" aria-live="polite"></span>
+                <div class="st-d-foot-acts">
+                    <button type="button" class="st-btn st-btn-ghost" data-act="close">关闭</button>
+                    <button type="button" class="st-btn st-btn-primary" data-act="open-chat">进入最新对话</button>
+                </div>
             </footer>
 
             <div class="st-del-overlay" hidden></div>
@@ -1615,6 +1944,7 @@ export function mount({
 
     refs = {
         modal: root.querySelector('.st-d-modal'),
+        head: root.querySelector('.st-d-head'),
         body: root.querySelector('.st-d-body'),
         cover: root.querySelector('.st-d-cover'),
         title: root.querySelector('.st-d-name'),
@@ -1627,14 +1957,16 @@ export function mount({
         morePop: root.querySelector('.st-d-more-pop'),
         tabs: [...root.querySelectorAll('.st-d-tab')],
         openBtn: root.querySelector('[data-act="open-chat"]'),
+        saveStatusEl: root.querySelector('.st-d-save-status'),
         delOverlay: root.querySelector('.st-del-overlay'),
     };
 
     root.querySelector('.st-d-veil').addEventListener('click', close);
     root.querySelector('.st-d-close').addEventListener('click', close);
     root.querySelector('[data-act="close"]').addEventListener('click', close);
-    refs.openBtn.addEventListener('click', () => {
+    refs.openBtn.addEventListener('click', async () => {
         const idx = currentIdx;
+        await flushPendingSave();
         close();
         if (idx !== null && document.body.classList.contains('st-shelf-open')) {
             onOpenChat?.(idx, null);
@@ -1682,9 +2014,20 @@ export function mount({
         }
         if (headAct === 'tags' || headAct === 'export' || headAct === 'more') {
             event.stopPropagation();
-            setPopover(openPopover === headAct ? null : headAct);
+            const triggerBtn = event.target.closest('[data-head-act]');
+            setPopover(openPopover === headAct ? null : headAct, triggerBtn);
         }
     });
+
+    refs.head?.querySelector('.st-d-actions')?.addEventListener(
+        'scroll',
+        () => {
+            if (openPopover === 'export' || openPopover === 'more') {
+                setPopover(null);
+            }
+        },
+        { passive: true },
+    );
 
     /* 标签 Popover 交互 */
     refs.tagPop.addEventListener('click', event => {
@@ -1824,24 +2167,85 @@ export function mount({
             return;
         }
 
+        const altBtn = event.target.closest('[data-alt-act]');
+        if (altBtn) {
+            const ch = getChar();
+            if (!ch) return;
+            const actType = altBtn.dataset.altAct;
+            const cur = [...getField(ch).greetings];
+            const i = Number(altBtn.dataset.altIdx);
+            if (actType === 'add') {
+                cur.push('');
+                queueCharacterFieldEdit('alternate_greetings', cur, { immediate: true });
+                renderBody();
+                const areas = refs.body.querySelectorAll('[data-alt-greeting-idx]');
+                areas[areas.length - 1]?.focus();
+                return;
+            }
+            if (!Number.isInteger(i) || i < 0 || i >= cur.length) return;
+            if (actType === 'delete') {
+                cur.splice(i, 1);
+            } else if (actType === 'up' && i > 0) {
+                [cur[i - 1], cur[i]] = [cur[i], cur[i - 1]];
+            } else if (actType === 'down' && i < cur.length - 1) {
+                [cur[i], cur[i + 1]] = [cur[i + 1], cur[i]];
+            }
+            queueCharacterFieldEdit('alternate_greetings', cur, { immediate: true });
+            renderBody();
+            return;
+        }
+
         const act = event.target.closest('[data-act]')?.dataset.act;
         if (act === 'recalc-stats' && currentIdx !== null) {
             const ch = getChar();
             if (ch) void triggerStatsCompute(ch);
         } else if (act === 'new-chat' && currentIdx !== null) {
             const idx = currentIdx;
-            close();
-            onNewChat?.(idx);
+            void flushPendingSave().then(() => {
+                close();
+                onNewChat?.(idx);
+            });
         } else if (act === 'new-primary-world') {
             void createAndBindPrimaryWorld();
         } else if (act === 'import-embed-lore') {
             void importEmbeddedLore();
         } else if (act === 'enter-for-chat-world' && currentIdx !== null) {
             const idx = currentIdx;
-            close();
-            onOpenChat?.(idx, null);
+            void flushPendingSave().then(() => {
+                close();
+                onOpenChat?.(idx, null);
+            });
         } else if (act === 'convert-to-persona') {
             void convertToPersona();
+        }
+    });
+
+    /* 可编辑表单输入防抖自动保存（概览 / 主与备选开场白 / 示例 / 作者注释与深度注释） */
+    refs.body.addEventListener('input', event => {
+        const target = event.target;
+        if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+        if (target.dataset.editField) {
+            queueCharacterFieldEdit(target.dataset.editField, target.value);
+            return;
+        }
+        if (target.dataset.altGreetingIdx !== undefined) {
+            const ch = getChar();
+            const i = Number(target.dataset.altGreetingIdx);
+            if (!ch || !Number.isInteger(i) || i < 0) return;
+            const cur = [...getField(ch).greetings];
+            cur[i] = target.value;
+            const lenEl = target.closest('.st-d-alt-card')?.querySelector('.st-d-alt-len');
+            if (lenEl) lenEl.textContent = `${target.value.length} 字`;
+            queueCharacterFieldEdit('alternate_greetings', cur);
+            return;
+        }
+        if (target.dataset.editDp === 'prompt') {
+            queueCharacterFieldEdit('depth_prompt', { prompt: target.value });
+        } else if (target.dataset.editDp === 'depth') {
+            const n = Number(target.value);
+            if (Number.isFinite(n) && n >= 0) {
+                queueCharacterFieldEdit('depth_prompt', { depth: Math.round(n) });
+            }
         }
     });
 
@@ -1858,8 +2262,13 @@ export function mount({
         }
     });
 
-    /* 下拉框绑定（主世界书 / 附加世界书 / 当前聊天世界书） */
+    /* 下拉框绑定（主世界书 / 附加世界书 / 当前聊天世界书 / 深度注释 Role） */
     refs.body.addEventListener('change', event => {
+        const dpRole = event.target.closest('[data-edit-dp="role"]');
+        if (dpRole instanceof HTMLSelectElement) {
+            queueCharacterFieldEdit('depth_prompt', { role: dpRole.value }, { immediate: true });
+            return;
+        }
         const sel = event.target.closest('[data-bind]');
         if (!sel) return;
         const kind = sel.dataset.bind;

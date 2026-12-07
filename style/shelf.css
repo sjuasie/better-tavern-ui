@@ -7,7 +7,8 @@ body.st-modern #st-shelf {
     inset: 0;
     width: 100vw;
     height: 100dvh;
-    z-index: 2900;
+    /* 保持高于酒馆原生背景与舞台，同时低于社区插件常用弹窗层（z-index: 999+），避免第 0 页打开社区弹窗被埋在书架下方 */
+    z-index: 200;
     display: none;
     flex-direction: column;
     background: var(--sh-bg-main);
@@ -1821,14 +1822,16 @@ body.st-modern #st-shelf .st-empty-desc {
         flex: 0 0 auto;
         height: auto;
         flex-wrap: wrap;
-        padding: 9px 12px;
-        gap: 8px;
+        padding: 8px 10px;
+        gap: 6px;
+        max-width: 100%;
     }
 
     body.st-modern #st-shelf .st-main-heading {
         align-items: center;
         gap: 6px;
         flex: 1 1 auto;
+        min-width: 0;
     }
 
     body.st-modern #st-shelf .st-main-title {
@@ -1837,9 +1840,17 @@ body.st-modern #st-shelf .st-empty-desc {
 
     body.st-modern #st-shelf .st-tools {
         width: 100%;
+        max-width: 100%;
+        min-width: 0;
         justify-content: space-between;
         gap: 4px;
         flex-wrap: nowrap;
+        box-sizing: border-box;
+    }
+
+    body.st-modern #st-shelf .st-tools > .st-pop-wrap {
+        min-width: 0;
+        flex: 0 1 auto;
     }
 
     body.st-modern #st-shelf .st-temp-chat-btn {
@@ -1847,23 +1858,27 @@ body.st-modern #st-shelf .st-empty-desc {
         padding: 0 7px;
         font-size: var(--st-fs-sm);
         gap: 4px;
+        min-width: 0;
+        flex: 0 1 auto;
     }
 
     body.st-modern #st-shelf .st-view-seg {
         height: var(--st-ctl-md);
+        flex: 0 0 auto;
     }
 
     body.st-modern #st-shelf .st-view-seg button {
-        width: var(--st-ctl-sm);
+        width: 24px;
         height: var(--st-ctl-sm);
         font-size: var(--st-fs-sm);
     }
 
     body.st-modern #st-shelf .st-width-btn {
-        width: var(--st-ctl-md);
+        width: 28px;
         height: var(--st-ctl-md);
         padding: 0;
         justify-content: center;
+        flex: 0 0 auto;
     }
 
     body.st-modern #st-shelf .st-width-btn-val {
@@ -1880,9 +1895,10 @@ body.st-modern #st-shelf .st-empty-desc {
     body.st-modern #st-shelf .st-sort-btn {
         height: var(--st-ctl-md);
         padding: 0 6px;
-        gap: 4px;
+        gap: 3px;
         font-size: var(--st-fs-sm);
         max-width: 82px;
+        min-width: 0;
     }
 
     body.st-modern #st-shelf .st-sort-label {
@@ -1892,6 +1908,7 @@ body.st-modern #st-shelf .st-empty-desc {
 
     body.st-modern #st-shelf .st-split-btn {
         height: var(--st-ctl-md);
+        flex: 0 0 auto;
     }
 
     body.st-modern #st-shelf .st-split-main {
@@ -1900,7 +1917,7 @@ body.st-modern #st-shelf .st-empty-desc {
     }
 
     body.st-modern #st-shelf .st-split-caret {
-        width: 21px;
+        width: 20px;
     }
 
     /* 手机端横向快捷筛选芯片栏 */
@@ -2681,6 +2698,132 @@ body.st-modern #st-shelf .st-tbar-clear-color {
     cursor: pointer;
 }
 
+/* 多标签组合筛选胶囊栏（#7，支持 AND / OR 切换） */
+body.st-modern #st-shelf .st-active-tags-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 7px 22px;
+    border-bottom: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
+    box-sizing: border-box;
+}
+
+body.st-modern #st-shelf .st-active-tags-bar[hidden] {
+    display: none;
+}
+
+body.st-modern #st-shelf .st-atag-lab {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg3);
+    white-space: nowrap;
+}
+
+body.st-modern #st-shelf .st-atag-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+body.st-modern #st-shelf .st-atag-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 6px 0 8px;
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+    font-size: var(--st-fs-sm);
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+body.st-modern #st-shelf .st-atag-rm {
+    width: 16px;
+    height: 16px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    opacity: 0.72;
+    font-size: var(--st-ico-sm);
+    cursor: pointer;
+}
+
+body.st-modern #st-shelf .st-atag-rm:hover {
+    opacity: 1;
+    background: var(--sh-hover);
+}
+
+body.st-modern #st-shelf .st-atag-mode {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-card);
+    gap: 2px;
+}
+
+body.st-modern #st-shelf .st-atag-mbtn {
+    height: 22px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--st-r-xs);
+    background: transparent;
+    color: var(--sh-fg2);
+    font-family: inherit;
+    font-size: var(--st-fs-sm);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+body.st-modern #st-shelf .st-atag-mbtn.is-active {
+    background: var(--sh-primary);
+    color: var(--sh-primary-fg);
+    font-weight: 500;
+}
+
+body.st-modern #st-shelf .st-atag-clear {
+    margin-left: auto;
+    border: 0;
+    padding: 2px 6px;
+    border-radius: var(--st-r-xs);
+    background: transparent;
+    color: var(--sh-fg3);
+    font-family: inherit;
+    font-size: var(--st-fs-sm);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+body.st-modern #st-shelf .st-atag-clear:hover {
+    color: var(--sh-danger);
+    background: var(--sh-danger-bg);
+}
+
+@media (max-width: 768px) {
+    body.st-modern #st-shelf .st-active-tags-bar {
+        padding: 6px 10px;
+        gap: 5px 6px;
+    }
+
+    body.st-modern #st-shelf .st-atag-lab {
+        display: none;
+    }
+}
+
 /* 主区角色卡顶部常驻悬浮多选操作条（紧邻「多选」按钮，清晰视觉层级） */
 body.st-modern #st-shelf .st-char-batch-bar {
     flex: 0 0 auto;
@@ -3219,9 +3362,28 @@ body.st-modern #st-batch-del-modal .st-bd-progress {
     }
 
     body.st-modern #st-shelf .st-char-batch-bar {
+        flex-direction: column;
+        align-items: stretch;
         margin: 8px 10px 2px;
         padding: 8px 10px;
+        gap: 8px;
+    }
+
+    body.st-modern #st-shelf .st-cbar-left {
+        width: 100%;
+        flex-wrap: nowrap;
         gap: 6px;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    body.st-modern #st-shelf .st-cbar-left::-webkit-scrollbar {
+        display: none;
+    }
+
+    body.st-modern #st-shelf .st-cbar-link {
+        white-space: nowrap;
+        flex: 0 0 auto;
     }
 
     body.st-modern #st-shelf .st-drag-trash-dock {
@@ -3234,8 +3396,22 @@ body.st-modern #st-batch-del-modal .st-bd-progress {
     }
 
     body.st-modern #st-shelf .st-cbar-ops {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(66px, 1fr));
         width: 100%;
-        justify-content: flex-end;
+        margin-left: 0;
+        gap: 6px;
+    }
+
+    body.st-modern #st-shelf .st-cbar-ops .st-btn {
+        width: 100%;
+        min-width: 0;
+        justify-content: center;
+        padding: 0 5px;
+        font-size: var(--st-fs-sm);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     body.st-modern #st-shelf.is-char-selecting .st-row {
@@ -3244,6 +3420,53 @@ body.st-modern #st-batch-del-modal .st-bd-progress {
 
     body.st-modern #st-batch-tag-modal .st-tm-foot-hint {
         display: none;
+    }
+}
+
+@media (max-width: 440px) {
+    body.st-modern #st-shelf .st-tools {
+        gap: 3px;
+    }
+
+    body.st-modern #st-shelf .st-temp-chat-btn {
+        padding: 0 6px;
+        gap: 3px;
+    }
+
+    body.st-modern #st-shelf .st-temp-chat-btn i {
+        display: none;
+    }
+
+    body.st-modern #st-shelf .st-sort-btn {
+        max-width: 72px;
+        padding: 0 5px;
+        gap: 2px;
+    }
+
+    body.st-modern #st-shelf .st-split-main {
+        padding: 0 6px;
+    }
+
+    body.st-modern #st-shelf .st-split-caret {
+        width: 18px;
+    }
+
+    body.st-modern #st-tag-manager,
+    body.st-modern #st-batch-tag-modal,
+    body.st-modern #st-batch-del-modal {
+        padding: 10px;
+    }
+
+    body.st-modern #st-tag-manager .st-tm-head,
+    body.st-modern #st-tag-manager .st-tm-toolbar,
+    body.st-modern #st-tag-manager .st-tm-list,
+    body.st-modern #st-tag-manager .st-tm-foot,
+    body.st-modern #st-batch-tag-modal .st-tm-head,
+    body.st-modern #st-batch-tag-modal .st-tm-toolbar,
+    body.st-modern #st-batch-tag-modal .st-tm-foot,
+    body.st-modern #st-batch-del-modal .st-bd-card {
+        padding-left: 12px;
+        padding-right: 12px;
     }
 }
 

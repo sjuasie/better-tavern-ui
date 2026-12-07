@@ -265,6 +265,13 @@ body.st-modern #st-workspace .st-ws-sub-item:hover {
     background: var(--sh-hover);
 }
 
+body.st-modern #st-workspace .st-ws-sub-item.is-sub {
+    padding-left: 22px;
+    min-height: var(--st-ctl-md);
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg2);
+}
+
 body.st-modern #st-workspace .st-ws-sub-item.is-active {
     background: var(--sh-sel-bg);
     border-color: var(--sh-sel-line);
@@ -328,39 +335,13 @@ body.st-modern #st-workspace .st-ws-head-left {
 
 body.st-modern #st-workspace .st-ws-sub-toggle {
     display: none;
-    align-items: center;
-    gap: 5px;
-    height: var(--st-ctl-md);
-    padding: 0 10px;
-    border: 1px solid var(--sh-sel-line);
-    border-radius: var(--st-r-sm);
-    background: var(--sh-sel-bg);
-    color: var(--sh-accent-fg);
-    font-family: inherit;
-    font-size: var(--st-fs-md);
-    font-weight: 500;
-    cursor: pointer;
     flex: 0 0 auto;
-    white-space: nowrap;
-}
-
-body.st-modern #st-workspace .st-ws-sub-cnt {
-    padding: 0 5px;
-    border-radius: var(--st-r-pill);
-    background: var(--sh-bg-card);
-    border: 1px solid var(--sh-sel-line);
-    color: var(--sh-accent-fg);
-    font-size: var(--st-fs-sm);
-    line-height: 1.45;
-    font-variant-numeric: tabular-nums;
+    width: var(--st-ctl-md);
+    height: var(--st-ctl-md);
 }
 
 body.st-modern #st-workspace .st-ws-sub-toggle[hidden] {
     display: none !important;
-}
-
-body.st-modern #st-workspace .st-ws-mob-subbar {
-    display: none;
 }
 
 body.st-modern #st-workspace .st-ws-sub-title {
@@ -376,51 +357,34 @@ body.st-modern #st-workspace .st-ws-sub-title {
 body.st-modern #st-workspace .st-ws-head-acts {
     display: flex;
     align-items: center;
-    gap: 8px;
-    flex: 0 0 auto;
-}
-
-/* Level 3：嵌套手风琴升格而成的分段页签条 */
-body.st-modern #st-workspace .st-ws-l3 {
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
     gap: 6px;
-    padding: 10px 20px;
-    border-bottom: 1px solid var(--sh-line);
-    background: var(--sh-bg-main);
+    flex: 0 0 auto;
 }
 
-body.st-modern #st-workspace .st-ws-l3[hidden] {
+body.st-modern #st-workspace .st-ws-layout-btn {
+    height: var(--st-ctl-md);
+    padding: 0 10px;
+    font-size: var(--st-fs-sm);
+    white-space: nowrap;
+}
+
+body.st-modern #st-workspace .st-ws-layout-btn[hidden] {
+    display: none !important;
+}
+
+body.st-modern #st-workspace .st-ws-layout-btn.is-active {
+    background: var(--sh-sel-bg);
+    border-color: var(--sh-sel-line);
+    color: var(--sh-accent-fg);
+}
+
+/* 手机端顶栏内嵌横向分组条（桌面端隐藏，仅 <= 768px 显示于 ☰ 与右侧按钮之间） */
+body.st-modern #st-workspace .st-ws-mob-tabs-wrap {
     display: none;
 }
 
-body.st-modern #st-workspace .st-ws-l3-pill {
-    height: var(--st-ctl-md);
-    padding: 0 13px;
-    border: 1px solid var(--sh-line-strong);
-    border-radius: var(--st-r-pill);
-    background: var(--sh-bg-card);
-    color: var(--sh-fg2);
-    font-family: inherit;
-    font-size: var(--st-fs-md);
-    font-weight: 500;
-    cursor: pointer;
-    box-shadow: var(--sh-shadow-xs);
-    transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
-}
-
-body.st-modern #st-workspace .st-ws-l3-pill:hover {
-    color: var(--sh-fg);
-    border-color: var(--sh-accent);
-}
-
-body.st-modern #st-workspace .st-ws-l3-pill.is-active {
-    background: var(--sh-sel-bg);
-    border-color: var(--sh-accent);
-    color: var(--sh-accent-fg);
-    box-shadow: var(--sh-shadow-sm);
+body.st-modern #st-workspace .st-ws-paged-hidden {
+    display: none !important;
 }
 
 body.st-modern #st-workspace .st-ws-stage {
@@ -433,7 +397,7 @@ body.st-modern #st-workspace .st-ws-stage {
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
-    padding: 20px 24px 48px;
+    padding: 20px 28px 64px;
     box-sizing: border-box;
     scrollbar-width: thin;
 }
@@ -446,7 +410,7 @@ body.st-modern #st-workspace .st-ws-stage.is-tt-assistant {
     flex-direction: column;
 }
 
-/* ---------- 寄宿面板归一化 + 修复右上角绝对定位图标与关闭按钮冲突 ---------- */
+/* ---------- 寄宿面板归一化 + 最大内容宽度治理（#4） ---------- */
 
 body.st-modern #st-workspace .drawer-content.st-ws-hosted {
     position: relative !important;
@@ -459,7 +423,7 @@ body.st-modern #st-workspace .drawer-content.st-ws-hosted {
     display: block !important;
     width: 100% !important;
     min-width: 0 !important;
-    max-width: 100% !important;
+    max-width: 920px !important;
     height: auto !important;
     max-height: none !important;
     margin: 0 !important;
@@ -491,9 +455,10 @@ body.st-modern #st-workspace .drawer-content.st-ws-hosted::after {
     display: none !important;
 }
 
-/* TauriTavern 内置应用助手（#tt-assistant 挂载在 #AdvancedFormatting 中） */
+/* TauriTavern 内置应用助手（#tt-assistant 挂载在 #AdvancedFormatting 中，宽屏自适应不受 920px 约束） */
 body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-tt-assistant {
     flex: 1 1 auto !important;
+    max-width: none !important;
     height: 100% !important;
     min-height: 0 !important;
     display: flex !important;
@@ -517,15 +482,15 @@ body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-tt-assistant .ttia-a
     display: none !important;
 }
 
-body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-semantic > #tt-assistant {
+body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-formatting > #tt-assistant {
     display: none !important;
 }
 
-body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-semantic[data-tt-assistant='assistant'] > .flex-container:not(.st-ws-sec-hidden) {
+body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-formatting[data-tt-assistant='assistant'] > .flex-container {
     display: flex !important;
 }
 
-body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-semantic[data-tt-assistant='assistant'] > .info-block:not(.st-ws-sec-hidden) {
+body.st-modern #st-workspace #AdvancedFormatting.st-ws-mode-formatting[data-tt-assistant='assistant'] > .info-block {
     display: block !important;
 }
 
@@ -574,39 +539,107 @@ body.st-modern #st-workspace #clickSlidersTips {
     background: transparent !important;
 }
 
-/* 严格隐藏未选中的二级/三级节点 */
-body.st-modern #st-workspace .st-ws-sec-hidden,
-body.st-modern #st-workspace .st-ws-ext-hidden,
-body.st-modern #st-workspace .st-ws-l3-hidden {
-    display: none !important;
-}
-
-/* 语义单列居中舒展，告别原先三列挤压 */
-body.st-modern #st-workspace .st-ws-mode-semantic #user-settings-block-content,
-body.st-modern #st-workspace .st-ws-mode-semantic .st-ws-sec-active {
+/* 整页纵向铺开布局：清晰分组卡片容器 + 顶部分组标题栏 + 充足行距，告别原生界面糊成一片 */
+body.st-modern #st-workspace .st-ws-mode-user-settings #user-settings-block-content,
+body.st-modern #st-workspace .drawer-content.st-ws-hosted .st-ws-stack-cols {
     display: flex !important;
     flex-direction: column !important;
     width: 100% !important;
-    max-width: 780px !important;
-    gap: 10px;
+    max-width: 100% !important;
+    gap: 16px !important;
+    margin-top: 14px;
 }
 
-/* 被选中的主抽屉或 L3 抽屉：隐藏丑陋手风琴头，平铺展示其内容 */
-body.st-modern #st-workspace .st-ws-primary-drawer > .inline-drawer-toggle,
-body.st-modern #st-workspace .st-ws-l3-active > .inline-drawer-toggle {
-    display: none !important;
+body.st-modern #st-workspace .st-ws-sec-block {
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: 0 0 auto !important;
+    padding: 16px 18px !important;
+    border: 1px solid var(--sh-line-strong) !important;
+    border-radius: var(--st-r-md) !important;
+    background: var(--sh-bg-side) !important;
+    box-shadow: var(--sh-shadow-xs) !important;
+    box-sizing: border-box;
+    scroll-margin-top: 14px;
 }
 
-body.st-modern #st-workspace .st-ws-primary-drawer > .inline-drawer-content,
-body.st-modern #st-workspace .st-ws-l3-active > .inline-drawer-content {
-    display: block !important;
+body.st-modern #st-workspace .st-ws-sec-block[data-btu-sec-title]::before {
+    content: attr(data-btu-sec-title);
+    display: block;
+    font-size: var(--st-fs-lg);
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--sh-fg);
+    padding-bottom: 10px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--sh-line);
 }
 
-/* 扩展程序工作台 */
+/* 顶层 .inline-drawer 统一包裹为独立设置卡片，嵌套内层抽屉降级为轻卡片，视觉层级一目了然 */
+body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer {
+    scroll-margin-top: 14px;
+    margin: 0 0 14px 0;
+    padding: 10px 14px;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-md);
+    background: var(--sh-bg-side);
+    box-shadow: var(--sh-shadow-xs);
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer .inline-drawer {
+    margin: 10px 0;
+    padding: 8px 12px;
+    border-color: var(--sh-line);
+    background: var(--sh-bg-card);
+    box-shadow: none;
+}
+
+body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer > .inline-drawer-header,
+body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer > .inline-drawer-toggle.inline-drawer-header {
+    background-color: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 2px 0 !important;
+    min-height: 28px;
+}
+
+body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer > .inline-drawer-content {
+    padding-top: 10px;
+    margin-top: 8px;
+    border-top: 1px solid var(--sh-line);
+}
+
+body.st-modern #st-workspace .st-ws-sec-block .inline-drawer {
+    background: var(--sh-bg-card);
+    border-color: var(--sh-line);
+    box-shadow: none;
+}
+
+body.st-modern #st-workspace .st-ws-anchor-flash {
+    outline: 2px solid var(--sh-accent);
+    outline-offset: 4px;
+    border-radius: var(--st-r-md);
+}
+
+/* AI 响应配置页：上下采样区与提示词列表宽度统一对齐，卡片间距分明 */
+body.st-modern #st-workspace #left-nav-panel.st-ws-mode-ai-config #openai_settings,
+body.st-modern #st-workspace #left-nav-panel.st-ws-mode-ai-config #completion_prompt_manager,
+body.st-modern #st-workspace #left-nav-panel.st-ws-mode-ai-config #completion_prompt_manager_list {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace #left-nav-panel.st-ws-mode-ai-config #completion_prompt_manager {
+    margin-top: 16px;
+}
+
+/* 扩展程序工作台：双列纵向铺开，保留所有扩展原生折叠按钮 */
 body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext .extensions_block {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
 }
 
 body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings,
@@ -616,12 +649,7 @@ body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_set
     flex: 0 0 auto !important;
     display: flex;
     flex-direction: column;
-}
-
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext:not(.st-ws-ext-is-overview) .extensions_block > .alignitemscenter,
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext:not(.st-ws-ext-is-overview) .extensions_block > hr,
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext:not(.st-ws-ext-is-overview) .extensions_block > .alignitemsflexstart {
-    display: none !important;
+    gap: 10px;
 }
 
 body.st-modern #st-workspace #rm_extensions_block .extensions_url_block .menu_button {
@@ -876,24 +904,47 @@ body.st-modern #st-workspace .avatar-container {
     color: var(--sh-fg);
 }
 
-/* ---------- 界面设置页（带立体卡片深度） ---------- */
+/* ---------- 界面设置页（与设置工作台一致的清晰卡片层级 + 分组头 + 行分割线） ---------- */
 
 body.st-modern #st-workspace .st-set-page {
-    max-width: 740px;
+    max-width: 920px;
     display: flex;
     flex-direction: column;
     gap: 16px;
 }
 
 body.st-modern #st-workspace .st-set-card {
-    padding: 18px 20px;
+    padding: 16px 20px;
     border-radius: var(--st-r-md);
-    border: 1px solid var(--sh-line);
+    border: 1px solid var(--sh-line-strong);
     background: var(--sh-bg-side);
     box-shadow: var(--sh-shadow-sm);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 0;
+    scroll-margin-top: 14px;
+}
+
+body.st-modern #st-workspace .st-set-card-head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--sh-line);
+}
+
+body.st-modern #st-workspace .st-set-card-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+body.st-modern #st-workspace .st-set-card-title-row i {
+    font-size: var(--st-ico-md);
+    color: var(--sh-accent-fg);
+    width: 16px;
+    text-align: center;
+    flex: 0 0 auto;
 }
 
 body.st-modern #st-workspace .st-set-card-h {
@@ -903,12 +954,59 @@ body.st-modern #st-workspace .st-set-card-h {
     color: var(--sh-fg);
 }
 
+body.st-modern #st-workspace .st-set-card-desc {
+    margin: 0;
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg3);
+    line-height: 1.45;
+}
+
+body.st-modern #st-workspace .st-set-subhead {
+    margin-top: 14px;
+    padding: 0 2px 6px;
+    font-size: var(--st-fs-sm);
+    font-weight: 600;
+    color: var(--sh-accent-fg);
+    letter-spacing: 0.02em;
+    border-bottom: 1px dashed var(--sh-line);
+}
+
+body.st-modern #st-workspace .st-set-group-list {
+    display: flex;
+    flex-direction: column;
+}
+
 body.st-modern #st-workspace .st-set-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
     flex-wrap: wrap;
+    padding: 13px 0;
+    border-top: 1px solid var(--sh-line);
+}
+
+body.st-modern #st-workspace .st-set-group-list > .st-set-row:first-child {
+    border-top: 0;
+}
+
+body.st-modern #st-workspace .st-set-group-list > .st-set-row:last-child {
+    padding-bottom: 2px;
+}
+
+body.st-modern #st-workspace .st-set-check-row {
+    flex-wrap: nowrap;
+    cursor: pointer;
+    border-radius: var(--st-r-sm);
+    transition: background-color 110ms ease;
+}
+
+body.st-modern #st-workspace .st-set-check-row input[type='checkbox'] {
+    flex: 0 0 auto;
+    width: 17px;
+    height: 17px;
+    accent-color: var(--sh-accent);
+    cursor: pointer;
 }
 
 body.st-modern #st-workspace .st-set-row-info {
@@ -1058,58 +1156,122 @@ body.st-modern #st-workspace .st-set-upd-acts {
     }
 
     body.st-modern #st-workspace .st-ws-head {
-        height: 46px;
-        flex: 0 0 46px;
-        padding: 0 12px;
+        height: 44px;
+        flex: 0 0 44px;
+        padding: 0 8px;
+        gap: 6px;
     }
 
-    body.st-modern #st-workspace .st-ws-sub-toggle {
-        display: inline-flex;
+    body.st-modern #st-workspace .st-ws-head-left {
+        gap: 4px;
+        height: 100%;
     }
 
-    body.st-modern #st-workspace .st-ws-mob-subbar {
-        flex: 0 0 auto;
+    body.st-modern #st-workspace .st-ws-head.has-mob-tabs .st-ws-sub-title {
+        display: none;
+    }
+
+    /* 手机端将横向滚动分组条直接嵌在顶栏 ☰ 与右侧操作按钮之间（参考图1红圈位），不额外占高度 */
+    body.st-modern #st-workspace .st-ws-head.has-mob-tabs .st-ws-mob-tabs-wrap {
+        position: relative;
+        display: flex;
+        align-items: stretch;
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 100%;
+    }
+
+    body.st-modern #st-workspace .st-ws-head.has-mob-tabs .st-ws-mob-tabs-wrap::after {
+        content: '';
+        position: absolute;
+        top: 4px;
+        right: 0;
+        bottom: 4px;
+        width: 18px;
+        pointer-events: none;
+        background: linear-gradient(to right, transparent, var(--sh-bg-side));
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-tabs {
         display: flex;
         align-items: center;
-        gap: 6px;
-        padding: 8px 12px;
-        border-bottom: 1px solid var(--sh-line);
-        background: var(--sh-bg-side);
+        gap: 2px;
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 100%;
+        padding-right: 16px;
         overflow-x: auto;
         overflow-y: hidden;
         scrollbar-width: none;
         -webkit-overflow-scrolling: touch;
     }
 
-    body.st-modern #st-workspace .st-ws-mob-subbar[hidden] {
+    body.st-modern #st-workspace .st-ws-mob-tabs::-webkit-scrollbar {
         display: none;
     }
 
-    body.st-modern #st-workspace .st-ws-mob-subbar::-webkit-scrollbar {
-        display: none;
-    }
-
-    body.st-modern #st-workspace .st-ws-mob-pill {
+    body.st-modern #st-workspace .st-ws-mob-tab {
+        position: relative;
         flex: 0 0 auto;
-        height: var(--st-ctl-md);
-        padding: 0 12px;
-        border: 1px solid var(--sh-line-strong);
-        border-radius: var(--st-r-pill);
-        background: var(--sh-bg-card);
+        display: inline-flex;
+        align-items: center;
+        height: 100%;
+        padding: 0 9px;
+        border: 0;
+        background: transparent;
         color: var(--sh-fg2);
         font-family: inherit;
         font-size: var(--st-fs-md);
         font-weight: 500;
         white-space: nowrap;
         cursor: pointer;
-        box-shadow: var(--sh-shadow-xs);
-        transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+        transition: color 120ms ease;
     }
 
-    body.st-modern #st-workspace .st-ws-mob-pill.is-active {
-        background: var(--sh-primary);
-        border-color: var(--sh-primary);
-        color: var(--sh-primary-fg);
+    body.st-modern #st-workspace .st-ws-mob-tab.is-sub {
+        font-size: var(--st-fs-sm);
+        color: var(--sh-fg3);
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-tab.is-active {
+        color: var(--sh-fg);
+        font-weight: 600;
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-tab.is-active::after {
+        content: '';
+        position: absolute;
+        left: 9px;
+        right: 9px;
+        bottom: 4px;
+        height: 2.5px;
+        border-radius: 2px;
+        background: var(--sh-accent);
+    }
+
+    body.st-modern #st-workspace .st-ws-head-acts {
+        gap: 4px;
+    }
+
+    body.st-modern #st-workspace .st-ws-layout-btn {
+        height: 28px;
+        padding: 0 7px;
+        font-size: var(--st-fs-sm);
+    }
+
+    body.st-modern #st-workspace .st-ws-close-btn {
+        height: 28px;
+        padding: 0 8px;
+    }
+
+    body.st-modern #st-workspace .st-ws-close-txt {
+        display: none;
+    }
+
+    body.st-modern #st-workspace .st-ws-sub-toggle {
+        display: grid;
+        width: 30px;
+        height: 30px;
     }
 
     body.st-modern #st-workspace .st-ws-sub {
@@ -1147,27 +1309,26 @@ body.st-modern #st-workspace .st-set-upd-acts {
         display: none;
     }
 
-    body.st-modern #st-workspace .st-ws-l3 {
-        padding: 8px 12px;
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        scrollbar-width: none;
-    }
-
-    body.st-modern #st-workspace .st-ws-l3::-webkit-scrollbar {
-        display: none;
-    }
-
-    body.st-modern #st-workspace .st-ws-l3-pill {
-        flex: 0 0 auto;
-    }
-
     body.st-modern #st-workspace .st-ws-stage {
-        padding: 14px 12px 32px;
+        padding: 10px 10px 36px;
+    }
+
+    body.st-modern #st-workspace .st-ws-sec-block {
+        padding: 12px 12px !important;
+    }
+
+    body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer {
+        padding: 8px 10px;
+        margin-bottom: 10px;
     }
 
     body.st-modern #st-workspace .st-set-card {
-        padding: 14px;
+        padding: 13px 14px;
+    }
+
+    body.st-modern #st-workspace .st-set-row {
+        padding: 11px 0;
+        gap: 10px;
     }
 
     body.st-modern #st-workspace .st-set-range-wrap {

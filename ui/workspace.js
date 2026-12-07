@@ -1,15 +1,14 @@
 /**
- * 统一现代三级设置工作台（Workspace v2.1）
+ * 统一现代设置工作台（Workspace v3.0 · 整页纵向铺开 + 锚点滚动联动）
  *
- * 真正消除叠加浮窗与手风琴（而非把所有手风琴粗暴全展开）：
- *   Level 1：主功能模块（首页复用最左导航栏，阅读页内置模块切换栏）
- *   Level 2：左侧可搜索、可拖拽调宽的语义分组 / 扩展列表
- *            - 用户设置：按真实功能拆分为「UI 主题与外观 / 主题配色 / 角色处理与杂项 / 聊天与消息 / 自动重roll / 自动续写 / 自动补全 / 语言与账号」
- *            - AI 回复格式化：按语义拆分为「上下文模板 / 指令模式 / 系统提示词与停止词」
- *            - AI 响应配置：拆分为「预设与核心采样」+ 各独立参数分区
- *            - 扩展程序：按单个扩展拆分为独立页面
- *   Level 3：右侧顶部的分段胶囊页签栏（自动把当前页面内部剩余的嵌套 .inline-drawer 手风琴升格为独立标签页，
- *            绝不把多组手风琴堆在一起或暴力全展开！）
+ * 核心设计：
+ *   1. 彻底取消破坏性的「切分隐藏二级/三级子块」（移除 .st-ws-l3 / .st-ws-mob-subbar / isolateChildPath），
+ *      杜绝动态条件控件（如流式传输、请求思维链、推理强度等）因残留隐藏类而偶发消失。
+ *   2. 主模块下所有设置分组一次性纵向铺开在同一滚动容器（.st-ws-stage）中，PC 左侧目录栏与手机端
+ *      「☰」滑出目录抽屉均作为页面锚点目录（点击平滑定位 + 滚动自动 ScrollSpy 高亮 + 搜索过滤）。
+ *   3. 所有可见顶层 .inline-drawer 默认全部展开，完整保留酒馆原生折叠按钮并持久化记忆用户的手动折叠状态；
+ *      扫描时严格使用 getClientRects().length === 0 过滤隐藏祖先中的非激活页签（兼容契约 #5）。
+ *   4. 所有常规设置表单与原生角色页统一限制内容最大宽度（920px），世界书双层工作室与 TT 助手保持宽屏自适应。
  */
 
 import { esc, getCtx, isTauriTavern, syncPopupSkinState } from '../shelf/util.js';
@@ -18,6 +17,7 @@ import { renderSettingsPage } from './settings.js';
 import { syncNativeWorldInfoSelectUI, handleWorldInfoBack } from './worldinfo.js';
 
 const WS_ID = 'st-workspace';
+const COLLAPSE_STORAGE_KEY = 'better-tavern-ui:ws-drawer-collapsed:v1';
 
 export const BUILTIN_DRAWER_IDS = new Set([
     'ai-config-button',
@@ -34,12 +34,12 @@ export const BUILTIN_DRAWER_IDS = new Set([
 const PANEL_META = {
     worldinfo: { title: '世界书', icon: 'fa-solid fa-book-atlas', mode: 'custom-wi' },
     'ai-config-button': { title: 'AI 响应配置', icon: 'fa-solid fa-sliders', mode: 'ai-config' },
-    'sys-settings-button': { title: 'API 连接', icon: 'fa-solid fa-plug', mode: 'flat-l3' },
+    'sys-settings-button': { title: 'API 连接', icon: 'fa-solid fa-plug', mode: 'generic' },
     'advanced-formatting-button': { title: 'AI 回复格式化', icon: 'fa-solid fa-font', mode: 'formatting' },
     'user-settings-button': { title: '用户设置', icon: 'fa-solid fa-user-cog', mode: 'user-settings' },
     'backgrounds-button': { title: '背景图片', icon: 'fa-solid fa-panorama', mode: 'flat' },
     'extensions-settings-button': { title: '扩展程序', icon: 'fa-solid fa-cubes', mode: 'extensions' },
-    'persona-management-button': { title: '用户设定', icon: 'fa-solid fa-face-smile', mode: 'flat-l3' },
+    'persona-management-button': { title: '用户设定', icon: 'fa-solid fa-face-smile', mode: 'generic' },
     rightNavHolder: { title: '原生角色管理', icon: 'fa-solid fa-address-card', mode: 'flat' },
     'st-ui-settings': { title: '界面设置', icon: 'fa-solid fa-gear', mode: 'custom-settings' },
 };
@@ -47,23 +47,122 @@ const PANEL_META = {
 const ALL_CLEANUP_CLASSES = [
     'st-ws-hosted',
     'st-ws-mode-ext',
-    'st-ws-mode-semantic',
-    'st-ws-mode-split',
+    'st-ws-mode-user-settings',
+    'st-ws-mode-formatting',
+    'st-ws-mode-ai-config',
     'st-ws-mode-flat',
     'st-ws-mode-tt-assistant',
-    'st-ws-ext-is-overview',
-    'st-ws-sec-hidden',
-    'st-ws-sec-active',
-    'st-ws-ext-active',
-    'st-ws-ext-hidden',
-    'st-ws-primary-drawer',
-    'st-ws-l3-hidden',
-    'st-ws-l3-active',
-    'st-ws-l3-path',
+    'st-ws-sec-block',
+    'st-ws-stack-cols',
+    'st-ws-anchor-flash',
+    'st-ws-paged-hidden',
 ];
 
 let tauriDrawersMod = null;
 let tauriDrawersLoading = null;
+let collapsedDrawerMap = null;
+
+/* ------------------------------------------------------------------ */
+/* 折叠状态持久化记忆（默认全部展开，仅持久化用户主动折叠的抽屉）         */
+/* ------------------------------------------------------------------ */
+
+function loadCollapsedDrawerMap() {
+    if (collapsedDrawerMap) return collapsedDrawerMap;
+    try {
+        const raw = localStorage.getItem(COLLAPSE_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        collapsedDrawerMap = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+        collapsedDrawerMap = {};
+    }
+    return collapsedDrawerMap;
+}
+
+function saveCollapsedDrawerMap() {
+    if (!collapsedDrawerMap) return;
+    try {
+        localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(collapsedDrawerMap));
+    } catch {
+        /* 忽略 */
+    }
+}
+
+function getDrawerMemoryKey(moduleId, drawerEl, fallbackIndex = 0) {
+    const selfId = drawerEl.id || '';
+    const parentId =
+        drawerEl.parentElement &&
+        drawerEl.parentElement.id &&
+        drawerEl.parentElement.id !== 'extensions_settings' &&
+        drawerEl.parentElement.id !== 'extensions_settings2'
+            ? drawerEl.parentElement.id
+            : '';
+    const title = extractCleanTitle(drawerEl, `drawer-${fallbackIndex}`);
+    return `${moduleId || 'ws'}::${selfId || parentId || title}`;
+}
+
+function getInlineDrawerParts(drawerEl) {
+    if (!(drawerEl instanceof HTMLElement)) return null;
+    const content = drawerEl.querySelector(':scope > .inline-drawer-content');
+    const toggle = [...drawerEl.querySelectorAll('.inline-drawer-toggle')].find(
+        el => el.closest('.inline-drawer') === drawerEl,
+    );
+    const icon = toggle?.matches('.inline-drawer-icon') ? toggle : toggle?.querySelector('.inline-drawer-icon');
+    return { content, toggle, icon };
+}
+
+function isInlineDrawerCurrentlyOpen(drawerEl) {
+    if (!(drawerEl instanceof HTMLElement)) return false;
+    if (typeof tauriDrawersMod?.isInlineDrawerOpen === 'function') {
+        try {
+            return Boolean(tauriDrawersMod.isInlineDrawerOpen(drawerEl));
+        } catch {
+            /* 回退 */
+        }
+    }
+    const parts = getInlineDrawerParts(drawerEl);
+    if (!parts) return false;
+    if (parts.icon?.classList.contains('up')) return true;
+    if (parts.icon?.classList.contains('down')) return false;
+    if (parts.content instanceof HTMLElement) {
+        return getComputedStyle(parts.content).display !== 'none';
+    }
+    return false;
+}
+
+function setInlineDrawerOpenState(drawerEl, open) {
+    if (!(drawerEl instanceof HTMLElement)) return;
+    const targetOpen = Boolean(open);
+    if (typeof tauriDrawersMod?.setInlineDrawerOpen === 'function') {
+        try {
+            if (Boolean(tauriDrawersMod.isInlineDrawerOpen?.(drawerEl)) !== targetOpen) {
+                tauriDrawersMod.setInlineDrawerOpen(drawerEl, targetOpen);
+            }
+            return;
+        } catch {
+            /* 回退到标准酒馆 DOM 同步 */
+        }
+    }
+    const parts = getInlineDrawerParts(drawerEl);
+    if (!parts) return;
+    if (parts.icon instanceof HTMLElement) {
+        parts.icon.classList.toggle('up', targetOpen);
+        parts.icon.classList.toggle('down', !targetOpen);
+        if (
+            parts.icon.classList.contains('fa-circle-chevron-down') ||
+            parts.icon.classList.contains('fa-circle-chevron-up')
+        ) {
+            parts.icon.classList.toggle('fa-circle-chevron-up', targetOpen);
+            parts.icon.classList.toggle('fa-circle-chevron-down', !targetOpen);
+        }
+    }
+    if (parts.content instanceof HTMLElement) {
+        parts.content.style.display = targetOpen ? 'block' : 'none';
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* TauriTavern 兼容 & 全屏安全区检测                                    */
+/* ------------------------------------------------------------------ */
 
 function isMobileFullscreen() {
     try {
@@ -98,7 +197,8 @@ function preloadTauriDrawers() {
 function syncTauriPanelRuntime(panel, visible) {
     const mgr = globalThis.__TAURITAVERN_PANEL_RUNTIME__;
     const slotId = panel?.dataset?.ttRuntimeSlotId;
-    if (!mgr || !slotId) return;
+    // 兼容契约 #7：仅在节点仍挂载于文档树（isConnected === true）时调 reconcile()
+    if (!mgr || !slotId || !panel?.isConnected) return;
     try {
         mgr.setVisible?.(slotId, Boolean(visible));
         if (visible) mgr.reconcile?.();
@@ -122,33 +222,22 @@ function setNativePanelOpen(panel, open) {
     if (open && panel.style.display === 'none') panel.style.removeProperty('display');
 }
 
-function openInlineDrawerEl(drawerEl) {
-    if (!(drawerEl instanceof HTMLElement)) return;
-    if (typeof tauriDrawersMod?.setInlineDrawerOpen === 'function') {
-        try {
-            if (!tauriDrawersMod.isInlineDrawerOpen?.(drawerEl)) {
-                tauriDrawersMod.setInlineDrawerOpen(drawerEl, true);
-            }
-        } catch {
-            /* 回退到直接 display */
-        }
-    }
-    const content = drawerEl.querySelector(':scope > .inline-drawer-content');
-    if (content instanceof HTMLElement) content.style.display = 'block';
-}
+/* ------------------------------------------------------------------ */
+/* 工作台状态                                                          */
+/* ------------------------------------------------------------------ */
 
 const state = {
     mounted: false,
     root: null,
     els: null,
     activeModule: null,
-    hosted: null, // { drawerId, node, origParent, origNextSibling, iconEl }
-    subItems: [], // Level 2 items
+    hosted: null, // { drawerId, node, origParent, origNextSibling, iconEl, wasPinned, mode }
+    subItems: [], // 纵向锚点列表 { id, label, kind, el }
     activeSubId: null,
     subQuery: '',
-    l3Tabs: [], // Level 3 tabs for current Level 2 scope
-    activeL3Id: null,
-    l3Scope: null,
+    scrollSpyRaf: 0,
+    scrollSpyLockUntil: 0,
+    refreshAnchorsTimer: 0,
     onStateChange: null,
     onMountWorldInfo: null,
     onUnmountWorldInfo: null,
@@ -159,9 +248,12 @@ function getModuleInfo(moduleId) {
     if (PANEL_META[moduleId]) return PANEL_META[moduleId];
     const drawer = document.getElementById(moduleId);
     const icon = drawer?.querySelector(':scope > .drawer-toggle .drawer-icon');
-    const title = icon?.getAttribute('title') || drawer?.querySelector(':scope > .drawer-toggle')?.getAttribute('title') || moduleId;
+    const title =
+        icon?.getAttribute('title') ||
+        drawer?.querySelector(':scope > .drawer-toggle')?.getAttribute('title') ||
+        moduleId;
     const iconClass = [...(icon?.classList ?? [])].filter(c => c.startsWith('fa-')).join(' ') || 'fa-solid fa-puzzle-piece';
-    return { title, icon: iconClass, mode: 'flat-l3' };
+    return { title, icon: iconClass, mode: 'generic' };
 }
 
 function getAllRailModules() {
@@ -189,17 +281,167 @@ function getAllRailModules() {
 function clearAllClasses(panel) {
     if (!panel) return;
     panel.classList.remove(...ALL_CLEANUP_CLASSES);
+    delete panel.dataset.btuSecTitle;
     const selector = ALL_CLEANUP_CLASSES.map(c => `.${c}`).join(',');
     for (const el of panel.querySelectorAll(selector)) {
         el.classList.remove(...ALL_CLEANUP_CLASSES);
     }
+    for (const el of panel.querySelectorAll('[data-btu-drawer-key]')) {
+        delete el.dataset.btuDrawerKey;
+    }
+    for (const el of panel.querySelectorAll('[data-btu-sec-title]')) {
+        delete el.dataset.btuSecTitle;
+    }
 }
 
-function clearL3Classes(scope) {
-    if (!scope) return;
-    for (const el of scope.querySelectorAll('.st-ws-l3-hidden, .st-ws-l3-active, .st-ws-l3-path')) {
-        el.classList.remove('st-ws-l3-hidden', 'st-ws-l3-active', 'st-ws-l3-path');
+function getLayoutMode() {
+    return getPrefs().wsLayoutMode === 'paged' ? 'paged' : 'scroll';
+}
+
+function clearPagedView() {
+    const stage = state.els?.stage;
+    if (!stage) return;
+    stage.classList.remove('is-paged-mode');
+    for (const el of stage.querySelectorAll('.st-ws-paged-hidden')) {
+        el.classList.remove('st-ws-paged-hidden');
     }
+}
+
+function hideSiblingsAlongPath(root, target) {
+    let cur = target;
+    while (cur && cur !== root && cur.parentElement) {
+        const parent = cur.parentElement;
+        for (const sib of [...parent.children]) {
+            if (sib !== cur && sib instanceof HTMLElement) {
+                sib.classList.add('st-ws-paged-hidden');
+            }
+        }
+        cur = parent;
+    }
+}
+
+function applyPagedView(subId = state.activeSubId) {
+    const stage = state.els?.stage;
+    if (!stage) return;
+    clearPagedView();
+
+    const paged = getLayoutMode() === 'paged' && state.subItems.length > 1;
+    if (!paged) return;
+
+    const activeSub = state.subItems.find(x => x.id === subId) || state.subItems[0];
+    if (!activeSub) return;
+
+    // 1. 插件自定义「界面设置」页
+    if (state.activeModule === 'st-ui-settings') {
+        stage.classList.add('is-paged-mode');
+        for (const card of stage.querySelectorAll('.st-set-card')) {
+            if (card !== activeSub.el) card.classList.add('st-ws-paged-hidden');
+        }
+        return;
+    }
+
+    const panel = state.hosted?.node;
+    if (!panel || panel.classList.contains('st-ws-mode-tt-assistant')) return;
+    stage.classList.add('is-paged-mode');
+
+    const mode = state.hosted.mode;
+
+    // 2. 用户设置：按 4 个独立顶层块切换（子抽屉定位到其所属大块并展开）
+    if (mode === 'user-settings') {
+        const contentWrap = panel.querySelector('#user-settings-block-content');
+        const cols = [
+            panel.querySelector('#UI-Theme-Block'),
+            panel.querySelector('#UI-Customization'),
+            panel.querySelector('#power-user-options-block'),
+        ].filter(Boolean);
+        const topEls = [...panel.children].filter(c => c instanceof HTMLElement && c !== contentWrap);
+
+        if (activeSub.id === 'us-top') {
+            if (contentWrap) contentWrap.classList.add('st-ws-paged-hidden');
+        } else {
+            for (const el of topEls) el.classList.add('st-ws-paged-hidden');
+            const targetCol =
+                cols.find(col => col === activeSub.el || col.contains(activeSub.el)) || cols[0];
+            for (const col of cols) {
+                if (col !== targetCol) col.classList.add('st-ws-paged-hidden');
+            }
+            if (activeSub.el?.classList?.contains('inline-drawer')) {
+                setInlineDrawerOpenState(activeSub.el, true);
+            }
+        }
+        return;
+    }
+
+    // 3. 高级格式化：按 3 个独立列切换
+    if (mode === 'formatting') {
+        const cols = [
+            panel.querySelector('#ContextSettings'),
+            panel.querySelector('#InstructSettingsColumn'),
+            panel.querySelector('#SystemPromptColumn'),
+        ].filter(Boolean);
+        if (activeSub.kind !== 'tt-assistant') {
+            for (const col of cols) {
+                if (col !== activeSub.el) col.classList.add('st-ws-paged-hidden');
+            }
+        }
+        return;
+    }
+
+    // 4. 扩展程序：总览与单扩展清晰切页，不破坏扩展内部任何 DOM
+    if (mode === 'extensions') {
+        const col1 = panel.querySelector('#extensions_settings');
+        const col2 = panel.querySelector('#extensions_settings2');
+        const colsWrap =
+            col1?.parentElement && col1.parentElement !== panel ? col1.parentElement : null;
+        const topEls = [...panel.children].filter(
+            c => c instanceof HTMLElement && c !== colsWrap && c !== col1 && c !== col2,
+        );
+
+        if (activeSub.id === '__top__') {
+            if (colsWrap) colsWrap.classList.add('st-ws-paged-hidden');
+            else {
+                col1?.classList.add('st-ws-paged-hidden');
+                col2?.classList.add('st-ws-paged-hidden');
+            }
+        } else if (activeSub.el instanceof HTMLElement && panel.contains(activeSub.el)) {
+            for (const el of topEls) el.classList.add('st-ws-paged-hidden');
+            hideSiblingsAlongPath(panel, activeSub.el);
+            const drawer = activeSub.el.classList.contains('inline-drawer')
+                ? activeSub.el
+                : activeSub.el.querySelector(':scope > .inline-drawer');
+            if (drawer instanceof HTMLElement) setInlineDrawerOpenState(drawer, true);
+        }
+        return;
+    }
+
+    // 5. AI 响应配置 & 通用抽屉面板：核心采样区完全完整保留，只切顶层抽屉与提示词区（绝不误藏内部条件控件）
+    if (activeSub.id === '__top__' || activeSub.kind === 'anchor-top') {
+        for (const item of state.subItems) {
+            if (item.id === activeSub.id || !item.el || item.el === panel) continue;
+            item.el.classList.add('st-ws-paged-hidden');
+        }
+    } else if (activeSub.el instanceof HTMLElement && panel.contains(activeSub.el)) {
+        hideSiblingsAlongPath(panel, activeSub.el);
+        if (activeSub.el.classList.contains('inline-drawer')) {
+            setInlineDrawerOpenState(activeSub.el, true);
+        }
+    }
+}
+
+function syncLayoutModeButton() {
+    const btn = state.els?.layoutToggle;
+    if (!btn) return;
+    const show = state.subItems.length > 1 && state.activeModule !== 'worldinfo';
+    btn.hidden = !show;
+    if (!show) return;
+    const paged = getLayoutMode() === 'paged';
+    btn.classList.toggle('is-active', paged);
+    btn.title = paged
+        ? '当前为每页一组模式，点击切回全量平铺滚动'
+        : '当前为全量平铺滚动模式，点击切换为每页一组';
+    btn.innerHTML = paged
+        ? '<i class="fa-solid fa-bars-staggered"></i><span>平铺</span>'
+        : '<i class="fa-regular fa-clone"></i><span>分页</span>';
 }
 
 function isIgnorableNode(el) {
@@ -224,6 +466,7 @@ function extractCleanTitle(el, fallback = '未命名分组') {
         el.querySelector('.inline-drawer-toggle strong'),
         el.querySelector('.inline-drawer-toggle span:not(.inline-drawer-icon)'),
         el.querySelector('.inline-drawer-toggle'),
+        el.querySelector('.st-set-card-h'),
         el.querySelector('.st-modern-card-title'),
         el.querySelector('h3, h4'),
     ];
@@ -238,6 +481,13 @@ function extractCleanTitle(el, fallback = '未命名分组') {
 }
 
 function releaseHostedPanel() {
+    clearTimeout(state.refreshAnchorsTimer);
+    state.refreshAnchorsTimer = 0;
+    if (state.scrollSpyRaf) {
+        cancelAnimationFrame(state.scrollSpyRaf);
+        state.scrollSpyRaf = 0;
+    }
+
     if (state.activeModule === 'worldinfo') {
         state.onUnmountWorldInfo?.();
     }
@@ -265,196 +515,93 @@ function releaseHostedPanel() {
     if (state.els) {
         state.els.stage.innerHTML = '';
         state.els.stage.classList.remove('is-worldinfo', 'is-custom', 'is-tt-assistant');
-        state.els.l3Bar.hidden = true;
-        state.els.l3Bar.innerHTML = '';
-        if (state.els.mobSubBar) {
-            state.els.mobSubBar.hidden = true;
-            state.els.mobSubBar.innerHTML = '';
-        }
     }
     state.subItems = [];
     state.activeSubId = null;
     state.subQuery = '';
-    state.l3Tabs = [];
-    state.activeL3Id = null;
-    state.l3Scope = null;
 }
 
 /* ------------------------------------------------------------------ */
-/* Level 3：将当前页面内部残留的嵌套 .inline-drawer 升格为胶囊页签        */
+/* 顶层可见 .inline-drawer 自动展开 + 持久化折叠记忆                     */
 /* ------------------------------------------------------------------ */
 
-function isolateChildPath(root, targetEl) {
-    // 沿 targetEl 向上到 root，保持路径节点可见，隐藏路径之外的其它兄弟节点
-    let cur = targetEl;
-    while (cur && cur !== root) {
-        const parent = cur.parentElement;
-        if (!parent) break;
-        cur.classList.add('st-ws-l3-path');
-        for (const sib of [...parent.children]) {
-            if (sib instanceof HTMLElement && sib !== cur) {
-                sib.classList.add('st-ws-l3-hidden');
-            }
-        }
-        cur = parent;
-    }
-}
-
-function buildLevel3Tabs(scopeEl) {
-    state.l3Tabs = [];
-    state.activeL3Id = null;
-    state.l3Scope = null;
-
-    if (!scopeEl || !state.els?.l3Bar) {
-        if (state.els?.l3Bar) {
-            state.els.l3Bar.hidden = true;
-            state.els.l3Bar.innerHTML = '';
-        }
-        return;
-    }
-
-    // 若外层已标为 .st-ws-primary-drawer，则扫描其 .inline-drawer-content 内部
-    const primaryDrawer = scopeEl.classList.contains('st-ws-primary-drawer')
-        ? scopeEl
-        : scopeEl.querySelector('.st-ws-primary-drawer');
-    const contentRoot = primaryDrawer?.querySelector(':scope > .inline-drawer-content') || scopeEl;
-    if (!(contentRoot instanceof HTMLElement)) {
-        state.els.l3Bar.hidden = true;
-        return;
-    }
-
-    // 找出 contentRoot 内所有当前真正可见的顶层嵌套 .inline-drawer
-    // （用 getClientRects() 排除位于插件非激活标签页或 toggle-dependent 隐藏祖先内部的手风琴，避免升格出空白页签）
-    const scopeVisible = contentRoot.getClientRects().length > 0;
-    const innerDrawers = [...contentRoot.querySelectorAll('.inline-drawer')].filter(d => {
-        if (d === primaryDrawer || d.classList.contains('st-ws-sec-hidden')) return false;
+function collectTopLevelVisibleDrawers(panel) {
+    if (!(panel instanceof HTMLElement)) return [];
+    const scopeVisible = panel.getClientRects().length > 0;
+    return [...panel.querySelectorAll('.inline-drawer')].filter(d => {
         if (isIgnorableNode(d)) return false;
+        // 兼容契约 #5：严禁用 getComputedStyle 替代 getClientRects()，确保排除隐藏祖先（如多页签扩展的非激活标签页）
         if (scopeVisible && d.getClientRects().length === 0) return false;
         const anc = d.parentElement?.closest('.inline-drawer');
-        if (anc && anc !== primaryDrawer && contentRoot.contains(anc)) return false;
+        if (anc && panel.contains(anc)) return false;
         return Boolean(d.querySelector(':scope > .inline-drawer-toggle')?.textContent?.trim());
     });
-
-    // 只有至少存在 1 个可见嵌套手风琴时才升格 Level 3 页签
-    if (innerDrawers.length === 0) {
-        state.els.l3Bar.hidden = true;
-        state.els.l3Bar.innerHTML = '';
-        return;
-    }
-
-    // 检查是否存在除手风琴外的“常规基础控件”
-    const baseChildren = [...contentRoot.children].filter(child => {
-        if (!(child instanceof HTMLElement) || isIgnorableNode(child)) return false;
-        if (scopeVisible && child.getClientRects().length === 0) return false;
-        if (child.classList.contains('st-ws-sec-hidden')) return false;
-        if (innerDrawers.includes(child)) return false;
-        // 如果该子块仅包了一组 innerDrawers 且无其它文字控件，则不算基础区
-        if (innerDrawers.some(d => child.contains(d))) return false;
-        return true;
-    });
-
-    // 只有 1 个手风琴且没有任何外部基础控件 → 直接展平，不必多此一举显示单页签
-    if (innerDrawers.length === 1 && baseChildren.length === 0) {
-        const only = innerDrawers[0];
-        only.classList.add('st-ws-l3-active');
-        openInlineDrawerEl(only);
-        state.els.l3Bar.hidden = true;
-        state.els.l3Bar.innerHTML = '';
-        return;
-    }
-
-    state.l3Scope = contentRoot;
-    const tabs = [];
-    if (baseChildren.length > 0) {
-        tabs.push({ id: '__l3_base__', label: '常规设置', kind: 'base', el: null, baseChildren, innerDrawers });
-    }
-    innerDrawers.forEach((d, idx) => {
-        const label = extractCleanTitle(d, `子项 ${idx + 1}`);
-        tabs.push({ id: `l3-${idx}`, label, kind: 'drawer', el: d, baseChildren, innerDrawers });
-    });
-
-    state.l3Tabs = tabs;
-    applyLevel3Tab(tabs[0].id);
 }
 
-function applyLevel3Tab(tabId) {
-    const scope = state.l3Scope;
-    const tab = state.l3Tabs.find(t => t.id === tabId);
-    if (!scope || !tab) return;
-
-    state.activeL3Id = tabId;
-    clearL3Classes(scope);
-
-    if (tab.kind === 'base') {
-        for (const d of tab.innerDrawers) {
-            d.classList.add('st-ws-l3-hidden');
-        }
-    } else if (tab.el) {
-        isolateChildPath(scope, tab.el);
-        tab.el.classList.add('st-ws-l3-active');
-        openInlineDrawerEl(tab.el);
-    }
-
-    state.els.l3Bar.hidden = false;
-    state.els.l3Bar.innerHTML = state.l3Tabs
-        .map(
-            t => `
-            <button type="button" class="st-ws-l3-pill${t.id === state.activeL3Id ? ' is-active' : ''}" data-l3-id="${esc(t.id)}">
-                ${esc(t.label)}
-            </button>`,
-        )
-        .join('');
-    state.els.stage.scrollTop = 0;
+function applyDrawerExpandMemory(panel, moduleId) {
+    const drawers = collectTopLevelVisibleDrawers(panel);
+    const map = loadCollapsedDrawerMap();
+    drawers.forEach((d, idx) => {
+        const key = getDrawerMemoryKey(moduleId, d, idx);
+        d.dataset.btuDrawerKey = key;
+        const shouldCollapse = map[key] === true;
+        setInlineDrawerOpenState(d, !shouldCollapse);
+    });
 }
 
 /* ------------------------------------------------------------------ */
-/* Level 2 构建器（针对各酒馆面板的精准语义拆层）                         */
+/* 锚点目录构建器（严格按页面从上到下 DOM 顺序，绝不隐藏任何兄弟控件）    */
 /* ------------------------------------------------------------------ */
 
-function buildUserSettingsItems(panel) {
+function buildUserSettingsAnchors(panel) {
     const items = [];
     const col1 = panel.querySelector('#UI-Theme-Block');
     const col2 = panel.querySelector('#UI-Customization');
     const col3 = panel.querySelector('#power-user-options-block');
     const contentWrap = panel.querySelector('#user-settings-block-content');
-    const topEls = [...panel.children].filter(c => c instanceof HTMLElement && c !== contentWrap);
+    const topEls = [...panel.children].filter(c => c instanceof HTMLElement && c !== contentWrap && !isIgnorableNode(c));
+    const scopeVisible = panel.getClientRects().length > 0;
 
+    if (topEls.length > 0) {
+        const hasTauriSettings = Boolean(panel.querySelector('#tauritavern_settings_button'));
+        items.push({
+            id: 'us-top',
+            label: hasTauriSettings ? 'TauriTavern 设置与语言' : '语言、账号与搜索',
+            kind: 'anchor-top',
+            el: topEls[0],
+        });
+    }
     if (col1) {
-        items.push({ id: 'us-theme', label: 'UI 主题与外观', kind: 'semantic-col', el: col1, hideInnerDrawers: true });
-        for (const [i, d] of [...col1.querySelectorAll(':scope .inline-drawer')].entries()) {
-            const label = extractCleanTitle(d, `主题色项 ${i + 1}`);
-            items.push({ id: `us-c1-d${i}`, label, kind: 'semantic-drawer', el: d, hostCol: col1 });
+        col1.classList.add('st-ws-sec-block');
+        col1.dataset.btuSecTitle = 'UI 主题与外观';
+        items.push({ id: 'us-theme', label: 'UI 主题与外观', kind: 'anchor', el: col1 });
+        for (const [i, d] of [...col1.querySelectorAll('.inline-drawer')].entries()) {
+            if (isIgnorableNode(d) || (scopeVisible && d.getClientRects().length === 0)) continue;
+            const anc = d.parentElement?.closest('.inline-drawer');
+            if (anc && col1.contains(anc)) continue;
+            items.push({ id: `us-c1-d${i}`, label: extractCleanTitle(d, `主题色项 ${i + 1}`), kind: 'anchor-sub', el: d });
         }
     }
     if (col2) {
-        items.push({ id: 'us-char', label: '角色处理与杂项', kind: 'semantic-col', el: col2, hideInnerDrawers: true });
+        col2.classList.add('st-ws-sec-block');
+        col2.dataset.btuSecTitle = '角色处理与杂项';
+        items.push({ id: 'us-char', label: '角色处理与杂项', kind: 'anchor', el: col2 });
     }
     if (col3) {
-        items.push({ id: 'us-chat', label: '聊天与消息处理', kind: 'semantic-col', el: col3, hideInnerDrawers: true });
-        for (const [i, d] of [...col3.querySelectorAll(':scope .inline-drawer')].entries()) {
-            const label = extractCleanTitle(d, `自动规则 ${i + 1}`);
-            items.push({ id: `us-c3-d${i}`, label, kind: 'semantic-drawer', el: d, hostCol: col3 });
-        }
-    }
-    if (topEls.length > 0) {
-        const hasTauriSettings = Boolean(panel.querySelector('#tauritavern_settings_button'));
-        const topItem = {
-            id: 'us-lang',
-            label: hasTauriSettings ? 'TauriTavern 设置与语言' : '语言、账号与搜索',
-            kind: 'semantic-top',
-            els: topEls,
-            contentWrap,
-        };
-        if (hasTauriSettings && items.length > 0) {
-            items.splice(1, 0, topItem);
-        } else {
-            items.push(topItem);
+        col3.classList.add('st-ws-sec-block');
+        col3.dataset.btuSecTitle = '聊天与消息处理';
+        items.push({ id: 'us-chat', label: '聊天与消息处理', kind: 'anchor', el: col3 });
+        for (const [i, d] of [...col3.querySelectorAll('.inline-drawer')].entries()) {
+            if (isIgnorableNode(d) || (scopeVisible && d.getClientRects().length === 0)) continue;
+            const anc = d.parentElement?.closest('.inline-drawer');
+            if (anc && col3.contains(anc)) continue;
+            items.push({ id: `us-c3-d${i}`, label: extractCleanTitle(d, `自动规则 ${i + 1}`), kind: 'anchor-sub', el: d });
         }
     }
     return items;
 }
 
-function buildFormattingItems(panel) {
+function buildFormattingAnchors(panel) {
     const items = [];
     const ttAssistant = panel.querySelector(':scope > #tt-assistant');
     if (ttAssistant) {
@@ -464,182 +611,309 @@ function buildFormattingItems(panel) {
     const instCol = panel.querySelector('#InstructSettingsColumn');
     const sysCol = panel.querySelector('#SystemPromptColumn');
 
-    if (ctxCol) items.push({ id: 'af-ctx', label: '上下文模板 (Context)', kind: 'semantic-col', el: ctxCol, hideInnerDrawers: false });
-    if (instCol) items.push({ id: 'af-inst', label: '指令模式 (Instruct)', kind: 'semantic-col', el: instCol, hideInnerDrawers: false });
-    if (sysCol) items.push({ id: 'af-sys', label: '系统提示词与停止词', kind: 'semantic-col', el: sysCol, hideInnerDrawers: false });
+    if (ctxCol) {
+        ctxCol.parentElement?.classList.add('st-ws-stack-cols');
+        ctxCol.classList.add('st-ws-sec-block');
+        ctxCol.dataset.btuSecTitle = '上下文模板 (Context)';
+        items.push({ id: 'af-ctx', label: '上下文模板 (Context)', kind: 'anchor', el: ctxCol });
+    }
+    if (instCol) {
+        instCol.classList.add('st-ws-sec-block');
+        instCol.dataset.btuSecTitle = '指令模式 (Instruct)';
+        items.push({ id: 'af-inst', label: '指令模式 (Instruct)', kind: 'anchor', el: instCol });
+    }
+    if (sysCol) {
+        sysCol.classList.add('st-ws-sec-block');
+        sysCol.dataset.btuSecTitle = '系统提示词与停止词';
+        items.push({ id: 'af-sys', label: '系统提示词与停止词', kind: 'anchor', el: sysCol });
+    }
     return items;
 }
 
-function buildAiConfigItems(panel) {
-    const drawers = [...panel.querySelectorAll('.inline-drawer')].filter(d => {
-        if (isIgnorableNode(d)) return false;
-        const anc = d.parentElement?.closest('.inline-drawer');
-        if (anc && panel.contains(anc)) return false;
-        return Boolean(d.querySelector(':scope > .inline-drawer-toggle')?.textContent?.trim());
-    });
-
-    const items = [{ id: '__base__', label: '预设与核心采样', kind: 'split-base', el: null }];
+function buildAiConfigAnchors(panel) {
+    const items = [{ id: '__top__', label: '预设与核心采样', kind: 'anchor-top', el: panel }];
+    const drawers = collectTopLevelVisibleDrawers(panel);
     drawers.forEach((d, i) => {
-        items.push({ id: `ai-sec-${i}`, label: extractCleanTitle(d, `高级参数 ${i + 1}`), kind: 'split-drawer', el: d });
+        items.push({
+            id: `ai-sec-${i}`,
+            label: extractCleanTitle(d, `高级参数 ${i + 1}`),
+            kind: 'anchor',
+            el: d,
+        });
     });
-    return items;
+
+    const promptMgr = panel.querySelector('#completion_prompt_manager');
+    if (promptMgr instanceof HTMLElement && !isIgnorableNode(promptMgr) && promptMgr.getClientRects().length > 0) {
+        promptMgr.classList.add('st-ws-sec-block');
+        promptMgr.dataset.btuSecTitle = '提示词条目列表';
+        items.push({
+            id: 'ai-prompts',
+            label: '提示词条目列表',
+            kind: 'anchor',
+            el: promptMgr,
+        });
+    }
+
+    // 严格按页面视觉自上而下排序，保证 ScrollSpy 高亮顺滑一致
+    const baseTop = panel.getBoundingClientRect().top;
+    return [
+        items[0],
+        ...items
+            .slice(1)
+            .sort((a, b) => (a.el.getBoundingClientRect().top - baseTop) - (b.el.getBoundingClientRect().top - baseTop)),
+    ];
 }
 
-function buildExtensionsItems(panel) {
-    const items = [{ id: '__ext_overview__', label: '扩展管理与总览', kind: 'ext-overview', el: null }];
+function buildExtensionsAnchors(panel) {
+    const items = [{ id: '__top__', label: '扩展管理与总览', kind: 'anchor-top', el: panel }];
     const cols = [panel.querySelector('#extensions_settings'), panel.querySelector('#extensions_settings2')].filter(Boolean);
+    if (cols[0]?.parentElement && cols[0].parentElement !== panel) {
+        cols[0].parentElement.classList.add('st-ws-stack-cols');
+    }
+    const scopeVisible = panel.getClientRects().length > 0;
     let idx = 0;
 
     for (const col of cols) {
         for (const child of [...col.children]) {
-            if (isIgnorableNode(child)) continue;
+            if (isIgnorableNode(child) || (scopeVisible && child.getClientRects().length === 0)) continue;
 
             const directDrawers = [...child.children].filter(
-                c => !isIgnorableNode(c) && (c.classList.contains('inline-drawer') || c.querySelector(':scope > .inline-drawer')),
+                c =>
+                    !isIgnorableNode(c) &&
+                    (!scopeVisible || c.getClientRects().length > 0) &&
+                    (c.classList.contains('inline-drawer') || c.querySelector(':scope > .inline-drawer')),
             );
             if (child.classList.contains('extension_container') && directDrawers.length > 1) {
                 for (const sub of directDrawers) {
                     const label = extractCleanTitle(sub, '');
                     if (!label) continue;
-                    items.push({ id: `ext-${++idx}`, label, kind: 'ext-item', el: sub, parentContainer: child });
+                    items.push({ id: `ext-${++idx}`, label, kind: 'anchor', el: sub });
                 }
             } else {
                 const label = extractCleanTitle(child, '');
                 if (!label) continue;
-                items.push({ id: `ext-${++idx}`, label, kind: 'ext-item', el: child, parentContainer: null });
+                items.push({ id: `ext-${++idx}`, label, kind: 'anchor', el: child });
             }
         }
     }
     return items;
 }
 
-/* ------------------------------------------------------------------ */
-/* 切换 Level 2 选中项，并自动触发 Level 3 反手风琴升格                  */
-/* ------------------------------------------------------------------ */
+function buildGenericDrawerAnchors(panel, baseLabel) {
+    const drawers = collectTopLevelVisibleDrawers(panel);
+    if (drawers.length < 2) return [];
+    const items = [{ id: '__top__', label: baseLabel, kind: 'anchor-top', el: panel }];
+    drawers.forEach((d, i) => {
+        items.push({
+            id: `gen-sec-${i}`,
+            label: extractCleanTitle(d, `分组 ${i + 1}`),
+            kind: 'anchor',
+            el: d,
+        });
+    });
+    return items;
+}
 
-function applySubSelection(subId) {
-    state.activeSubId = subId;
-    const panel = state.hosted?.node;
-    const sub = state.subItems.find(x => x.id === subId);
-
-    if (panel && sub) {
-        clearAllClasses(panel);
-        panel.classList.add('st-ws-hosted');
-        state.els?.stage?.classList.remove('is-tt-assistant');
-        if (!panel.classList.contains('openDrawer')) {
-            panel.classList.add('pinnedOpen');
-            setNativePanelOpen(panel, true);
-            syncTauriPanelRuntime(panel, true);
-        }
-        let l3Scope = null;
-
-        if (sub.kind === 'tt-assistant') {
-            panel.classList.add('st-ws-mode-tt-assistant');
-            state.els?.stage?.classList.add('is-tt-assistant');
-            if (panel.dataset.ttAssistant !== 'assistant') {
-                const returnBtn = sub.el?.querySelector('.ttia-return');
-                if (returnBtn instanceof HTMLElement) returnBtn.click();
-                else panel.dataset.ttAssistant = 'assistant';
-            }
-        } else if (sub.kind === 'ext-overview' || sub.kind === 'ext-item') {
-            panel.classList.add('st-ws-mode-ext');
-            const cols = [panel.querySelector('#extensions_settings'), panel.querySelector('#extensions_settings2')].filter(Boolean);
-            for (const col of cols) {
-                for (const c of [...col.children]) {
-                    if (c instanceof HTMLElement) c.classList.add('st-ws-ext-hidden');
-                }
-            }
-
-            if (sub.kind === 'ext-overview') {
-                panel.classList.add('st-ws-ext-is-overview');
-            } else {
-                if (sub.parentContainer) {
-                    sub.parentContainer.classList.remove('st-ws-ext-hidden');
-                    sub.parentContainer.classList.add('st-ws-ext-active');
-                    for (const sib of [...sub.parentContainer.children]) {
-                        if (sib instanceof HTMLElement && sib !== sub.el) sib.classList.add('st-ws-ext-hidden');
-                    }
-                }
-                if (sub.el) {
-                    sub.el.classList.remove('st-ws-ext-hidden');
-                    sub.el.classList.add('st-ws-ext-active');
-                    const primaryDrawer = sub.el.classList.contains('inline-drawer')
-                        ? sub.el
-                        : sub.el.querySelector('.inline-drawer');
-                    if (primaryDrawer) {
-                        primaryDrawer.classList.add('st-ws-primary-drawer');
-                        openInlineDrawerEl(primaryDrawer);
-                    }
-                    l3Scope = sub.el;
-                }
-            }
-        } else if (sub.kind === 'semantic-col' || sub.kind === 'semantic-drawer' || sub.kind === 'semantic-top') {
-            if (panel.id === 'AdvancedFormatting' && panel.dataset.ttAssistant === 'assistant') {
-                const advBtn = panel.querySelector('#tt-assistant .ttia-advanced');
-                if (advBtn instanceof HTMLElement) advBtn.click();
-                else panel.dataset.ttAssistant = 'advanced';
-            }
-            panel.classList.add('st-ws-mode-semantic');
-            const contentWrap =
-                panel.querySelector('#user-settings-block-content') ||
-                panel.querySelector('#ContextSettings')?.parentElement;
-            const topSiblings = [...panel.children].filter(c => c instanceof HTMLElement && c !== contentWrap);
-            const allCols = contentWrap ? [...contentWrap.children].filter(c => c instanceof HTMLElement) : [];
-
-            if (sub.kind === 'semantic-top') {
-                if (contentWrap) contentWrap.classList.add('st-ws-sec-hidden');
-            } else {
-                // 隐藏顶部杂项（如语言/搜索行、TauriTavern 助手挂载点，聚焦于当前单列）
-                for (const t of topSiblings) {
-                    if (!t.classList.contains('info-block')) t.classList.add('st-ws-sec-hidden');
-                }
-                const targetCol = sub.kind === 'semantic-drawer' ? sub.hostCol : sub.el;
-                for (const col of allCols) {
-                    if (col !== targetCol) col.classList.add('st-ws-sec-hidden');
-                    else col.classList.add('st-ws-sec-active');
-                }
-
-                if (sub.kind === 'semantic-col' && sub.hideInnerDrawers && targetCol) {
-                    for (const d of targetCol.querySelectorAll('.inline-drawer')) {
-                        d.classList.add('st-ws-sec-hidden');
-                    }
-                } else if (sub.kind === 'semantic-drawer' && targetCol && sub.el) {
-                    // 仅展示该独立抽屉区块，隐藏列内其它杂项
-                    isolateChildPath(targetCol, sub.el);
-                    sub.el.classList.add('st-ws-primary-drawer', 'st-ws-sec-active');
-                    openInlineDrawerEl(sub.el);
-                } else if (sub.kind === 'semantic-col' && !sub.hideInnerDrawers && targetCol) {
-                    l3Scope = targetCol;
-                }
-            }
-        } else if (sub.kind === 'split-base' || sub.kind === 'split-drawer') {
-            panel.classList.add('st-ws-mode-split');
-            const drawers = state.subItems.filter(x => x.kind === 'split-drawer').map(x => x.el);
-
-            if (sub.kind === 'split-base') {
-                for (const d of drawers) d.classList.add('st-ws-sec-hidden');
-            } else if (sub.el) {
-                isolateChildPath(panel, sub.el);
-                sub.el.classList.add('st-ws-primary-drawer', 'st-ws-sec-active');
-                openInlineDrawerEl(sub.el);
-                l3Scope = sub.el;
-            }
-        }
-
-        buildLevel3Tabs(l3Scope);
-    }
-
-    renderSubSidebar();
-    if (state.els?.subTitle) {
-        state.els.subTitle.textContent = sub?.label || getModuleInfo(state.activeModule).title;
-    }
-    if (state.els?.stage) {
-        state.els.stage.scrollTop = 0;
-    }
+function buildCustomSettingsAnchors(stage) {
+    const cards = [...stage.querySelectorAll('.st-set-card')];
+    return cards.map((card, i) => ({
+        id: `set-sec-${i}`,
+        label: extractCleanTitle(card, `设置分组 ${i + 1}`),
+        kind: i === 0 ? 'anchor-top' : 'anchor',
+        el: card,
+    }));
 }
 
 /* ------------------------------------------------------------------ */
-/* 渲染左侧栏与二级目录                                                 */
+/* 锚点定位 + ScrollSpy 高亮联动                                        */
+/* ------------------------------------------------------------------ */
+
+function syncActiveSubHighlight(subId, { scrollSidebar = false, scrollMobTabs = false } = {}) {
+    if (!subId) return;
+    const changed = state.activeSubId !== subId;
+    state.activeSubId = subId;
+
+    const list = state.els?.subList;
+    if (list) {
+        let activeBtn = null;
+        for (const btn of list.querySelectorAll('.st-ws-sub-item')) {
+            const on = btn.dataset.subId === subId;
+            btn.classList.toggle('is-active', on);
+            if (on) activeBtn = btn;
+        }
+        if (scrollSidebar && changed && activeBtn) {
+            activeBtn.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
+        }
+    }
+
+    const mobTabs = state.els?.mobTabs;
+    if (mobTabs && !mobTabs.hidden) {
+        let activeTab = null;
+        for (const tab of mobTabs.querySelectorAll('.st-ws-mob-tab')) {
+            const on = tab.dataset.subId === subId;
+            tab.classList.toggle('is-active', on);
+            if (on) activeTab = tab;
+        }
+        if (scrollMobTabs && activeTab) {
+            const targetLeft = activeTab.offsetLeft - (mobTabs.clientWidth - activeTab.offsetWidth) / 2;
+            mobTabs.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+        }
+    }
+}
+
+function setFormattingAssistantMode(panel, assistantOn) {
+    if (!panel || panel.id !== 'AdvancedFormatting') return;
+    panel.classList.toggle('st-ws-mode-tt-assistant', assistantOn);
+    panel.classList.toggle('st-ws-mode-formatting', !assistantOn);
+    state.els?.stage?.classList.toggle('is-tt-assistant', assistantOn);
+
+    if (assistantOn) {
+        if (panel.dataset.ttAssistant !== 'assistant') {
+            const returnBtn = panel.querySelector('#tt-assistant .ttia-return');
+            if (returnBtn instanceof HTMLElement) returnBtn.click();
+            else panel.dataset.ttAssistant = 'assistant';
+        }
+    } else if (panel.dataset.ttAssistant === 'assistant') {
+        const advBtn = panel.querySelector('#tt-assistant .ttia-advanced');
+        if (advBtn instanceof HTMLElement) advBtn.click();
+        else panel.dataset.ttAssistant = 'advanced';
+    }
+}
+
+function navigateToSubAnchor(subId) {
+    const sub = state.subItems.find(x => x.id === subId);
+    if (!sub || !state.els?.stage) return;
+
+    const panel = state.hosted?.node;
+    if (sub.kind === 'tt-assistant') {
+        clearPagedView();
+        setFormattingAssistantMode(panel, true);
+        syncActiveSubHighlight(subId, { scrollSidebar: true, scrollMobTabs: true });
+        return;
+    }
+
+    if (panel?.id === 'AdvancedFormatting' && panel.classList.contains('st-ws-mode-tt-assistant')) {
+        setFormattingAssistantMode(panel, false);
+        applyDrawerExpandMemory(panel, state.activeModule);
+    }
+
+    syncActiveSubHighlight(subId, { scrollSidebar: true, scrollMobTabs: true });
+    state.scrollSpyLockUntil = Date.now() + 480;
+
+    const stage = state.els.stage;
+    if (getLayoutMode() === 'paged') {
+        applyPagedView(subId);
+        if (sub.kind === 'anchor-sub' && sub.el instanceof HTMLElement) {
+            const stageRect = stage.getBoundingClientRect();
+            const targetRect = sub.el.getBoundingClientRect();
+            stage.scrollTop = Math.max(0, stage.scrollTop + (targetRect.top - stageRect.top) - 14);
+        } else {
+            stage.scrollTop = 0;
+        }
+        return;
+    }
+
+    if (sub.kind === 'anchor-top' || !sub.el || sub.el === panel) {
+        stage.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+    }
+
+    const stageRect = stage.getBoundingClientRect();
+    const targetRect = sub.el.getBoundingClientRect();
+    const targetTop = Math.max(0, stage.scrollTop + (targetRect.top - stageRect.top) - 14);
+    stage.scrollTo({ top: targetTop, behavior: 'smooth' });
+
+    // 轻柔高亮目标分组边框，方便视觉落焦
+    sub.el.classList.remove('st-ws-anchor-flash');
+    void sub.el.offsetWidth;
+    sub.el.classList.add('st-ws-anchor-flash');
+    window.setTimeout(() => sub.el?.classList?.remove('st-ws-anchor-flash'), 900);
+}
+
+function updateScrollSpy() {
+    state.scrollSpyRaf = 0;
+    if (!state.mounted || !state.els?.stage || state.subItems.length < 2) return;
+    if (getLayoutMode() === 'paged') return;
+    if (Date.now() < state.scrollSpyLockUntil) return;
+    if (state.hosted?.node?.classList.contains('st-ws-mode-tt-assistant')) return;
+
+    const stage = state.els.stage;
+    const anchors = state.subItems.filter(x => x.kind !== 'tt-assistant');
+    if (anchors.length === 0) return;
+
+    if (stage.scrollTop <= 20) {
+        syncActiveSubHighlight(anchors[0].id, { scrollSidebar: true, scrollMobTabs: true });
+        return;
+    }
+
+    if (stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 24) {
+        syncActiveSubHighlight(anchors[anchors.length - 1].id, { scrollSidebar: true, scrollMobTabs: true });
+        return;
+    }
+
+    const stageTop = stage.getBoundingClientRect().top;
+    const threshold = stageTop + 96;
+    let bestId = anchors[0].id;
+
+    for (const item of anchors) {
+        if (!item.el?.isConnected || item.el.getClientRects().length === 0) continue;
+        const rect = item.el.getBoundingClientRect();
+        if (rect.top <= threshold) {
+            bestId = item.id;
+        } else {
+            break;
+        }
+    }
+
+    syncActiveSubHighlight(bestId, { scrollSidebar: true, scrollMobTabs: true });
+}
+
+function scheduleScrollSpy() {
+    if (state.scrollSpyRaf) return;
+    state.scrollSpyRaf = requestAnimationFrame(updateScrollSpy);
+}
+
+function refreshHostedAnchors() {
+    const hosted = state.hosted;
+    if (!hosted?.node || !hosted.node.isConnected) return;
+    const panel = hosted.node;
+    const mode = hosted.mode;
+    const prevActive = state.activeSubId;
+
+    // 重扫前先临时解除分页隐藏类，确保 getClientRects() 精准识别全部原生可见块
+    clearPagedView();
+
+    if (mode === 'extensions') {
+        state.subItems = buildExtensionsAnchors(panel);
+    } else if (mode === 'user-settings') {
+        state.subItems = buildUserSettingsAnchors(panel);
+    } else if (mode === 'formatting') {
+        state.subItems = buildFormattingAnchors(panel);
+    } else if (mode === 'ai-config') {
+        state.subItems = buildAiConfigAnchors(panel);
+    } else if (mode === 'generic') {
+        state.subItems = buildGenericDrawerAnchors(panel, getModuleInfo(state.activeModule).title);
+    } else {
+        state.subItems = [];
+    }
+
+    if (!state.subItems.some(x => x.id === prevActive)) {
+        state.activeSubId = state.subItems[0]?.id ?? null;
+    }
+    renderSubSidebar();
+    applyPagedView(state.activeSubId);
+}
+
+function scheduleRefreshHostedAnchors() {
+    clearTimeout(state.refreshAnchorsTimer);
+    state.refreshAnchorsTimer = window.setTimeout(() => {
+        state.refreshAnchorsTimer = 0;
+        refreshHostedAnchors();
+    }, 140);
+}
+
+/* ------------------------------------------------------------------ */
+/* 渲染左侧模块栏与锚点目录                                             */
 /* ------------------------------------------------------------------ */
 
 function renderModalRail() {
@@ -666,18 +940,37 @@ function renderSubSidebar() {
     const els = state.els;
     if (!els) return;
 
-    const hasSub = state.subItems.length > 0;
+    const hasSub = state.subItems.length > 1;
     els.subCol.hidden = !hasSub;
     if (els.subToggle) {
         els.subToggle.hidden = !hasSub;
-        if (els.subToggleCount) els.subToggleCount.textContent = String(state.subItems.length);
     }
+    els.head?.classList.toggle('has-mob-tabs', hasSub);
+    syncLayoutModeButton();
+
+    if (els.mobTabsWrap && els.mobTabs) {
+        els.mobTabsWrap.hidden = !hasSub;
+        if (hasSub) {
+            els.mobTabs.innerHTML = state.subItems
+                .map(
+                    item => `
+                <button type="button" class="st-ws-mob-tab${item.kind === 'anchor-sub' ? ' is-sub' : ''}${item.id === state.activeSubId ? ' is-active' : ''}" data-sub-id="${esc(item.id)}" role="tab" title="${esc(item.label)}">
+                    <span>${esc(item.label)}</span>
+                </button>`,
+                )
+                .join('');
+            const activeTab = els.mobTabs.querySelector('.st-ws-mob-tab.is-active');
+            if (activeTab instanceof HTMLElement) {
+                const targetLeft = activeTab.offsetLeft - (els.mobTabs.clientWidth - activeTab.offsetWidth) / 2;
+                els.mobTabs.scrollLeft = Math.max(0, targetLeft);
+            }
+        } else {
+            els.mobTabs.innerHTML = '';
+        }
+    }
+
     if (!hasSub) {
         setSubDrawerOpen(false);
-        if (els.mobSubBar) {
-            els.mobSubBar.hidden = true;
-            els.mobSubBar.innerHTML = '';
-        }
         return;
     }
 
@@ -690,36 +983,36 @@ function renderSubSidebar() {
             : visible
                   .map(
                       item => `
-                  <button type="button" class="st-ws-sub-item${item.id === state.activeSubId ? ' is-active' : ''}" data-sub-id="${esc(item.id)}" title="${esc(item.label)}">
+                  <button type="button" class="st-ws-sub-item${item.kind === 'anchor-sub' ? ' is-sub' : ''}${item.id === state.activeSubId ? ' is-active' : ''}" data-sub-id="${esc(item.id)}" title="${esc(item.label)}">
                       <span>${esc(item.label)}</span>
                   </button>`,
                   )
                   .join('');
-
-    /* 手机端顶部常驻显性二级目录条：用户一眼看到全部子分类/扩展，横滑直达，无需猜测侧栏在哪 */
-    if (els.mobSubBar) {
-        const showStrip = state.subItems.length > 1;
-        els.mobSubBar.hidden = !showStrip;
-        if (showStrip) {
-            els.mobSubBar.innerHTML = state.subItems
-                .map(
-                    item => `
-                <button type="button" class="st-ws-mob-pill${item.id === state.activeSubId ? ' is-active' : ''}" data-sub-id="${esc(item.id)}">
-                    ${esc(item.label)}
-                </button>`,
-                )
-                .join('');
-            const activePill = els.mobSubBar.querySelector('.st-ws-mob-pill.is-active');
-            activePill?.scrollIntoView?.({ inline: 'center', block: 'nearest', behavior: 'smooth' });
-        } else {
-            els.mobSubBar.innerHTML = '';
-        }
-    }
 }
 
 /* ------------------------------------------------------------------ */
 /* 公开 API                                                            */
 /* ------------------------------------------------------------------ */
+
+function resolveActiveReadingWorldBook() {
+    if (document.body.classList.contains('st-shelf-open')) return '';
+    const ctx = getCtx();
+    if (!ctx) return '';
+    const idx = Number(ctx.characterId);
+    const ch = Number.isInteger(idx) && idx >= 0 ? ctx.characters?.[idx] : null;
+    const primary = String(ch?.data?.extensions?.world ?? '').trim();
+    if (primary) return primary;
+    const chatBook = String(ctx.chatMetadata?.world_info ?? '').trim();
+    if (chatBook) return chatBook;
+    const avatarKey = ch?.avatar ? String(ch.avatar).replace(/\.[^.]+$/, '') : '';
+    const charLore = ctx.worldInfo?.charLore;
+    if (avatarKey && Array.isArray(charLore)) {
+        const entry = charLore.find(x => x?.name === avatarKey);
+        const firstExtra = Array.isArray(entry?.extraBooks) ? String(entry.extraBooks[0] ?? '').trim() : '';
+        if (firstExtra) return firstExtra;
+    }
+    return '';
+}
 
 export function openWorkspace(moduleId, opts = {}) {
     if (!state.mounted) return;
@@ -750,25 +1043,35 @@ export function openWorkspace(moduleId, opts = {}) {
     if (moduleId === 'worldinfo') {
         state.els.subCol.hidden = true;
         if (state.els.subToggle) state.els.subToggle.hidden = true;
+        if (state.els.mobTabsWrap) state.els.mobTabsWrap.hidden = true;
+        if (state.els.layoutToggle) state.els.layoutToggle.hidden = true;
+        state.els.head.classList.remove('has-mob-tabs');
         setSubDrawerOpen(false);
         state.els.head.hidden = true;
-        state.els.l3Bar.hidden = true;
         state.els.stage.classList.add('is-worldinfo');
+        const targetBook = opts.bookName || resolveActiveReadingWorldBook();
         state.onMountWorldInfo?.(state.els.stage, {
-            bookName: opts.bookName || '',
+            bookName: targetBook,
             onOpenLegacy: () => openLegacyWorldInfo(),
             onClose: () => closeWorkspace(),
         });
     } else if (moduleId === 'st-ui-settings') {
-        state.els.subCol.hidden = true;
-        if (state.els.subToggle) state.els.subToggle.hidden = true;
         setSubDrawerOpen(false);
         state.els.head.hidden = false;
-        state.els.l3Bar.hidden = true;
         state.els.stage.classList.add('is-custom');
+        const refreshSettingsAnchors = () => {
+            const prevId = state.activeSubId;
+            state.subItems = buildCustomSettingsAnchors(state.els.stage);
+            state.activeSubId = state.subItems.some(x => x.id === prevId) ? prevId : (state.subItems[0]?.id ?? null);
+            renderSubSidebar();
+            applyPagedView(state.activeSubId);
+        };
         renderSettingsPage(state.els.stage, {
             onSkinChange: () => state.onSkinChange?.(),
+            onRerender: refreshSettingsAnchors,
         });
+        refreshSettingsAnchors();
+        state.els.stage.scrollTop = 0;
     } else {
         setSubDrawerOpen(false);
         state.els.head.hidden = false;
@@ -785,7 +1088,7 @@ function openLegacyWorldInfo() {
     state.els.head.hidden = false;
     state.els.modTitle.textContent = '世界书 · 酒馆原生全局设置';
     state.els.subTitle.textContent = '世界书 · 酒馆原生全局设置';
-    hostNativeDrawer('WI-SP-button', 'flat-l3');
+    hostNativeDrawer('WI-SP-button', 'generic');
     void syncNativeWorldInfoSelectUI();
     renderModalRail();
     state.onStateChange?.('worldinfo');
@@ -805,13 +1108,14 @@ function hostNativeDrawer(drawerId, mode) {
         origNextSibling: panel.nextSibling,
         iconEl,
         wasPinned,
+        mode,
     };
 
     state.els.stage.appendChild(panel);
-    // 加上 pinnedOpen 防止酒馆/TauriTavern 的 $('html').on('touchstart mousedown') 在点击侧栏子项时把寄宿面板误关为 closedDrawer
+    // 加上 pinnedOpen 防止酒馆/TauriTavern 的 $('html').on('touchstart mousedown') 在点击目录时误关寄宿面板
     panel.classList.add('pinnedOpen', 'st-ws-hosted');
     setNativePanelOpen(panel, true);
-    // 在 TauriTavern 开启 Panel Runtime（compat/aggressive）时同步解挂被休眠的子树，再构建二级/三级目录
+    // 在 TauriTavern 开启 Panel Runtime 时先确保已挂载再同步解挂休眠子树
     syncTauriPanelRuntime(panel, true);
 
     if (iconEl) {
@@ -820,27 +1124,39 @@ function hostNativeDrawer(drawerId, mode) {
     }
 
     if (mode === 'extensions') {
-        state.subItems = buildExtensionsItems(panel);
-        if (state.subItems.length) applySubSelection(state.subItems[0].id);
+        panel.classList.add('st-ws-mode-ext');
+        applyDrawerExpandMemory(panel, state.activeModule);
+        state.subItems = buildExtensionsAnchors(panel);
     } else if (mode === 'user-settings') {
-        state.subItems = buildUserSettingsItems(panel);
-        if (state.subItems.length) applySubSelection(state.subItems[0].id);
+        panel.classList.add('st-ws-mode-user-settings');
+        applyDrawerExpandMemory(panel, state.activeModule);
+        state.subItems = buildUserSettingsAnchors(panel);
     } else if (mode === 'formatting') {
-        state.subItems = buildFormattingItems(panel);
-        if (state.subItems.length) applySubSelection(state.subItems[0].id);
+        const hasTtAssistant = Boolean(panel.querySelector(':scope > #tt-assistant'));
+        if (hasTtAssistant) {
+            setFormattingAssistantMode(panel, true);
+        } else {
+            panel.classList.add('st-ws-mode-formatting');
+            applyDrawerExpandMemory(panel, state.activeModule);
+        }
+        state.subItems = buildFormattingAnchors(panel);
     } else if (mode === 'ai-config') {
-        state.subItems = buildAiConfigItems(panel);
-        if (state.subItems.length) applySubSelection(state.subItems[0].id);
-    } else if (mode === 'flat-l3') {
+        panel.classList.add('st-ws-mode-ai-config');
+        applyDrawerExpandMemory(panel, state.activeModule);
+        state.subItems = buildAiConfigAnchors(panel);
+    } else if (mode === 'generic') {
         panel.classList.add('st-ws-mode-flat');
-        state.els.subCol.hidden = true;
-        if (state.els.subToggle) state.els.subToggle.hidden = true;
-        buildLevel3Tabs(panel);
+        applyDrawerExpandMemory(panel, state.activeModule);
+        state.subItems = buildGenericDrawerAnchors(panel, getModuleInfo(state.activeModule).title);
     } else {
         panel.classList.add('st-ws-mode-flat');
-        state.els.subCol.hidden = true;
-        if (state.els.subToggle) state.els.subToggle.hidden = true;
+        state.subItems = [];
     }
+
+    state.activeSubId = state.subItems[0]?.id ?? null;
+    renderSubSidebar();
+    applyPagedView(state.activeSubId);
+    state.els.stage.scrollTop = 0;
 
     if (panel.id === 'right-nav-panel') {
         panel.querySelector('#rm_print_characters_block')?.dispatchEvent(new Event('scroll'));
@@ -943,7 +1259,7 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
                             <i class="fa-solid fa-xmark"></i>
                         </button>
                     </div>
-                    <input type="search" class="st-ws-sub-search" placeholder="筛选子项…" autocomplete="off" spellcheck="false">
+                    <input type="search" class="st-ws-sub-search" placeholder="筛选分组…" autocomplete="off" spellcheck="false">
                 </div>
                 <div class="st-ws-sub-list"></div>
                 <div class="st-col-resizer st-ws-sub-resizer" title="拖动调整目录宽度" aria-hidden="true"><span></span></div>
@@ -951,22 +1267,25 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
             <section class="st-ws-main">
                 <header class="st-ws-head">
                     <div class="st-ws-head-left">
-                        <button type="button" class="st-ws-sub-toggle" data-act="toggle-sub" title="打开可搜索完整子项目录" hidden>
-                            <i class="fa-solid fa-list-ul"></i>
-                            <span>全部目录</span>
-                            <span class="st-ws-sub-cnt">0</span>
+                        <button type="button" class="st-icon-btn st-ws-sub-toggle" data-act="toggle-sub" title="打开分组目录" hidden>
+                            <i class="fa-solid fa-bars"></i>
                         </button>
                         <h2 class="st-ws-sub-title"></h2>
+                        <div class="st-ws-mob-tabs-wrap" hidden>
+                            <div class="st-ws-mob-tabs" role="tablist" aria-label="设置分组切换"></div>
+                        </div>
                     </div>
                     <div class="st-ws-head-acts">
+                        <button type="button" class="st-btn st-btn-ghost st-ws-layout-btn" data-act="toggle-layout" hidden>
+                            <i class="fa-regular fa-clone"></i>
+                            <span>分页</span>
+                        </button>
                         <button type="button" class="st-btn st-btn-ghost st-ws-close-btn" data-act="close">
                             <i class="fa-solid fa-xmark"></i>
                             <span class="st-ws-close-txt">关闭</span>
                         </button>
                     </div>
                 </header>
-                <nav class="st-ws-mob-subbar" aria-label="子分类快捷切换" hidden></nav>
-                <nav class="st-ws-l3" aria-label="子分组标签" hidden></nav>
                 <div class="st-ws-stage"></div>
             </section>
         </div>`;
@@ -978,14 +1297,14 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
         subCol: root.querySelector('.st-ws-sub'),
         subVeil: root.querySelector('.st-ws-sub-veil'),
         subToggle: root.querySelector('.st-ws-sub-toggle'),
-        subToggleCount: root.querySelector('.st-ws-sub-cnt'),
-        mobSubBar: root.querySelector('.st-ws-mob-subbar'),
         modTitle: root.querySelector('.st-ws-mod-title'),
         subSearch: root.querySelector('.st-ws-sub-search'),
         subList: root.querySelector('.st-ws-sub-list'),
         head: root.querySelector('.st-ws-head'),
         subTitle: root.querySelector('.st-ws-sub-title'),
-        l3Bar: root.querySelector('.st-ws-l3'),
+        mobTabsWrap: root.querySelector('.st-ws-mob-tabs-wrap'),
+        mobTabs: root.querySelector('.st-ws-mob-tabs'),
+        layoutToggle: root.querySelector('.st-ws-layout-btn'),
         stage: root.querySelector('.st-ws-stage'),
     };
 
@@ -1008,20 +1327,19 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
     state.els.subList.addEventListener('click', event => {
         const btn = event.target.closest('[data-sub-id]');
         if (!btn) return;
-        applySubSelection(btn.dataset.subId);
+        navigateToSubAnchor(btn.dataset.subId);
         setSubDrawerOpen(false);
     });
 
-    state.els.mobSubBar.addEventListener('click', event => {
+    state.els.mobTabs?.addEventListener('click', event => {
         const btn = event.target.closest('[data-sub-id]');
         if (!btn) return;
-        applySubSelection(btn.dataset.subId);
+        navigateToSubAnchor(btn.dataset.subId);
     });
 
-    state.els.l3Bar.addEventListener('click', event => {
-        const btn = event.target.closest('[data-l3-id]');
-        if (!btn) return;
-        applyLevel3Tab(btn.dataset.l3Id);
+    state.els.layoutToggle?.addEventListener('click', () => {
+        const nextMode = getLayoutMode() === 'paged' ? 'scroll' : 'paged';
+        setPref('wsLayoutMode', nextMode);
     });
 
     state.els.subSearch.addEventListener('input', () => {
@@ -1029,9 +1347,66 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
         renderSubSidebar();
     });
 
+    state.els.stage.addEventListener('scroll', scheduleScrollSpy, { passive: true });
+
+    // 监听用户点击原生 .inline-drawer-toggle，记录手动折叠/展开偏好
+    state.els.stage.addEventListener('click', event => {
+        const toggle = event.target.closest('.inline-drawer-toggle');
+        if (!toggle || !state.hosted?.node) return;
+        const drawerEl = toggle.closest('.inline-drawer');
+        if (!(drawerEl instanceof HTMLElement)) return;
+        const key = drawerEl.dataset.btuDrawerKey;
+        if (!key) return;
+        // 等待酒馆/TT 原生点击回调完成切换后再读取最新状态
+        window.setTimeout(() => {
+            if (!drawerEl.isConnected) return;
+            const open = isInlineDrawerCurrentlyOpen(drawerEl);
+            const map = loadCollapsedDrawerMap();
+            if (open) {
+                if (Object.hasOwn(map, key)) {
+                    delete map[key];
+                    saveCollapsedDrawerMap();
+                }
+            } else {
+                map[key] = true;
+                saveCollapsedDrawerMap();
+            }
+        }, 40);
+    });
+
+    // 当用户在 API/预设页切换下拉框（例如切换 API 源）导致酒馆动态显隐某些分组时，同步刷新锚点目录
+    state.els.stage.addEventListener('change', event => {
+        if (!state.hosted) return;
+        if (event.target instanceof HTMLSelectElement) {
+            scheduleRefreshHostedAnchors();
+        }
+    });
+
+    let lastWsLayoutMode = getLayoutMode();
     onPrefsChange(prefs => {
         if (state.root && Number.isFinite(prefs.wsSubWidth)) {
             state.root.style.setProperty('--st-ws-sub-w', `${prefs.wsSubWidth}px`);
+        }
+        const nextLayoutMode = prefs.wsLayoutMode === 'paged' ? 'paged' : 'scroll';
+        if (nextLayoutMode !== lastWsLayoutMode) {
+            lastWsLayoutMode = nextLayoutMode;
+            if (isWorkspaceOpen() && state.activeModule !== 'worldinfo') {
+                syncLayoutModeButton();
+                applyPagedView(state.activeSubId);
+                if (nextLayoutMode === 'scroll' && state.activeSubId) {
+                    const activeSub = state.subItems.find(x => x.id === state.activeSubId);
+                    if (activeSub?.el instanceof HTMLElement && activeSub.el !== state.hosted?.node) {
+                        const stage = state.els.stage;
+                        const targetTop = Math.max(
+                            0,
+                            stage.scrollTop + (activeSub.el.getBoundingClientRect().top - stage.getBoundingClientRect().top) - 14,
+                        );
+                        stage.scrollTop = targetTop;
+                    }
+                } else if (nextLayoutMode === 'paged') {
+                    state.els.stage.scrollTop = 0;
+                }
+            }
         }
     });
 

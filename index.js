@@ -33,6 +33,7 @@ import {
     syncReadingAnchors,
     syncRailHighlight,
     closeThirdPartyNativeDrawers,
+    handleChromeBack,
 } from './ui/chrome.js';
 import {
     mountWorkspace,
@@ -49,6 +50,7 @@ import {
 } from './ui/worldinfo.js';
 import { mountImporter, unmountImporter, openImporter, closeImporter, isImporterOpen } from './ui/importer.js';
 import { applySkin, removeBuiltinThemeStyles } from './ui/settings.js';
+import { migrateLegacyNativeThemeIfNeeded } from './ui/builtin-themes.js';
 import {
     getLocalManifest,
     checkForUpdate,
@@ -57,7 +59,7 @@ import {
     unmountUpdater,
 } from './ui/updater.js';
 
-const VERSION = '0.5.3';
+const VERSION = '0.5.4';
 const BUILD_ID = `${VERSION}+${Date.now().toString(36)}`;
 
 const CSS_FILES = [
@@ -103,11 +105,10 @@ function mountBootVeil() {
     if (state.bootVeilStyle) return;
     let bg = '#1e1f22';
     try {
-        const { skin, skinScope } = getPrefs();
-        const affectsShell = skin === 'light' || ((skin === 'paper' || skin === 'dusk') && skinScope !== 'read');
-        if (affectsShell && skin === 'light') bg = '#f3f4f7';
-        else if (affectsShell && skin === 'paper') bg = '#ece8e0';
-        else if (affectsShell && skin === 'dusk') bg = '#1a1e24';
+        const { skin } = getPrefs();
+        if (skin === 'light') bg = '#f3f4f7';
+        else if (skin === 'paper') bg = '#ece8e0';
+        else if (skin === 'dusk') bg = '#1a1e24';
         else {
             const bodyBg = getComputedStyle(document.body).backgroundColor;
             if (bodyBg && bodyBg !== 'rgba(0, 0, 0, 0)' && bodyBg !== 'transparent') bg = bodyBg;
@@ -246,7 +247,10 @@ function handleBackNavigation({ fromTauriBridge = false } = {}) {
         return closeNativeDialogFallback();
     }
 
-    // 2. 插件顶层弹窗（更新确认 / 导入中心 / 角色卡详情 / 标签管理 / 批量弹窗 / 下拉菜单）
+    // 2. 插件顶层弹窗与导航浮层（更新确认 / 导入中心 / 角色卡详情 / 标签管理 / 批量弹窗 / 底栏整合弹窗 / TT与扩展菜单）
+    if (handleChromeBack()) {
+        return true;
+    }
     if (handleUpdaterModalBack()) {
         return true;
     }
@@ -471,6 +475,12 @@ function bindEvents(ctx) {
                 syncReadingAnchors();
             },
         });
+        void migrateLegacyNativeThemeIfNeeded().then(migrated => {
+            if (migrated) {
+                scheduleThemePalette();
+                syncReadingAnchors();
+            }
+        });
         scheduleThemePalette();
         scheduleRefresh();
         notifySyncStoreChanged();
@@ -637,6 +647,12 @@ async function bootstrap() {
                 syncReadingAnchors();
             },
         });
+        void migrateLegacyNativeThemeIfNeeded().then(migrated => {
+            if (migrated) {
+                scheduleThemePalette();
+                syncReadingAnchors();
+            }
+        });
         applyThemePalette();
 
         const ctx = getCtx();
@@ -676,6 +692,7 @@ async function bootstrap() {
         initShelf({
             onSkinCycle: () => {
                 applySkin({
+                    syncNative: true,
                     onThemeReady: () => {
                         scheduleThemePalette();
                         syncReadingAnchors();
@@ -704,7 +721,28 @@ async function bootstrap() {
 
         log('已挂载 ·', BUILD_ID, '· 角色数', ctx?.characters?.length ?? 0);
     } catch (error) {
-        log('挂载失败:', error);
+        console.error('[BetterTavern UI] 挂载失败:', error);
+        try {
+            destroyShelf();
+        } catch {
+            /* 忽略 */
+        }
+        try {
+            unmountImporter();
+        } catch {
+            /* 忽略 */
+        }
+        try {
+            unmountWorkspace();
+        } catch {
+            /* 忽略 */
+        }
+        try {
+            unmountChrome();
+        } catch {
+            /* 忽略 */
+        }
+        removeStyles();
         removeBootVeil();
         uninstallBackNavigation();
         uninstallWelcomeGuard();

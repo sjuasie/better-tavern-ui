@@ -9,7 +9,7 @@
  *       + 世界书卡片网格（独立全局开关、所属分组与关联角色）+ 长按/按键多选 + 多选批量拖入分组/开启/删除。
  *   - 第二层（条目选择 + 条目编辑）：
  *       顶部返回书库横幅 + 本书全局开关与分组快捷管理；
- *       左侧条目选择列（支持位置/深度分组、11 项排序、长按/按键多选批量启禁/蓝绿灯/改位置深度/复制/删除）；
+ *       左侧条目选择列（支持位置/深度分组、11 项排序、长按/按键多选批量开关/蓝绿灯/改位置深度/跨书复制移动/复制/删除）；
  *       右侧宽敞条目编辑区（配置置顶 + 自动无限伸缩长文 + 实时自动保存）。
  *   - 跨设备持久化：世界书分组写入 ctx.extensionSettings.better_tavern_ui，
  *     随酒馆原生 settings.json 落盘，自动兼容 ST 服务端多端共享与 TauriTavern 双端 data/ 同步。
@@ -36,6 +36,7 @@ import {
 } from '../shelf/sync-store.js';
 
 const GROUP_MODAL_ID = 'st-wi-group-modal';
+const TRANSFER_MODAL_ID = 'st-wi-transfer-modal';
 const LONG_PRESS_MS = 420;
 const LONG_PRESS_MOVE_TOL = 8;
 const COLLAPSE_HEIGHT_PX = 360;
@@ -145,6 +146,15 @@ const state = {
     groupModalQuery: '',
     groupModalChanges: new Map(), // groupId -> 'add' | 'remove'
 
+    // 跨书复制/移动条目弹窗状态
+    transferModalEl: null,
+    transferModalOpen: false,
+    transferMode: 'copy', // 'copy' | 'move'
+    transferUids: [],
+    transferQuery: '',
+    transferTargetBook: '',
+    transferBusy: false,
+
     // 第二层状态
     selectedBook: '',
     bookData: null,
@@ -156,6 +166,8 @@ const state = {
     collapsedGroups: new Set(),
     selectedUid: null,
     contentExpanded: false,
+    tokenCalcSeq: 0,
+    tokenCalcTimer: 0,
     saveStatus: 'saved',
     saveTimer: 0,
     entrySelectMode: false,
@@ -457,15 +469,95 @@ function parseKeywords(str) {
         .filter(Boolean);
 }
 
+let tokenizerModPromise = null;
+
+function defaultContentExpanded() {
+    return Boolean(getPrefs().wiExpandContentByDefault);
+}
+
 function approxTokens(text) {
     const s = String(text ?? '');
     if (!s) return 0;
     let cjk = 0;
+    let other = 0;
     for (const ch of s) {
-        if (ch.charCodeAt(0) > 127) cjk += 1;
+        const code = ch.charCodeAt(0);
+        if (code > 127) {
+            cjk += 1;
+        } else if (code > 32) {
+            other += 1;
+        }
     }
-    const ascii = s.length - cjk;
-    return Math.ceil(cjk * 1.15 + ascii / 3.8);
+    if (cjk === 0 && other === 0) return 0;
+    return Math.max(1, Math.round(cjk * (2 / 3) + other * 0.28));
+}
+
+async function resolveNativeTokenCounter() {
+    const ctx = getCtx();
+    if (typeof ctx?.getTokenCountAsync === 'function') {
+        return ctx.getTokenCountAsync;
+    }
+    if (!tokenizerModPromise) {
+        tokenizerModPromise = import('/scripts/tokenizers.js').catch(() => null);
+    }
+    const mod = await tokenizerModPromise;
+    return typeof mod?.getTokenCountAsync === 'function' ? mod.getTokenCountAsync : null;
+}
+
+function cancelTokenCalibration() {
+    if (state.tokenCalcTimer) {
+        window.clearTimeout(state.tokenCalcTimer);
+        state.tokenCalcTimer = 0;
+    }
+    state.tokenCalcSeq += 1;
+}
+
+function scheduleTokenCalibration(uid, text, { immediate = false } = {}) {
+    cancelTokenCalibration();
+    const s = String(text ?? '');
+    if (uid === null || uid === undefined || !s.trim()) return;
+    // 超大条目跳过远程/同步分词调用，避免拖慢界面
+    if (s.length > 180000) return;
+
+    const seq = state.tokenCalcSeq;
+    const bookName = state.selectedBook;
+
+    const run = async () => {
+        if (seq !== state.tokenCalcSeq || state.selectedUid !== uid || state.selectedBook !== bookName) return;
+        try {
+            const counter = await resolveNativeTokenCounter();
+            if (!counter) return;
+            const exact = await Promise.race([
+                Promise.resolve().then(() => counter(s)),
+                new Promise(resolve => window.setTimeout(() => resolve(null), 3500)),
+            ]);
+            if (seq !== state.tokenCalcSeq || state.selectedUid !== uid || state.selectedBook !== bookName) return;
+            const curEntry = state.bookData?.entries?.[uid];
+            if (!curEntry || String(curEntry.content ?? '') !== s) return;
+            if (typeof exact === 'number' && Number.isFinite(exact) && exact >= 0) {
+                const count = Math.round(exact);
+                const statEl = state.els?.editor?.querySelector('.st-wi-content-stat');
+                if (statEl) {
+                    statEl.textContent = `${s.length} 字 · ${count} Tokens`;
+                }
+                const expandSpan = state.els?.editor?.querySelector('.st-wi-expand-pill span');
+                if (expandSpan) {
+                    expandSpan.textContent = `展开全文（共 ${s.length} 字 · ${count} Tokens）`;
+                }
+            }
+        } catch {
+            /* 原生分词器不可用或异常时静默保留本地估算 */
+        }
+    };
+
+    if (immediate) {
+        void run();
+    } else {
+        state.tokenCalcTimer = window.setTimeout(() => {
+            state.tokenCalcTimer = 0;
+            void run();
+        }, 600);
+    }
 }
 
 function getExistingBooksInGroup(group) {
@@ -806,9 +898,24 @@ function syncLayerDom() {
     for (const btn of state.els.edMobTabs ?? []) {
         btn.classList.toggle('is-active', btn.dataset.edMobPane === state.mobEdPane);
     }
+    const mobBack = state.els?.edMobBack;
+    if (mobBack) {
+        const inEditor = state.mobEdPane === 'editor';
+        mobBack.dataset.act = inEditor ? 'back-entries' : 'back-hub';
+        mobBack.title = inEditor ? '返回世界书条目总览' : '返回世界书书库';
+        mobBack.classList.toggle('is-to-entries', inEditor);
+        mobBack.innerHTML = inEditor
+            ? '<i class="fa-solid fa-arrow-left"></i><span>条目总览</span>'
+            : '<i class="fa-solid fa-arrow-left"></i><span>书库</span>';
+    }
     if (state.layer === 'editor' && state.mobEdPane === 'editor') {
         requestAnimationFrame(() => syncContentBoxHeight());
     }
+}
+
+function setMobEdPane(pane) {
+    state.mobEdPane = pane === 'editor' ? 'editor' : 'entries';
+    syncLayerDom();
 }
 
 function setMobileGroupDrawerOpen(open) {
@@ -816,6 +923,8 @@ function setMobileGroupDrawerOpen(open) {
 }
 
 async function returnToHub() {
+    cancelTokenCalibration();
+    closeTransferModal();
     if (state.saveTimer) await flushSave();
     exitEntrySelectMode(false);
     state.layer = 'hub';
@@ -826,6 +935,8 @@ async function returnToHub() {
 
 async function openBookEditor(name) {
     if (!name) return;
+    cancelTokenCalibration();
+    closeTransferModal();
     if (state.saveTimer) await flushSave();
 
     state.layer = 'editor';
@@ -836,7 +947,7 @@ async function openBookEditor(name) {
     state.selectedBook = name;
     state.bookData = null;
     state.selectedUid = null;
-    state.contentExpanded = false;
+    state.contentExpanded = defaultContentExpanded();
     state.entryQuery = '';
     state.entryFilter = 'all';
     state.posFilter = 'all';
@@ -1146,7 +1257,7 @@ async function duplicateSelectedEntry() {
     const copy = mod.duplicateWorldInfoEntry(state.bookData, state.selectedUid);
     if (copy) {
         state.selectedUid = copy.uid;
-        state.contentExpanded = false;
+        state.contentExpanded = defaultContentExpanded();
         renderEditorBanner();
         renderEntries();
         renderEditor();
@@ -1166,7 +1277,7 @@ async function deleteSelectedEntry() {
     state.selectedEntryUids.delete(uid);
     const remaining = sortEntries(getEntriesArray(), getPrefs().wiSort);
     state.selectedUid = remaining[0]?.uid ?? null;
-    state.contentExpanded = false;
+    state.contentExpanded = defaultContentExpanded();
     renderEditorBanner();
     renderEntries();
     renderEditor();
@@ -1197,8 +1308,8 @@ async function batchSetEntriesMode(mode) {
         renderEditor();
         await flushSave();
         const labelMap = {
-            enable: '启用',
-            disable: '禁用',
+            enable: '开启',
+            disable: '设为未开启',
             constant: '设为蓝灯常驻',
             keyword: '设为绿灯关键词',
         };
@@ -1265,7 +1376,7 @@ async function batchDeleteEntries() {
     if (state.selectedUid !== null && !state.bookData.entries[state.selectedUid]) {
         const remaining = sortEntries(getEntriesArray(), getPrefs().wiSort);
         state.selectedUid = remaining[0]?.uid ?? null;
-        state.contentExpanded = false;
+        state.contentExpanded = defaultContentExpanded();
     }
     if (state.selectedEntryUids.size === 0) state.entrySelectMode = false;
     renderEditorBanner();
@@ -1790,6 +1901,302 @@ function buildGroupModalDom() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 条目跨书复制 / 移动弹窗（#st-wi-transfer-modal）                        */
+/*   - 严格先写入目标世界书成功，移动模式再移除源条目并保存，绝不丢数据        */
+/* ------------------------------------------------------------------ */
+
+function allocateFreeEntryUid(bookData) {
+    const entries = bookData?.entries || {};
+    for (let uid = 0; uid < 1_000_000; uid++) {
+        if (!(uid in entries)) return uid;
+    }
+    return Date.now();
+}
+
+function openTransferModal(mode, uids) {
+    if (!state.selectedBook || !state.bookData?.entries) return;
+    const validUids = [...new Set((uids ?? []).map(Number).filter(u => Number.isFinite(u) && Boolean(state.bookData.entries[u])))];
+    if (validUids.length === 0) return;
+
+    const candidates = state.books.filter(b => b !== state.selectedBook);
+    if (candidates.length === 0) {
+        toast('info', '目前没有其他世界书可作为目标，请先返回书库新建一本世界书');
+        return;
+    }
+
+    if (!state.transferModalEl) buildTransferModalDom();
+    state.transferModalOpen = true;
+    state.transferMode = mode === 'move' ? 'move' : 'copy';
+    state.transferUids = validUids;
+    state.transferQuery = '';
+    state.transferTargetBook = '';
+    state.transferBusy = false;
+
+    const searchIn = state.transferModalEl.querySelector('.st-witm-search');
+    if (searchIn) searchIn.value = '';
+    state.transferModalEl.classList.add('is-open');
+    state.transferModalEl.setAttribute('aria-hidden', 'false');
+    renderTransferModal();
+    searchIn?.focus();
+}
+
+function closeTransferModal() {
+    if (!state.transferModalEl) return;
+    state.transferModalOpen = false;
+    state.transferUids = [];
+    state.transferTargetBook = '';
+    state.transferBusy = false;
+    state.transferModalEl.classList.remove('is-open');
+    state.transferModalEl.setAttribute('aria-hidden', 'true');
+}
+
+function getTransferCandidateBooks() {
+    const boundMap = getBoundCharsMap();
+    const q = state.transferQuery.trim().toLowerCase();
+    return state.books
+        .filter(name => {
+            if (name === state.selectedBook) return false;
+            if (!q) return true;
+            const cNames = (boundMap.get(name) ?? []).map(c => c.name);
+            return [name, ...cNames].join('\n').toLowerCase().includes(q);
+        })
+        .sort(
+            (a, b) =>
+                Number(state.globalActive.has(b)) - Number(state.globalActive.has(a)) ||
+                a.localeCompare(b, 'zh'),
+        );
+}
+
+function renderTransferModal() {
+    const root = state.transferModalEl;
+    if (!root || !state.transferModalOpen) return;
+
+    const isMove = state.transferMode === 'move';
+    const uids = state.transferUids;
+    const iconEl = root.querySelector('.st-witm-ico');
+    const titleEl = root.querySelector('.st-witm-title');
+    const subEl = root.querySelector('.st-witm-sub');
+    const hintEl = root.querySelector('.st-witm-hint');
+    const applyBtn = root.querySelector('[data-witm="apply"]');
+    const cancelBtn = root.querySelector('[data-witm="close-btn"]');
+    const listEl = root.querySelector('.st-witm-list');
+    if (!listEl) return;
+
+    if (iconEl) {
+        iconEl.className = `fa-solid ${isMove ? 'fa-right-from-bracket' : 'fa-file-export'} st-witm-ico`;
+    }
+    if (titleEl) {
+        titleEl.textContent = isMove ? '移动到其他世界书' : '复制到其他世界书';
+    }
+    if (subEl) {
+        if (uids.length === 1) {
+            const entry = state.bookData?.entries?.[uids[0]];
+            subEl.textContent = entry ? `「${entryDisplayName(entry)}」` : `1 条条目`;
+        } else {
+            subEl.textContent = `已选 ${uids.length} 条条目`;
+        }
+    }
+    if (hintEl) {
+        hintEl.textContent = isMove
+            ? '先确认目标世界书写入成功后再移除源条目，防止异常丢数据'
+            : '保留当前世界书中的原条目，在目标世界书中创建独立副本';
+    }
+    if (applyBtn) {
+        const target = state.transferTargetBook;
+        applyBtn.disabled = state.transferBusy || !target;
+        applyBtn.textContent = state.transferBusy
+            ? isMove
+                ? '正在移动…'
+                : '正在复制…'
+            : target
+              ? `${isMove ? '移动到' : '复制到'}「${target}」`
+              : isMove
+                ? '请选择目标世界书'
+                : '请选择目标世界书';
+    }
+    if (cancelBtn) cancelBtn.disabled = state.transferBusy;
+
+    const boundMap = getBoundCharsMap();
+    const books = getTransferCandidateBooks();
+
+    if (books.length === 0) {
+        listEl.innerHTML = `<div class="st-wi-empty-sm">${
+            state.books.length <= 1 ? '没有其他可选的世界书。' : '没有匹配的目标世界书。'
+        }</div>`;
+        return;
+    }
+
+    listEl.innerHTML = books
+        .map(name => {
+            const selected = name === state.transferTargetBook;
+            const isGlobal = state.globalActive.has(name);
+            const boundChars = boundMap.get(name) ?? [];
+            const metaBadge =
+                boundChars.length > 0
+                    ? `<span class="st-wigm-diff is-mix" title="绑定角色：${esc(boundChars.map(c => c.name).join('、'))}"><i class="fa-solid fa-link"></i> ${esc(boundChars[0].name)}${boundChars.length > 1 ? ` +${boundChars.length - 1}` : ''}</span>`
+                    : `<span class="st-wigm-diff is-done">独立书</span>`;
+            return `
+                <button type="button" class="st-wigm-row st-witm-row${selected ? ' is-all' : ''}" data-witm-book="${esc(name)}">
+                    <span class="st-wigm-box st-witm-radio">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
+                    <span class="st-wi-nav-lamp${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '全局已开启' : '未全局开启'}"></span>
+                    <span class="st-wigm-name">${esc(name)}</span>
+                    ${metaBadge}
+                </button>`;
+        })
+        .join('');
+}
+
+async function executeEntryTransfer() {
+    if (state.transferBusy) return;
+    const targetBook = state.transferTargetBook;
+    const mode = state.transferMode;
+    const uids = [...state.transferUids];
+    if (!targetBook || targetBook === state.selectedBook || uids.length === 0 || !state.bookData?.entries) return;
+
+    state.transferBusy = true;
+    renderTransferModal();
+
+    try {
+        // 先落盘当前书的最新未保存编辑，确保传输内容是最新的
+        if (state.saveTimer) {
+            await flushSave();
+        }
+        const sourceEntries = uids
+            .map(uid => ({ uid, data: state.bookData?.entries?.[uid] }))
+            .filter(item => Boolean(item.data));
+
+        if (sourceEntries.length === 0) {
+            closeTransferModal();
+            return;
+        }
+
+        const mod = await getWiMod();
+        const rawTarget = await mod.loadWorldInfo(targetBook);
+        const targetData = rawTarget && typeof rawTarget === 'object' ? structuredClone(rawTarget) : { entries: {} };
+        if (!targetData.entries || typeof targetData.entries !== 'object') {
+            targetData.entries = {};
+        }
+
+        let transferred = 0;
+        for (const item of sourceEntries) {
+            const cloned = structuredClone(item.data);
+            delete cloned.uid;
+            let destEntry = null;
+            if (typeof mod.createWorldInfoEntry === 'function') {
+                destEntry = mod.createWorldInfoEntry(targetBook, targetData);
+            }
+            if (destEntry && typeof destEntry === 'object') {
+                Object.assign(destEntry, cloned);
+            } else {
+                const newUid = allocateFreeEntryUid(targetData);
+                targetData.entries[newUid] = { ...cloned, uid: newUid };
+            }
+            transferred += 1;
+        }
+
+        // 1. 必须先确保目标书写入成功
+        await mod.saveWorldInfo(targetBook, targetData, true);
+        try {
+            mod.reloadEditor?.(targetBook, false);
+        } catch {
+            /* 忽略 */
+        }
+
+        // 2. 仅当模式为「移动」且目标书已成功写入后，才从当前书移除源条目并保存
+        if (mode === 'move') {
+            for (const item of sourceEntries) {
+                if (typeof mod.deleteWorldInfoEntry === 'function') {
+                    await mod.deleteWorldInfoEntry(state.bookData, item.uid, { silent: true });
+                } else {
+                    delete state.bookData.entries[item.uid];
+                }
+                state.selectedEntryUids.delete(item.uid);
+            }
+            if (state.selectedUid !== null && !state.bookData.entries[state.selectedUid]) {
+                const remaining = sortEntries(getEntriesArray(), getPrefs().wiSort);
+                state.selectedUid = remaining[0]?.uid ?? null;
+                state.contentExpanded = defaultContentExpanded();
+            }
+            if (state.selectedEntryUids.size === 0) {
+                state.entrySelectMode = false;
+            }
+            await flushSave();
+            renderEditorBanner();
+            renderEntries();
+            renderEditor();
+        }
+
+        closeTransferModal();
+        toast(
+            'success',
+            `${mode === 'move' ? '已移动' : '已复制'} ${transferred} 条条目到「${targetBook}」`,
+        );
+    } catch (err) {
+        log('跨书传输条目失败:', err);
+        state.transferBusy = false;
+        renderTransferModal();
+        toast('error', `${mode === 'move' ? '移动' : '复制'}条目失败，源条目未被改动`);
+    }
+}
+
+function buildTransferModalDom() {
+    document.getElementById(TRANSFER_MODAL_ID)?.remove();
+    const root = document.createElement('div');
+    root.id = TRANSFER_MODAL_ID;
+    root.setAttribute('aria-hidden', 'true');
+    root.innerHTML = `
+        <div class="st-wigm-card" role="dialog" aria-label="转移世界书条目">
+            <header class="st-wigm-head">
+                <div class="st-wigm-title-wrap">
+                    <i class="fa-solid fa-file-export st-witm-ico"></i>
+                    <h3 class="st-witm-title">复制到其他世界书</h3>
+                    <span class="st-wigm-sub st-witm-sub"></span>
+                </div>
+                <button type="button" class="st-icon-btn" data-witm="close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+            </header>
+            <div class="st-wigm-toolbar">
+                <input type="search" class="st-wigm-search st-witm-search" placeholder="搜索目标世界书或关联角色…" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="st-wigm-list st-witm-list"></div>
+            <footer class="st-wigm-foot">
+                <span class="st-wigm-hint st-witm-hint"></span>
+                <div class="st-wigm-foot-ops">
+                    <button type="button" class="st-btn st-btn-ghost" data-witm="close-btn">取消</button>
+                    <button type="button" class="st-btn st-btn-primary" data-witm="apply" disabled>请选择目标世界书</button>
+                </div>
+            </footer>
+        </div>`;
+
+    document.body.appendChild(root);
+    state.transferModalEl = root;
+
+    const searchIn = root.querySelector('.st-witm-search');
+    searchIn?.addEventListener('input', () => {
+        state.transferQuery = searchIn.value;
+        renderTransferModal();
+    });
+
+    root.addEventListener('click', event => {
+        if (state.transferBusy) return;
+        if (event.target === root) return closeTransferModal();
+        const act = event.target.closest('[data-witm]')?.dataset.witm;
+        if (act === 'close' || act === 'close-btn') return closeTransferModal();
+        if (act === 'apply') {
+            void executeEntryTransfer();
+            return;
+        }
+        const row = event.target.closest('[data-witm-book]');
+        if (row) {
+            const book = row.dataset.witmBook;
+            if (book) {
+                state.transferTargetBook = book;
+                renderTransferModal();
+            }
+        }
+    });
+}
+
+/* ------------------------------------------------------------------ */
 /* 自动伸缩正文框（折叠时截断 360px，展开后无限自然高度无内滚动条）       */
 /* ------------------------------------------------------------------ */
 
@@ -2019,42 +2426,10 @@ function renderPresetStrip(groups = getWorldInfoGroups()) {
         return;
     }
 
-    // 已有分组时：在手机端主区顶部直接提供可一键开关的预设胶囊条，无需翻找隐藏侧栏
-    bar.hidden = false;
-    bar.className = 'st-wi-preset-bar is-mob-presets';
-    bar.innerHTML = `
-        <span class="st-wi-preset-label"><i class="fa-solid fa-layer-group"></i> 分组预设</span>
-        <div class="st-wi-preset-scroll">
-            ${groups
-                .map(g => {
-                    const st = getGroupActiveStats(g);
-                    const isAct = state.hubFilter === 'group' && state.hubGroupId === g.id;
-                    const rightCtrl =
-                        st.total === 0
-                            ? `<button type="button" class="st-wi-mpreset-pick" data-act="pick-group-books" data-group-id="${esc(g.id)}" title="为分组「${esc(g.name)}」选择世界书">
-                                   <i class="fa-solid fa-plus"></i> 选书
-                               </button>`
-                            : `<button type="button" class="st-wi-gswitch is-${st.status} is-compact" data-act="toggle-group-global" data-group-id="${esc(g.id)}" title="${
-                                  st.status === 'all' ? '一键关闭此分组' : '一键开启此分组'
-                              }"><span></span></button>`;
-                    return `
-                        <div class="st-wi-mpreset${isAct ? ' is-active' : ''}${st.activeCount > 0 ? ' is-on' : ''}">
-                            <button type="button" class="st-wi-mpreset-main" data-hub-group="${esc(g.id)}" title="查看分组「${esc(g.name)}」">
-                                <span class="st-wi-gdot-color"${g.color ? ` style="background:${esc(g.color)}"` : ''}></span>
-                                <span class="st-wi-mpreset-name">${esc(g.name)}</span>
-                                <span class="st-wi-mpreset-cnt">${st.activeCount}/${st.total}</span>
-                            </button>
-                            ${rightCtrl}
-                        </div>`;
-                })
-                .join('')}
-            <button type="button" class="st-wi-mpreset-add" data-act="new-group">
-                <i class="fa-solid fa-plus"></i> 新建分组
-            </button>
-            <button type="button" class="st-wi-mpreset-mgr" data-act="toggle-gside">
-                <i class="fa-solid fa-sliders"></i> 管理
-            </button>
-        </div>`;
+    // 已有分组时不再单独占一整行重复铺设分组预设条，统一收拢到下方合并栏 + 左侧分组边栏中设置
+    bar.hidden = true;
+    bar.className = 'st-wi-preset-bar';
+    bar.innerHTML = '';
 }
 
 function renderGroupBatchBar(groups = getWorldInfoGroups()) {
@@ -2122,14 +2497,35 @@ function renderActiveStrip() {
 
     const activeBooks = state.books.filter(b => state.globalActive.has(b));
     const undoList = state.lastClosedGlobalBooks.filter(b => state.books.includes(b));
+    const groups = getWorldInfoGroups();
+    const activeGroups = groups.filter(g => getGroupActiveStats(g).activeCount > 0);
+
+    // 手机端单栏整合：将「分组预设一键开启」入口并入全局状态条，点击直接滑出左侧边栏统一设置
+    const presetBtnHtml = `
+        <button type="button" class="st-wi-preset-open-btn${activeGroups.length > 0 ? ' is-on' : ''}" data-act="toggle-gside" title="打开左侧分组预设边栏，管理分组或一键开启世界书预设">
+            <i class="fa-solid fa-layer-group"></i>
+            <span>分组预设${groups.length > 0 ? ` (${activeGroups.length}/${groups.length})` : ''}</span>
+        </button>`;
+
+    const activeGroupChipsHtml = activeGroups
+        .map(g => {
+            const st = getGroupActiveStats(g);
+            return `
+                <button type="button" class="st-wi-active-grp-pill" data-act="toggle-gside" title="分组「${esc(g.name)}」已开 ${st.activeCount}/${st.total} 本（点击打开分组边栏设置）">
+                    <span class="st-wi-gdot-color"${g.color ? ` style="background:${esc(g.color)}"` : ''}></span>
+                    <span>${esc(g.name)} ${st.activeCount}/${st.total}</span>
+                </button>`;
+        })
+        .join('');
 
     if (activeBooks.length === 0) {
         strip.classList.add('is-empty');
         strip.innerHTML = `
+            ${presetBtnHtml}
             <div class="st-wi-active-meta">
                 <span class="st-wi-nav-lamp"></span>
-                <span class="st-wi-active-label">当前未开启全局世界书</span>
-                <span class="st-wi-active-hint">点击下方世界书开关或左侧分组总开关即可启用</span>
+                <span class="st-wi-active-label">未开启全局世界书</span>
+                <span class="st-wi-active-hint">点击下方世界书开关或左侧分组总开关即可开启</span>
             </div>
             ${
                 undoList.length > 0
@@ -2143,11 +2539,13 @@ function renderActiveStrip() {
 
     strip.classList.remove('is-empty');
     strip.innerHTML = `
+        ${presetBtnHtml}
         <div class="st-wi-active-meta">
             <span class="st-wi-nav-lamp is-on"></span>
-            <span class="st-wi-active-label">全局已开启 <strong>${activeBooks.length}</strong> 本</span>
+            <span class="st-wi-active-label">已开 <strong>${activeBooks.length}</strong> 本</span>
         </div>
         <div class="st-wi-active-chips">
+            ${activeGroupChipsHtml}
             ${activeBooks
                 .map(
                     name => `
@@ -2573,10 +2971,10 @@ function renderEditorBanner() {
             <span class="st-wi-edb-cnt">${totalEntries} 条</span>
             ${
                 book
-                    ? `<label class="st-wi-edb-global${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '当前已全局开启（点击关闭）' : '点击全局开启此世界书'}">
+                    ? `<label class="st-wi-edb-global${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '当前已全局开启（点击设为未开启）' : '点击全局开启此世界书'}">
                            <input type="checkbox" data-act="toggle-global-chk" data-book="${esc(book)}"${isGlobal ? ' checked' : ''}>
                            <span class="st-wi-edb-gdot"></span>
-                           <span>${isGlobal ? '全局已开' : '全局关闭'}</span>
+                           <span>${isGlobal ? '全局已开' : '未开启'}</span>
                        </label>`
                     : ''
             }
@@ -2636,10 +3034,10 @@ function entryCardHtml(entry) {
         <div class="st-wi-eitem${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}${entry.disable ? ' is-disabled' : ''}" data-uid="${uid}">
             <div class="st-wi-eitem-top">
                 <span class="st-wi-chkbox st-wi-echk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
-                <span class="st-wi-lamp ${lampClass}" title="${entry.disable ? '已禁用' : entry.constant ? '蓝灯常驻' : '绿灯关键词触发'}"></span>
+                <span class="st-wi-lamp ${lampClass}" title="${entry.disable ? '未开启' : entry.constant ? '蓝灯常驻' : '绿灯关键词触发'}"></span>
                 <span class="st-wi-ename">${esc(entryDisplayName(entry))}</span>
                 <span class="st-wi-eorder" title="顺序 #${Number(entry.order ?? 100)}">#${Number(entry.order ?? 100)}</span>
-                <label class="st-wi-switch" title="${entry.disable ? '点击启用' : '点击禁用'}">
+                <label class="st-wi-switch" title="${entry.disable ? '点击开启' : '点击设为未开启'}">
                     <input type="checkbox" data-act="toggle-entry" data-uid="${uid}"${entry.disable ? '' : ' checked'}>
                     <span></span>
                 </label>
@@ -2708,12 +3106,14 @@ function renderEntryBatchBar(visibleEntries) {
             </div>
         </div>
         <div class="st-wi-ebar-ops">
-            <button type="button" class="st-wi-mini-btn is-on" data-ebar="enable"${selCount === 0 ? ' disabled' : ''}>启用</button>
-            <button type="button" class="st-wi-mini-btn" data-ebar="disable"${selCount === 0 ? ' disabled' : ''}>禁用</button>
+            <button type="button" class="st-wi-mini-btn is-on" data-ebar="enable"${selCount === 0 ? ' disabled' : ''}>开启</button>
+            <button type="button" class="st-wi-mini-btn" data-ebar="disable"${selCount === 0 ? ' disabled' : ''}>未开启</button>
             <button type="button" class="st-wi-mini-btn" data-ebar="constant"${selCount === 0 ? ' disabled' : ''} title="设为蓝灯常驻"><i class="st-wi-lamp is-blue"></i>蓝灯</button>
             <button type="button" class="st-wi-mini-btn" data-ebar="keyword"${selCount === 0 ? ' disabled' : ''} title="设为绿灯关键词"><i class="st-wi-lamp is-green"></i>绿灯</button>
             <button type="button" class="st-wi-mini-btn${state.entryBatchPosOpen ? ' is-active' : ''}" data-ebar="pos"${selCount === 0 ? ' disabled' : ''}>位置/深度</button>
-            <button type="button" class="st-wi-mini-btn" data-ebar="duplicate"${selCount === 0 ? ' disabled' : ''}>复制</button>
+            <button type="button" class="st-wi-mini-btn" data-ebar="copy-to-book"${selCount === 0 ? ' disabled' : ''} title="复制到其他世界书">复制到书</button>
+            <button type="button" class="st-wi-mini-btn" data-ebar="move-to-book"${selCount === 0 ? ' disabled' : ''} title="移动到其他世界书">移动到书</button>
+            <button type="button" class="st-wi-mini-btn" data-ebar="duplicate"${selCount === 0 ? ' disabled' : ''} title="在本书内复制">复制</button>
             <button type="button" class="st-wi-mini-btn is-danger" data-ebar="delete"${selCount === 0 ? ' disabled' : ''}>删除</button>
         </div>`;
 }
@@ -2820,11 +3220,13 @@ function renderEditor() {
             <div class="st-seg st-wi-mode-seg">
                 <button type="button" data-mode="keyword"${mode === 'keyword' ? ' class="is-active"' : ''}><i class="st-wi-lamp is-green"></i>关键词</button>
                 <button type="button" data-mode="constant"${mode === 'constant' ? ' class="is-active"' : ''}><i class="st-wi-lamp is-blue"></i>常驻</button>
-                <button type="button" data-mode="disabled"${mode === 'disabled' ? ' class="is-active"' : ''}><i class="st-wi-lamp is-off"></i>禁用</button>
+                <button type="button" data-mode="disabled"${mode === 'disabled' ? ' class="is-active"' : ''}><i class="st-wi-lamp is-off"></i>未开启</button>
             </div>
             <div class="st-wi-ed-ops">
                 <span class="st-wi-save-status" data-state="${state.saveStatus}">自动保存</span>
-                <button type="button" class="st-icon-btn" data-act="dup-entry" title="复制条目"><i class="fa-regular fa-copy"></i></button>
+                <button type="button" class="st-icon-btn" data-act="copy-entry-to-book" title="复制到其他世界书"><i class="fa-solid fa-file-export"></i></button>
+                <button type="button" class="st-icon-btn" data-act="move-entry-to-book" title="移动到其他世界书"><i class="fa-solid fa-right-from-bracket"></i></button>
+                <button type="button" class="st-icon-btn" data-act="dup-entry" title="在本书内复制条目"><i class="fa-regular fa-copy"></i></button>
                 <button type="button" class="st-icon-btn st-wi-del-btn" data-act="del-entry" title="删除此条目（需确认）"><i class="fa-regular fa-trash-can"></i></button>
             </div>
         </div>
@@ -2931,6 +3333,11 @@ function renderEditor() {
         </div>`;
 
     requestAnimationFrame(() => syncContentBoxHeight());
+    if (contentText.trim()) {
+        scheduleTokenCalibration(entry.uid, contentText, { immediate: true });
+    } else {
+        cancelTokenCalibration();
+    }
 }
 
 function renderAll() {
@@ -3006,6 +3413,7 @@ export async function refreshWorldInfoView() {
     await syncBookList();
     renderAll();
     if (state.groupModalOpen) renderGroupAssignModal();
+    if (state.transferModalOpen) renderTransferModal();
 }
 
 export async function mountWorldInfoView(
@@ -3149,10 +3557,10 @@ export async function mountWorldInfoView(
                             </div>
                             <div class="st-wi-filters">
                                 <button type="button" data-ef="all" class="is-active">全部</button>
-                                <button type="button" data-ef="enabled">启用</button>
+                                <button type="button" data-ef="enabled">已开启</button>
                                 <button type="button" data-ef="constant">蓝灯</button>
                                 <button type="button" data-ef="keyword">绿灯</button>
-                                <button type="button" data-ef="disabled">禁用</button>
+                                <button type="button" data-ef="disabled">未开启</button>
                             </div>
                         </div>
 
@@ -3195,6 +3603,7 @@ export async function mountWorldInfoView(
         bookTrashDock: studio.querySelector('.st-wi-trash-dock'),
 
         edBanner: studio.querySelector('.st-wi-ed-banner'),
+        edMobBack: studio.querySelector('.st-wi-mob-back'),
         edMobTabs: [...studio.querySelectorAll('[data-ed-mob-pane]')],
         entrySelectBtn: studio.querySelector('.st-wi-eselect-btn'),
         entryCount: studio.querySelector('.st-wi-entry-count'),
@@ -3705,6 +4114,12 @@ export async function mountWorldInfoView(
             if (['enable', 'disable', 'constant', 'keyword'].includes(ebarAct)) {
                 return void batchSetEntriesMode(ebarAct);
             }
+            if (ebarAct === 'copy-to-book') {
+                return openTransferModal('copy', [...state.selectedEntryUids]);
+            }
+            if (ebarAct === 'move-to-book') {
+                return openTransferModal('move', [...state.selectedEntryUids]);
+            }
             if (ebarAct === 'duplicate') return void batchDuplicateEntries();
             if (ebarAct === 'delete') return void batchDeleteEntries();
         }
@@ -3737,6 +4152,7 @@ export async function mountWorldInfoView(
             if (act === 'close-all-global') return void closeAllGlobalBooks();
             if (act === 'undo-close-global') return void undoCloseAllGlobalBooks();
             if (act === 'open-book') return void openBookEditor(actEl.dataset.book);
+            if (act === 'back-entries') return setMobEdPane('entries');
             if (act === 'back-hub') return void returnToHub();
             if (act === 'close-studio') return void state.onClose?.();
             if (act === 'toggle-gside') {
@@ -3829,6 +4245,8 @@ export async function mountWorldInfoView(
             if (act === 'new-entry') return void createEntry();
             if (act === 'export-book') return void exportBooks([state.selectedBook]);
             if (act === 'del-book') return void deleteBooksWithConfirm([state.selectedBook]);
+            if (act === 'copy-entry-to-book') return openTransferModal('copy', [state.selectedUid]);
+            if (act === 'move-entry-to-book') return openTransferModal('move', [state.selectedUid]);
             if (act === 'dup-entry') return void duplicateSelectedEntry();
             if (act === 'del-entry') return void deleteSelectedEntry();
         }
@@ -3939,7 +4357,7 @@ export async function mountWorldInfoView(
                 return;
             }
             state.selectedUid = uid;
-            state.contentExpanded = false;
+            state.contentExpanded = defaultContentExpanded();
             renderEntries();
             renderEditor();
             state.mobEdPane = 'editor';
@@ -4035,6 +4453,7 @@ export async function mountWorldInfoView(
                 if (statEl) {
                     statEl.textContent = `${target.value.length} 字 · 约 ${approxTokens(target.value)} Tokens`;
                 }
+                scheduleTokenCalibration(state.selectedUid, target.value, { immediate: false });
                 if (!state.contentExpanded) state.contentExpanded = true;
                 syncContentBoxHeight();
             }
@@ -4059,6 +4478,11 @@ export async function mountWorldInfoView(
 
     state.escHandler = event => {
         if (event.key !== 'Escape') return;
+        if (state.transferModalOpen) {
+            event.stopPropagation();
+            if (!state.transferBusy) closeTransferModal();
+            return;
+        }
         if (state.groupModalOpen) {
             event.stopPropagation();
             closeGroupAssignModal();
@@ -4068,6 +4492,11 @@ export async function mountWorldInfoView(
             if (state.entrySelectMode) {
                 event.stopPropagation();
                 exitEntrySelectMode();
+                return;
+            }
+            if (window.innerWidth <= 768 && state.mobEdPane === 'editor') {
+                event.stopPropagation();
+                setMobEdPane('entries');
                 return;
             }
             event.stopPropagation();
@@ -4094,6 +4523,7 @@ export async function mountWorldInfoView(
 
     let lastWiSort = prefs.wiSort;
     let lastWiGroupByPos = Boolean(prefs.wiGroupByPos);
+    let lastWiExpandDefault = Boolean(prefs.wiExpandContentByDefault);
     state.unsubPrefs = onPrefsChange(p => {
         if (!state.els) return;
         const nextBookView = p.wiBookView === 'list' ? 'list' : 'grid';
@@ -4101,6 +4531,7 @@ export async function mountWorldInfoView(
         const nextBookSort = p.wiBookSort || 'active';
         const nextWiSort = p.wiSort;
         const nextWiGroupByPos = Boolean(p.wiGroupByPos);
+        const nextWiExpandDefault = Boolean(p.wiExpandContentByDefault);
 
         if (Number.isFinite(p.wiBooksWidth)) {
             state.els.studio.style.setProperty('--st-wi-books-w', `${p.wiBooksWidth}px`);
@@ -4116,13 +4547,20 @@ export async function mountWorldInfoView(
             nextWiSort !== lastWiSort ||
             nextWiGroupByPos !== lastWiGroupByPos;
 
+        const expandChanged = nextWiExpandDefault !== lastWiExpandDefault;
+
         state.bookView = nextBookView;
         state.hideBound = nextHideBound;
         state.bookSort = nextBookSort;
         lastWiSort = nextWiSort;
         lastWiGroupByPos = nextWiGroupByPos;
+        lastWiExpandDefault = nextWiExpandDefault;
 
         if (needRender) renderAll();
+        if (expandChanged && state.layer === 'editor' && state.selectedUid !== null) {
+            state.contentExpanded = nextWiExpandDefault;
+            syncContentBoxHeight();
+        }
     });
 
     await syncBookList();
@@ -4137,6 +4575,10 @@ export async function mountWorldInfoView(
 
 export function handleWorldInfoBack() {
     if (!state.els) return false;
+    if (state.transferModalOpen) {
+        if (!state.transferBusy) closeTransferModal();
+        return true;
+    }
     if (state.groupModalOpen) {
         closeGroupAssignModal();
         return true;
@@ -4176,6 +4618,7 @@ export function handleWorldInfoBack() {
 }
 
 export function unmountWorldInfoView() {
+    cancelTokenCalibration();
     if (state.saveTimer) {
         void flushSave();
     }
@@ -4193,6 +4636,9 @@ export function unmountWorldInfoView() {
     state.unsubPrefs = null;
     state.editorResizeObserver?.disconnect();
     state.editorResizeObserver = null;
+    closeTransferModal();
+    state.transferModalEl?.remove();
+    state.transferModalEl = null;
     closeGroupAssignModal();
     state.groupModalEl?.remove();
     state.groupModalEl = null;

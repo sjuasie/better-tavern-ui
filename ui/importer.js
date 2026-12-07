@@ -53,6 +53,7 @@ let dragDepth = 0;
 let queue = []; // ImportItem[]
 let activeTab = 'local'; // local | url
 let globalTagMode = 'none'; // none | existing | all
+let autoRenameConflicts = false; // 导入同名角色卡/资源时自动编号重命名（便于大批导入测试）
 let urlSkipAuthorTags = true;
 let importing = false;
 let urlBusy = false;
@@ -659,21 +660,20 @@ function evaluateConflicts() {
 function makeUniqueName(item) {
     const base = item.targetName.trim() || stripExt(item.file.name) || '未命名';
     const cleanBase = base.replace(/\s*\(\d+\)$/, '');
-    for (let n = 2; n < 200; n++) {
+    const occupied = new Set();
+    if (item.type === 'character') {
+        for (const k of existingCache?.character?.keys() ?? []) occupied.add(k);
+    } else {
+        for (const k of existingCache?.[item.type] ?? []) occupied.add(k);
+    }
+    for (const other of queue) {
+        if (other.id !== item.id && other.status !== 'ok' && other.type === item.type) {
+            occupied.add(other.targetName.trim().toLowerCase());
+        }
+    }
+    for (let n = 2; n < 100000; n++) {
         const candidate = `${cleanBase} (${n})`;
-        const lower = candidate.toLowerCase();
-        const inST =
-            item.type === 'character'
-                ? existingCache?.character?.has(lower)
-                : existingCache?.[item.type]?.has(lower);
-        const inBatch = queue.some(
-            other =>
-                other.id !== item.id &&
-                other.status !== 'ok' &&
-                other.type === item.type &&
-                other.targetName.trim().toLowerCase() === lower,
-        );
-        if (!inST && !inBatch) return candidate;
+        if (!occupied.has(candidate.toLowerCase())) return candidate;
     }
     return `${cleanBase}_${Date.now().toString(36)}`;
 }
@@ -681,20 +681,117 @@ function makeUniqueName(item) {
 function makeUniqueWorldName(baseName) {
     const base = String(baseName ?? '').trim() || '新世界书';
     const cleanBase = base.replace(/\s*\(\d+\)$/, '');
-    for (let n = 2; n < 200; n++) {
+    const occupied = new Set(existingCache?.worldinfo ?? []);
+    for (const other of queue) {
+        if (other.status !== 'ok' && other.type === 'character' && other.importWorldBook) {
+            const w = String(other.targetWorldName ?? '').trim().toLowerCase();
+            if (w) occupied.add(w);
+        }
+    }
+    for (let n = 2; n < 100000; n++) {
         const candidate = `${cleanBase} (${n})`;
-        const lower = candidate.toLowerCase();
-        const inST = existingCache?.worldinfo?.has(lower);
-        const inBatch = queue.some(
-            other =>
-                other.status !== 'ok' &&
-                other.type === 'character' &&
-                other.importWorldBook &&
-                String(other.targetWorldName ?? '').trim().toLowerCase() === lower,
-        );
-        if (!inST && !inBatch) return candidate;
+        if (!occupied.has(candidate.toLowerCase())) return candidate;
     }
     return `${cleanBase}_${Date.now().toString(36)}`;
+}
+
+/**
+ * 批量自动重命名队列中所有同名冲突项（O(N) 哈希查重，支持单次数百至数千张同名卡压测导入）。
+ * 同时处理：1) 与酒馆现有库重名；2) 同批次队列内重名；3) 勾选导入的内嵌世界书重名。
+ */
+function batchAutoRenameConflicts() {
+    if (!existingCache) return { renamedItems: 0, renamedWorlds: 0 };
+
+    const occupiedByType = new Map();
+    const getOccupied = type => {
+        if (!occupiedByType.has(type)) {
+            const s = new Set();
+            if (type === 'character') {
+                for (const k of existingCache.character?.keys() ?? []) s.add(k);
+            } else {
+                for (const k of existingCache[type] ?? []) s.add(k);
+            }
+            occupiedByType.set(type, s);
+        }
+        return occupiedByType.get(type);
+    };
+
+    const occupiedWorlds = new Set(existingCache.worldinfo ?? []);
+    const nextIdxByKey = new Map();
+    const nextWorldIdxByBase = new Map();
+
+    const allocName = (type, rawBase) => {
+        const occupied = getOccupied(type);
+        const cleanBase = String(rawBase ?? '').trim().replace(/\s*\(\d+\)$/, '') || '未命名';
+        const key = `${type}:${cleanBase.toLowerCase()}`;
+        let n = nextIdxByKey.get(key) ?? 2;
+        while (n < 100000) {
+            const candidate = `${cleanBase} (${n})`;
+            const lower = candidate.toLowerCase();
+            n += 1;
+            if (!occupied.has(lower)) {
+                occupied.add(lower);
+                nextIdxByKey.set(key, n);
+                return candidate;
+            }
+        }
+        const fallback = `${cleanBase}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+        occupied.add(fallback.toLowerCase());
+        return fallback;
+    };
+
+    const allocWorldName = rawBase => {
+        const cleanBase = String(rawBase ?? '').trim().replace(/\s*\(\d+\)$/, '') || '新世界书';
+        const key = cleanBase.toLowerCase();
+        let n = nextWorldIdxByBase.get(key) ?? 2;
+        while (n < 100000) {
+            const candidate = `${cleanBase} (${n})`;
+            const lower = candidate.toLowerCase();
+            n += 1;
+            if (!occupiedWorlds.has(lower)) {
+                occupiedWorlds.add(lower);
+                nextWorldIdxByBase.set(key, n);
+                return candidate;
+            }
+        }
+        const fallback = `${cleanBase}_${Date.now().toString(36)}`;
+        occupiedWorlds.add(fallback.toLowerCase());
+        return fallback;
+    };
+
+    let renamedItems = 0;
+    let renamedWorlds = 0;
+
+    for (const item of queue) {
+        if (item.status === 'ok' || item.status === 'running' || item.action === 'skip' || item.type === 'unknown') {
+            continue;
+        }
+        const occupied = getOccupied(item.type);
+        const curName = item.targetName.trim() || stripExt(item.file.name) || '未命名';
+        const curLower = curName.toLowerCase();
+
+        if (!item.targetName.trim() || occupied.has(curLower)) {
+            item.targetName = allocName(item.type, curName);
+            if (item.action === 'overwrite') item.action = 'import';
+            renamedItems += 1;
+        } else {
+            occupied.add(curLower);
+        }
+
+        if (item.type === 'character' && item.hasCharacterBook && item.importWorldBook) {
+            const curWorld = String(item.targetWorldName ?? '').trim() || `${item.targetName} 的世界书`;
+            const wLower = curWorld.toLowerCase();
+            if (occupiedWorlds.has(wLower)) {
+                item.targetWorldName = allocWorldName(curWorld);
+                renamedWorlds += 1;
+            } else {
+                occupiedWorlds.add(wLower);
+            }
+        }
+    }
+
+    evaluateConflicts();
+    return { renamedItems, renamedWorlds };
 }
 
 /* ------------------------------------------------------------------ */
@@ -846,6 +943,10 @@ async function importOneItem(item) {
 
         await ctx.getCharacters?.();
         const importedChar = (ctx.characters ?? []).find(c => c?.avatar === finalAvatar);
+        if (existingCache?.character) {
+            existingCache.character.set(targetName.toLowerCase(), importedChar || { avatar: finalAvatar, name: targetName });
+            existingCache.character.set(stripExt(finalAvatar).toLowerCase(), importedChar || { avatar: finalAvatar, name: targetName });
+        }
         const notes = [];
 
         // 2. 世界书处理（提取并绑定内嵌世界书，或修改绑定的世界书名称）
@@ -861,6 +962,7 @@ async function importOneItem(item) {
                     : { entries: {} };
             await wiMod.saveWorldInfo(finalWorldName, converted, true);
             await wiMod.updateWorldInfoList?.();
+            existingCache?.worldinfo?.add(finalWorldName.toLowerCase());
 
             await fetch('/api/characters/merge-attributes', {
                 method: 'POST',
@@ -1260,6 +1362,32 @@ function renderModal() {
         i => i.status !== 'ok' && i.type === 'character' && (i.embeddedTags?.length ?? 0) > 0,
     );
 
+    const pendingItems = queue.filter(i => i.status !== 'ok' && i.action !== 'skip' && i.type !== 'unknown');
+    const conflictItemCount = pendingItems.filter(i => Boolean(i.conflict)).length;
+    const conflictWorldCount = pendingItems.filter(
+        i =>
+            i.type === 'character' &&
+            i.hasCharacterBook &&
+            i.importWorldBook &&
+            i.targetWorldName?.trim() &&
+            existingCache?.worldinfo?.has(i.targetWorldName.trim().toLowerCase()),
+    ).length;
+    const totalRenameNeeded = conflictItemCount + conflictWorldCount;
+
+    const batchRenameBar =
+        pendingItems.length > 0
+            ? `<div class="st-imp-batch-bar">
+                   <label class="st-imp-chk" title="开启后，队列中及后续新拖入的所有同名项将自动按 (2)、(3)… 编号重命名，便于大批量重复导入测试">
+                       <input type="checkbox" data-field="auto-rename-mode"${autoRenameConflicts ? ' checked' : ''}${importing ? ' disabled' : ''}>
+                       <span>同名自动重命名（新增文件自动编号防冲突）</span>
+                   </label>
+                   <button type="button" class="st-btn ${totalRenameNeeded > 0 ? 'st-btn-primary' : 'st-btn-ghost'} st-btn-xs" data-act="batch-auto-rename"${importing || totalRenameNeeded === 0 ? ' disabled' : ''}>
+                       <i class="fa-solid fa-wand-magic-sparkles"></i>
+                       <span>${totalRenameNeeded > 0 ? `一键自动重命名 (${totalRenameNeeded})` : '当前无同名冲突'}</span>
+                   </button>
+               </div>`
+            : '';
+
     const globalTagBar = hasPendingTaggedChars
         ? `<div class="st-imp-gtag-bar">
                <span class="st-imp-gtag-lab"><i class="fa-solid fa-tags"></i> 批量处理作者自带标签：</span>
@@ -1377,7 +1505,7 @@ function renderModal() {
         })
         .join('');
 
-    listEl.innerHTML = globalTagBar + rowsHtml;
+    listEl.innerHTML = batchRenameBar + globalTagBar + rowsHtml;
     updateFooterUI();
 }
 
@@ -1484,6 +1612,10 @@ async function addFiles(fileList) {
     existingCache = await collectExistingNames();
     const parsed = await Promise.all(files.map(inspectFile));
     queue.push(...parsed);
+    if (autoRenameConflicts) {
+        evaluateConflicts();
+        batchAutoRenameConflicts();
+    }
     openModal();
     renderModal();
 }
@@ -1686,12 +1818,10 @@ export function mountImporter({ onImported } = {}) {
                     <button type="button" data-imp-tab="local" class="is-active"><i class="fa-solid fa-folder-open"></i> 本地文件</button>
                     <button type="button" data-imp-tab="url"><i class="fa-solid fa-link"></i> URL 链接</button>
                 </div>
-                <div class="st-imp-head-acts">
-                    <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="pick-more">
-                        <i class="fa-solid fa-plus"></i> 选择文件
-                    </button>
-                    <button type="button" class="st-icon-btn" data-act="close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
-                </div>
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs st-imp-pick-btn" data-act="pick-more">
+                    <i class="fa-solid fa-plus"></i> 选择文件
+                </button>
+                <button type="button" class="st-icon-btn st-imp-close" data-act="close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
             </header>
             <div class="st-imp-list"></div>
             <div class="st-imp-url-pane" hidden>
@@ -1763,6 +1893,21 @@ export function mountImporter({ onImported } = {}) {
             if (!importing) {
                 queue = [];
                 renderModal();
+            }
+            return;
+        }
+        if (act === 'batch-auto-rename') {
+            if (!importing) {
+                evaluateConflicts();
+                const { renamedItems, renamedWorlds } = batchAutoRenameConflicts();
+                const total = renamedItems + renamedWorlds;
+                renderModal();
+                if (total > 0) {
+                    const parts = [];
+                    if (renamedItems > 0) parts.push(`${renamedItems} 项名称`);
+                    if (renamedWorlds > 0) parts.push(`${renamedWorlds} 本内嵌世界书`);
+                    globalThis.toastr?.success?.(`已自动重命名 ${parts.join('与')}`);
+                }
             }
             return;
         }
@@ -1895,6 +2040,21 @@ export function mountImporter({ onImported } = {}) {
 
         const fieldEl = event.target.closest('[data-field]');
         if (fieldEl) {
+            if (fieldEl.dataset.field === 'auto-rename-mode') {
+                autoRenameConflicts = Boolean(fieldEl.checked);
+                if (autoRenameConflicts && !importing) {
+                    evaluateConflicts();
+                    const { renamedItems, renamedWorlds } = batchAutoRenameConflicts();
+                    if (renamedItems + renamedWorlds > 0) {
+                        const parts = [];
+                        if (renamedItems > 0) parts.push(`${renamedItems} 项名称`);
+                        if (renamedWorlds > 0) parts.push(`${renamedWorlds} 本内嵌世界书`);
+                        globalThis.toastr?.success?.(`已开启同名自动重命名，并处理 ${parts.join('与')}`);
+                    }
+                }
+                renderModal();
+                return;
+            }
             const item = queue.find(x => x.id === fieldEl.dataset.id);
             if (!item) return;
             if (fieldEl.dataset.field === 'import-world') {

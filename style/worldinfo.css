@@ -791,6 +791,29 @@ body.st-modern .st-wi-guide-close {
     font-size: var(--st-ico-sm);
 }
 
+/* 桌面端已有左侧分组边栏，隐藏仅用于手机单栏整合的「分组预设」按钮 */
+body.st-modern .st-wi-preset-open-btn {
+    display: none;
+}
+
+body.st-modern .st-wi-active-grp-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 0 auto;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--sh-sel-line);
+    border-radius: var(--st-r-pill);
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+    font-family: inherit;
+    font-size: var(--st-fs-sm);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
 /* 桌面端已有分组时隐藏手机快捷预设条（桌面端左侧分组栏常驻显示） */
 body.st-modern .st-wi-preset-bar.is-mob-presets {
     display: none;
@@ -2605,10 +2628,11 @@ body.st-modern .st-wi-empty-sm {
 }
 
 /* ==================================================================
- * 分组分配居中弹窗（#st-wi-group-modal）
+ * 分组分配 & 条目跨书转移居中弹窗（#st-wi-group-modal / #st-wi-transfer-modal）
  * ================================================================== */
 
-body.st-modern #st-wi-group-modal {
+body.st-modern #st-wi-group-modal,
+body.st-modern #st-wi-transfer-modal {
     position: fixed;
     inset: 0;
     z-index: 3055;
@@ -2622,11 +2646,12 @@ body.st-modern #st-wi-group-modal {
     box-sizing: border-box;
 }
 
-body.st-modern #st-wi-group-modal.is-open {
+body.st-modern #st-wi-group-modal.is-open,
+body.st-modern #st-wi-transfer-modal.is-open {
     display: grid;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-card {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-card {
     width: min(500px, 100%);
     max-height: min(82vh, 620px);
     display: flex;
@@ -2638,7 +2663,7 @@ body.st-modern #st-wi-group-modal .st-wigm-card {
     overflow: hidden;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-head {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-head {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
@@ -2649,25 +2674,25 @@ body.st-modern #st-wi-group-modal .st-wigm-head {
     background: var(--sh-bg-side);
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-title-wrap {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-title-wrap {
     display: inline-flex;
     align-items: center;
     gap: 8px;
     min-width: 0;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-title-wrap i {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-title-wrap i {
     color: var(--sh-accent-fg);
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-title-wrap h3 {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-title-wrap h3 {
     margin: 0;
     font-size: var(--st-fs-lg);
     font-weight: 600;
     white-space: nowrap;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-sub {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-sub {
     padding: 1px 8px;
     border-radius: 999px;
     background: var(--sh-hover);
@@ -2678,7 +2703,7 @@ body.st-modern #st-wi-group-modal .st-wigm-sub {
     white-space: nowrap;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-toolbar {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-toolbar {
     flex: 0 0 auto;
     display: flex;
     flex-direction: column;
@@ -2688,17 +2713,17 @@ body.st-modern #st-wi-group-modal .st-wigm-toolbar {
     background: var(--sh-bg-main);
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-create-row {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-create-row {
     display: flex;
     gap: 8px;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-create-row[hidden],
-body.st-modern #st-wi-group-modal .st-wigm-pick-bar[hidden] {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-create-row[hidden],
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-pick-bar[hidden] {
     display: none;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-pick-bar {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-pick-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -2706,20 +2731,20 @@ body.st-modern #st-wi-group-modal .st-wigm-pick-bar {
     gap: 8px;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-pick-bar .st-wi-filter-pill {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-pick-bar .st-wi-filter-pill {
     height: var(--st-ctl-sm);
     padding: 0 9px;
     font-size: var(--st-fs-sm);
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-pick-links {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-pick-links {
     display: inline-flex;
     align-items: center;
     gap: 6px;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-new-in,
-body.st-modern #st-wi-group-modal .st-wigm-search {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-new-in,
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-search {
     flex: 1 1 auto;
     min-width: 0;
     height: var(--st-ctl-md);
@@ -2734,7 +2759,7 @@ body.st-modern #st-wi-group-modal .st-wigm-search {
     box-sizing: border-box;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-list {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-list {
     flex: 1 1 auto;
     min-height: 150px;
     overflow-y: auto;
@@ -2745,7 +2770,7 @@ body.st-modern #st-wi-group-modal .st-wigm-list {
     scrollbar-width: thin;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-row {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-row {
     display: flex;
     align-items: center;
     gap: 9px;
@@ -2763,16 +2788,16 @@ body.st-modern #st-wi-group-modal .st-wigm-row {
     box-sizing: border-box;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-row:hover {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-row:hover {
     border-color: var(--sh-accent);
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-row.is-all {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-row.is-all {
     background: var(--sh-sel-bg);
     border-color: var(--sh-sel-line);
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-box {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-box {
     width: 17px;
     height: 17px;
     border-radius: 4px;
@@ -2784,14 +2809,18 @@ body.st-modern #st-wi-group-modal .st-wigm-box {
     flex: 0 0 auto;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-row.is-all .st-wigm-box,
-body.st-modern #st-wi-group-modal .st-wigm-row.is-partial .st-wigm-box {
+body.st-modern #st-wi-transfer-modal .st-witm-radio {
+    border-radius: 999px;
+}
+
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-row.is-all .st-wigm-box,
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-row.is-partial .st-wigm-box {
     background: var(--sh-primary);
     border-color: var(--sh-primary);
     color: var(--sh-primary-fg);
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-name {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-name {
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
@@ -2799,7 +2828,7 @@ body.st-modern #st-wi-group-modal .st-wigm-name {
     white-space: nowrap;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-diff {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-diff {
     flex: 0 0 auto;
     padding: 1px 7px;
     border-radius: 999px;
@@ -2807,23 +2836,23 @@ body.st-modern #st-wi-group-modal .st-wigm-diff {
     font-weight: 500;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-diff.is-add {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-diff.is-add {
     background: rgba(52, 195, 143, 0.16);
     color: #34c38f;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-diff.is-rm {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-diff.is-rm {
     background: rgba(239, 100, 97, 0.16);
     color: #ef6461;
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-diff.is-mix,
-body.st-modern #st-wi-group-modal .st-wigm-diff.is-done {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-diff.is-mix,
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-diff.is-done {
     background: var(--sh-hover);
     color: var(--sh-fg3);
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-foot {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-foot {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
@@ -2834,12 +2863,12 @@ body.st-modern #st-wi-group-modal .st-wigm-foot {
     background: var(--sh-bg-side);
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-hint {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-hint {
     font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
 }
 
-body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
+body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-foot-ops {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -2899,9 +2928,9 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
     body.st-modern .st-wi-mob-gbtn {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
-        height: var(--st-ctl-md);
-        padding: 0 9px;
+        gap: 4px;
+        height: 28px;
+        padding: 0 8px;
         border: 1px solid var(--sh-sel-line);
         border-radius: var(--st-r-sm);
         background: var(--sh-sel-bg);
@@ -2922,7 +2951,7 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         border: 1px solid var(--sh-sel-line);
         color: var(--sh-accent-fg);
         font-size: var(--st-fs-sm);
-        line-height: 1.45;
+        line-height: 1.4;
         font-variant-numeric: tabular-nums;
     }
 
@@ -2930,50 +2959,84 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         display: none;
     }
 
+    /* 第一层手机端紧凑顶栏（两行封顶，工具条单行横滑杜绝折成三行） */
     body.st-modern .st-wi-hub-head {
-        padding: 8px 10px;
-        gap: 7px;
+        min-height: 0;
+        padding: 6px 8px;
+        gap: 5px;
     }
 
     body.st-modern .st-wi-hub-heading {
         flex: 1 1 100%;
+        gap: 6px;
+    }
+
+    body.st-modern .st-wi-hub-title {
+        font-size: 14px;
     }
 
     body.st-modern .st-wi-select-btn {
         margin-left: auto;
-        height: var(--st-ctl-md);
+        height: 28px;
         padding: 0 8px;
     }
 
     body.st-modern .st-wi-hub-tools {
         width: 100%;
-        gap: 5px;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        gap: 4px;
+    }
+
+    body.st-modern .st-wi-hub-tools::-webkit-scrollbar {
+        display: none;
+    }
+
+    body.st-modern .st-wi-hub-tools > :is(input, select, button, .st-wi-view-seg) {
+        flex-shrink: 0;
     }
 
     body.st-modern .st-wi-book-search {
-        flex: 1 1 110px;
+        flex: 1 0 116px;
         width: auto;
-        height: var(--st-ctl-md);
-    }
-
-    body.st-modern .st-wi-book-sort {
-        height: var(--st-ctl-md);
-        max-width: 106px;
-    }
-
-    body.st-modern .st-wi-filter-pill {
-        height: var(--st-ctl-md);
+        min-width: 116px;
+        height: 28px;
         padding: 0 8px;
         font-size: var(--st-fs-sm);
     }
 
+    body.st-modern .st-wi-book-sort {
+        height: 28px;
+        max-width: 98px;
+        padding: 0 6px;
+    }
+
+    body.st-modern .st-wi-filter-pill {
+        height: 28px;
+        padding: 0 7px;
+        font-size: var(--st-fs-sm);
+    }
+
     body.st-modern .st-wi-view-seg {
-        height: var(--st-ctl-md);
+        height: 28px;
     }
 
     body.st-modern .st-wi-view-seg button {
-        width: 26px;
-        height: var(--st-ctl-sm);
+        width: 24px;
+        height: 24px;
+    }
+
+    body.st-modern .st-wi-hub-tools .st-btn {
+        height: 28px;
+        padding: 0 8px;
+        font-size: var(--st-fs-sm);
+    }
+
+    body.st-modern .st-wi-hub-tools .st-wi-close-btn span {
+        display: none;
     }
 
     body.st-modern .st-wi-bcard.is-list-row {
@@ -2997,8 +3060,8 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
     body.st-modern .st-wi-mob-chips {
         display: flex;
         align-items: center;
-        gap: 6px;
-        padding: 7px 10px;
+        gap: 5px;
+        padding: 5px 8px;
         border-bottom: 1px solid var(--sh-line);
         background: var(--sh-bg-side);
         overflow-x: auto;
@@ -3014,10 +3077,10 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
     body.st-modern .st-wi-mchip {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 4px;
         flex: 0 0 auto;
-        height: 27px;
-        padding: 0 10px;
+        height: 24px;
+        padding: 0 8px;
         border: 1px solid var(--sh-line-strong);
         border-radius: var(--st-r-pill);
         background: var(--sh-bg-card);
@@ -3044,19 +3107,65 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
     }
 
     body.st-modern .st-wi-preset-bar.is-guide {
-        padding: 9px 10px;
-        gap: 8px;
+        display: none;
     }
 
     body.st-modern .st-wi-preset-bar.is-mob-presets {
-        flex: 0 0 auto;
-        display: flex;
+        display: none;
+    }
+
+    body.st-modern .st-wi-active-strip {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        padding: 5px 8px;
+        gap: 6px;
+    }
+
+    body.st-modern .st-wi-active-strip::-webkit-scrollbar {
+        display: none;
+    }
+
+    body.st-modern .st-wi-preset-open-btn {
+        display: inline-flex;
         align-items: center;
-        gap: 7px;
-        padding: 7px 10px;
-        border-bottom: 1px solid var(--sh-line);
-        background: var(--sh-bg-main);
-        box-sizing: border-box;
+        gap: 5px;
+        flex: 0 0 auto;
+        height: 26px;
+        padding: 0 9px;
+        border: 1px solid var(--sh-sel-line);
+        border-radius: var(--st-r-pill);
+        background: var(--sh-sel-bg);
+        color: var(--sh-accent-fg);
+        font-family: inherit;
+        font-size: var(--st-fs-sm);
+        font-weight: 500;
+        white-space: nowrap;
+        cursor: pointer;
+    }
+
+    body.st-modern .st-wi-preset-open-btn.is-on {
+        border-color: rgba(52, 195, 143, 0.55);
+        background: rgba(52, 195, 143, 0.14);
+        color: #34c38f;
+    }
+
+    body.st-modern .st-wi-active-meta {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+
+    body.st-modern .st-wi-active-chips {
+        flex: 1 0 auto;
+        flex-wrap: nowrap;
+    }
+
+    body.st-modern .st-wi-mob-back.is-to-entries {
+        border-color: var(--sh-sel-line);
+        background: var(--sh-sel-bg);
+        color: var(--sh-accent-fg);
     }
 
     body.st-modern .st-wi-preset-label {
@@ -3191,22 +3300,17 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         padding: 8px 10px;
     }
 
-    body.st-modern .st-wi-active-strip {
-        padding: 7px 10px;
-        gap: 7px;
-    }
-
     body.st-modern .st-wi-active-hint {
         display: none;
     }
 
     body.st-modern .st-wi-hub-scroll {
-        padding: 10px 10px 26px;
+        padding: 8px 8px 22px;
     }
 
     body.st-modern .st-wi-book-grid {
         grid-template-columns: 1fr;
-        gap: 9px;
+        gap: 8px;
     }
 
     body.st-modern .st-wi-bbar-hint {
@@ -3214,8 +3318,8 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
     }
 
     body.st-modern .st-wi-book-batch-bar {
-        margin: 8px 10px 2px;
-        padding: 8px 10px;
+        margin: 6px 8px 2px;
+        padding: 7px 8px;
         gap: 6px;
     }
 
@@ -3234,31 +3338,13 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
     }
 
     /* 第二层手机端：紧凑顶栏（返回书库 + 条目/编辑双页签 + 关闭） */
-    body.st-modern .st-wi-ed-banner {
-        padding: 6px 10px;
-        min-height: 0;
-        gap: 6px;
-    }
-
-    body.st-modern .st-wi-edb-left .st-wi-back-btn,
-    body.st-modern .st-wi-edb-left .st-wi-edb-sep,
-    body.st-modern .st-wi-edb-ops .st-wi-close-btn,
-    body.st-modern .st-wi-edb-ops .st-wi-ed-div {
-        display: none;
-    }
-
-    body.st-modern .st-wi-edb-title {
-        max-width: 160px;
-        font-size: var(--st-fs-md);
-    }
-
     body.st-modern .st-wi-ed-mob-bar {
-        flex: 0 0 42px;
-        height: 42px;
+        flex: 0 0 38px;
+        height: 38px;
         display: flex;
         align-items: center;
-        gap: 6px;
-        padding: 0 10px;
+        gap: 5px;
+        padding: 0 8px;
         background: var(--sh-bg-rail);
         border-bottom: 1px solid var(--sh-line);
         box-sizing: border-box;
@@ -3266,8 +3352,8 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
     }
 
     body.st-modern .st-wi-mob-back {
-        height: var(--st-ctl-md);
-        padding: 0 9px;
+        height: 28px;
+        padding: 0 8px;
         font-size: var(--st-fs-sm);
         flex: 0 0 auto;
     }
@@ -3280,13 +3366,13 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
 
     body.st-modern .st-wi-mob-tab {
         flex: 1 1 auto;
-        height: var(--st-ctl-md);
+        height: 28px;
         border: 1px solid transparent;
         border-radius: var(--st-r-sm);
         background: transparent;
         color: var(--sh-fg2);
         font-family: inherit;
-        font-size: var(--st-fs-md);
+        font-size: var(--st-fs-sm);
         font-weight: 500;
         cursor: pointer;
     }
@@ -3299,8 +3385,47 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
 
     body.st-modern .st-wi-mob-close {
         flex: 0 0 auto;
-        height: var(--st-ctl-md);
-        padding: 0 9px;
+        height: 28px;
+        padding: 0 8px;
+        font-size: var(--st-fs-sm);
+    }
+
+    /* 条目列表页下把书信息横幅压成单行横滑条；切到正文编辑页时隐藏横幅释放最大编辑高度 */
+    body.st-modern .st-wi-ed-banner {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        padding: 4px 8px;
+        min-height: 0;
+        gap: 5px;
+    }
+
+    body.st-modern .st-wi-ed-banner::-webkit-scrollbar {
+        display: none;
+    }
+
+    body.st-modern .st-wi-studio[data-mob-ed-pane='editor'] .st-wi-ed-banner {
+        display: none;
+    }
+
+    body.st-modern .st-wi-edb-left,
+    body.st-modern .st-wi-edb-mid,
+    body.st-modern .st-wi-edb-ops {
+        flex: 0 0 auto;
+        flex-wrap: nowrap;
+    }
+
+    body.st-modern .st-wi-edb-left .st-wi-back-btn,
+    body.st-modern .st-wi-edb-left .st-wi-edb-sep,
+    body.st-modern .st-wi-edb-ops .st-wi-close-btn,
+    body.st-modern .st-wi-edb-ops .st-wi-ed-div {
+        display: none;
+    }
+
+    body.st-modern .st-wi-edb-title {
+        max-width: 130px;
         font-size: var(--st-fs-sm);
     }
 
@@ -3320,11 +3445,76 @@ body.st-modern #st-wi-group-modal .st-wigm-foot-ops {
         display: flex;
     }
 
-    body.st-modern .st-wi-ed-scroll {
-        padding: 12px 12px 48px;
+    body.st-modern .st-wi-col-entries .st-wi-col-head {
+        min-height: 36px;
+        height: 36px;
+        padding: 0 8px;
     }
 
-    body.st-modern #st-wi-group-modal .st-wigm-hint {
+    body.st-modern .st-wi-entry-tools {
+        padding: 6px 8px;
+        gap: 5px;
+    }
+
+    body.st-modern .st-wi-entry-search,
+    body.st-modern .st-wi-pos-sel,
+    body.st-modern .st-wi-sort-sel,
+    body.st-modern .st-wi-grp-btn {
+        height: 28px;
+    }
+
+    body.st-modern .st-wi-filters button {
+        height: 24px;
+        font-size: 11px;
+    }
+
+    /* 手机端条目编辑顶栏压缩为紧凑两行（标题独占首行，灯态切换+跨书转移/复制/删除紧凑排在次行） */
+    body.st-modern .st-wi-ed-top {
+        min-height: 0;
+        padding: 6px 8px;
+        gap: 5px 6px;
+    }
+
+    body.st-modern .st-wi-title-in {
+        flex: 1 1 100%;
+        height: 30px;
+        font-size: 14px;
+        padding: 0 9px;
+    }
+
+    body.st-modern .st-wi-mode-seg {
+        height: 28px;
+    }
+
+    body.st-modern .st-wi-mode-seg button {
+        padding: 0 7px;
+        font-size: var(--st-fs-sm);
+    }
+
+    body.st-modern .st-wi-ed-ops {
+        gap: 2px;
+    }
+
+    body.st-modern .st-wi-ed-ops .st-icon-btn {
+        width: 28px;
+        height: 28px;
+    }
+
+    body.st-modern .st-wi-save-status {
+        display: none;
+    }
+
+    body.st-modern .st-wi-ed-scroll {
+        padding: 8px 8px 36px;
+        gap: 10px;
+    }
+
+    body.st-modern .st-wi-card {
+        padding: 10px 10px;
+        gap: 9px;
+    }
+
+    body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-hint {
         display: none;
     }
 }

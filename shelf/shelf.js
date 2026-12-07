@@ -19,6 +19,7 @@ import {
     getCharacterTags,
     collectShelfTags,
     syncPopupSkinState,
+    deleteCharactersSilently,
 } from './util.js';
 import {
     getCharStats,
@@ -32,7 +33,7 @@ import {
 } from './stats.js';
 import * as detail from './detail.js';
 import { pruneDeletedBooksFromGroups } from './sync-store.js';
-import { setChromeMode, closeActiveWorkspace } from '../ui/chrome.js';
+import { setChromeMode, closeActiveWorkspace, dismissStaleThirdPartyOverlays } from '../ui/chrome.js';
 import { getUpdateState, onUpdateStateChange, openUpdateModal } from '../ui/updater.js';
 
 const SHELF_ID = 'st-shelf';
@@ -83,8 +84,10 @@ const state = {
     tagMgrEl: null,
     batchTagEl: null,
     batchDelEl: null,
-    filter: 'all', // all | fav | recent | tag
-    tag: null,
+    filter: 'all', // all | recent
+    onlyFav: false, // 仅收藏开关，可与多标签自由并选
+    selectedFilterTags: new Set(), // 支持同时多选标签筛选（#7）
+    tagFilterMode: 'and', // 'and'（同时满足）| 'or'（任一满足）
     query: '',
     sort: getPrefs().shelfSort || 'recent',
     randomRanks: new Map(),
@@ -248,9 +251,17 @@ function getVisibleRows() {
         if (!ch) continue;
         const tags = getCharacterTags(ch, ctx);
 
-        if (state.filter === 'fav' && !isFav(ch)) continue;
+        if (state.onlyFav && !isFav(ch)) continue;
         if (state.filter === 'recent' && !(Number(ch.date_last_chat) > 0)) continue;
-        if (state.filter === 'tag' && !tags.some(t => t.name === state.tag)) continue;
+        if (state.selectedFilterTags.size > 0) {
+            const tagNameSet = new Set(tags.map(t => t.name));
+            const selected = [...state.selectedFilterTags];
+            const matched =
+                state.tagFilterMode === 'or'
+                    ? selected.some(name => tagNameSet.has(name))
+                    : selected.every(name => tagNameSet.has(name));
+            if (!matched) continue;
+        }
         if (!matchesQuery(ch, q, tags)) continue;
 
         rows.push({ ch, idx, tags, stats: getCharStats(ch.avatar) });
@@ -352,10 +363,8 @@ function renderTopbar() {
     const scopeLabel =
         skinId === 'paper' || skinId === 'dusk'
             ? skinScope === 'shell'
-                ? ' · 仅非阅读页'
-                : skinScope === 'read'
-                  ? ' · 仅阅读页'
-                  : ' · 全部影响'
+                ? ' · 仅书架'
+                : ' · 全开启'
             : '';
     els.skinBtn.title = `当前外观：${meta.label}${scopeLabel}（点击切换）`;
     els.skinBtn.innerHTML = `<i class="${meta.icon}"></i>`;
@@ -413,13 +422,15 @@ function renderSidebar() {
     const favDropText = dragCharCount > 1 ? `+ 收藏 ${dragCharCount} 张` : '+ 收藏';
     const tagDropText = dragCharCount > 1 ? `+ 打标 ${dragCharCount} 张` : '+ 添加';
 
+    const isAllActive = state.filter === 'all' && !state.onlyFav && state.selectedFilterTags.size === 0;
+
     let html = `
         <div class="st-col-group">
-            <button type="button" class="st-shelf-item${state.filter === 'all' ? ' is-active' : ''}" data-filter="all">
+            <button type="button" class="st-shelf-item${isAllActive ? ' is-active' : ''}" data-filter="all">
                 <span class="st-shelf-item-name">角色卡</span>
                 <span class="st-shelf-item-count">${list.length}</span>
             </button>
-            <button type="button" class="st-shelf-item${state.filter === 'fav' ? ' is-active' : ''}" data-filter="fav" data-drop-fav="1">
+            <button type="button" class="st-shelf-item${state.onlyFav ? ' is-active' : ''}" data-filter="fav" data-drop-fav="1" title="点击切换仅看收藏，可与下方标签自由并选">
                 <i class="fa-solid fa-star st-shelf-item-ico is-star"></i>
                 <span class="st-shelf-item-name">我的收藏</span>
                 <span class="st-shelf-drop-badge">${favDropText}</span>
@@ -453,7 +464,7 @@ function renderSidebar() {
     if (tagList.length > 0) {
         html += `<div class="st-col-group">`;
         for (const tag of tagList) {
-            const active = state.filter === 'tag' && state.tag === tag.name;
+            const active = state.selectedFilterTags.has(tag.name);
             const selected = state.tagSelectMode && state.selectedTagIds.has(tag.id);
             html += `
                 <div class="st-shelf-item st-shelf-tag-item${active ? ' is-active' : ''}${selected ? ' is-tag-selected' : ''}" role="button" tabindex="0" draggable="true" data-tag="${esc(tag.name)}" data-tag-id="${esc(tag.id)}" data-drop-tag="${esc(tag.name)}" data-drop-tag-order="${esc(tag.id)}" title="${esc(tag.name)}（可拖入角色卡打标，或长按进入多选、拖动排序）">
@@ -481,12 +492,12 @@ function renderSidebar() {
 
     if (els.mobChips) {
         const chips = [
-            `<button type="button" class="st-mchip${state.filter === 'all' ? ' is-active' : ''}" data-filter="all">全部 (${list.length})</button>`,
-            `<button type="button" class="st-mchip${state.filter === 'fav' ? ' is-active' : ''}" data-filter="fav"><i class="fa-solid fa-star"></i> 收藏 (${favCount})</button>`,
+            `<button type="button" class="st-mchip${isAllActive ? ' is-active' : ''}" data-filter="all">全部 (${list.length})</button>`,
+            `<button type="button" class="st-mchip${state.onlyFav ? ' is-active' : ''}" data-filter="fav"><i class="fa-solid fa-star"></i> 收藏 (${favCount})</button>`,
             `<button type="button" class="st-mchip${state.filter === 'recent' ? ' is-active' : ''}" data-filter="recent">最近 (${recentCount})</button>`,
             ...tagList.slice(0, 12).map(
                 tag =>
-                    `<button type="button" class="st-mchip${state.filter === 'tag' && state.tag === tag.name ? ' is-active' : ''}" data-tag="${esc(tag.name)}">${
+                    `<button type="button" class="st-mchip${state.selectedFilterTags.has(tag.name) ? ' is-active' : ''}" data-tag="${esc(tag.name)}">${
                         tag.color ? `<span class="st-tag-dot" style="background:${esc(tag.color)}"></span>` : ''
                     }${esc(tag.name)}</button>`,
             ),
@@ -721,6 +732,64 @@ function listRowHtml({ ch, idx, tags, stats }, lastAvatar) {
         </div>`;
 }
 
+function renderActiveTagsBar() {
+    const bar = state.els?.activeTagsBar;
+    if (!bar) return;
+    const names = [...state.selectedFilterTags];
+    const showBar = names.length > 0;
+    bar.hidden = !showBar;
+    if (!showBar) {
+        bar.innerHTML = '';
+        return;
+    }
+
+    const ctx = getCtx();
+    const colorByName = new Map();
+    for (const t of ctx?.tags ?? []) {
+        if (t?.name && t.color) colorByName.set(t.name, t.color);
+    }
+
+    const favPillHtml = state.onlyFav
+        ? `<span class="st-atag-pill is-fav">
+               <i class="fa-solid fa-star" style="color:#f5b73b"></i>
+               <span>仅收藏</span>
+               <button type="button" class="st-atag-rm" data-atag-rm-fav="1" title="取消仅看收藏" aria-label="取消仅看收藏">
+                   <i class="fa-solid fa-xmark"></i>
+               </button>
+           </span>`
+        : '';
+
+    const pillsHtml =
+        favPillHtml +
+        names
+            .map(name => {
+                const color = colorByName.get(name) || '';
+                return `
+                <span class="st-atag-pill">
+                    ${color ? `<span class="st-tag-dot" style="background:${esc(color)}"></span>` : ''}
+                    <span>${esc(name)}</span>
+                    <button type="button" class="st-atag-rm" data-atag-rm="${esc(name)}" title="移除标签筛选「${esc(name)}」" aria-label="移除 ${esc(name)}">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </span>`;
+            })
+            .join('');
+
+    const modeSwitchHtml =
+        names.length >= 2
+            ? `<div class="st-atag-mode" role="group" aria-label="多标签匹配模式">
+                   <button type="button" class="st-atag-mbtn${state.tagFilterMode !== 'or' ? ' is-active' : ''}" data-atag-mode="and" title="角色卡须同时包含所有选中标签（交集）">同时满足 (AND)</button>
+                   <button type="button" class="st-atag-mbtn${state.tagFilterMode === 'or' ? ' is-active' : ''}" data-atag-mode="or" title="角色卡包含任意一个选中标签即可（并集）">任一满足 (OR)</button>
+               </div>`
+            : '';
+
+    bar.innerHTML = `
+        <span class="st-atag-lab"><i class="fa-solid fa-filter"></i> ${state.onlyFav ? '组合筛选' : '已选标签'}</span>
+        <div class="st-atag-pills">${pillsHtml}</div>
+        ${modeSwitchHtml}
+        <button type="button" class="st-atag-clear" data-atag-clear="1">清空筛选</button>`;
+}
+
 function renderMain() {
     const els = state.els;
     if (!els) return;
@@ -730,14 +799,26 @@ function renderMain() {
     const total = getCharacters().length;
     const lastAvatar = findResumeTarget()?.ch?.avatar ?? '';
 
-    const titleMap = {
-        all: '角色卡',
-        fav: '我的收藏',
-        recent: '最近阅读',
-        tag: state.tag ?? '标签',
-    };
-    els.title.textContent = titleMap[state.filter] ?? '角色卡';
+    const activeTagNames = [...state.selectedFilterTags];
+    const tagTitle =
+        activeTagNames.length === 0
+            ? ''
+            : activeTagNames.length === 1
+              ? activeTagNames[0]
+              : `多标签筛选 (${activeTagNames.length})`;
+    if (state.onlyFav && tagTitle) {
+        els.title.textContent = `收藏 · ${tagTitle}`;
+    } else if (state.onlyFav) {
+        els.title.textContent = state.filter === 'recent' ? '收藏 · 最近阅读' : '我的收藏';
+    } else if (tagTitle) {
+        els.title.textContent = state.filter === 'recent' ? `最近 · ${tagTitle}` : tagTitle;
+    } else if (state.filter === 'recent') {
+        els.title.textContent = '最近阅读';
+    } else {
+        els.title.textContent = '角色卡';
+    }
     els.count.textContent = `${rows.length} 张`;
+    renderActiveTagsBar();
 
     els.grid.dataset.view = prefs.view;
     els.grid.style.setProperty('--st-card-w', `${getEffectiveCardWidth(prefs)}px`);
@@ -819,7 +900,8 @@ function renderCharBatchBar(visibleRows = getVisibleRows()) {
     const allVisibleSelected =
         visibleAvatars.length > 0 && visibleAvatars.every(av => state.selectedCharAvatars.has(av));
     const allFav = selCount > 0 && selectedChars.every(isFav);
-    const inTagFilter = state.filter === 'tag' && Boolean(state.tag);
+    const singleFilterTag = state.selectedFilterTags.size === 1 ? [...state.selectedFilterTags][0] : '';
+    const inTagFilter = Boolean(singleFilterTag);
 
     bar.innerHTML = `
         <div class="st-cbar-left">
@@ -838,7 +920,7 @@ function renderCharBatchBar(visibleRows = getVisibleRows()) {
             </button>
             ${
                 inTagFilter
-                    ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="remove-cur-tag"${selCount === 0 ? ' disabled' : ''} title="将已选角色卡移出当前标签「${esc(state.tag)}」">
+                    ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="remove-cur-tag"${selCount === 0 ? ' disabled' : ''} title="将已选角色卡移出当前标签「${esc(singleFilterTag)}」">
                            <i class="fa-solid fa-tag"></i><span>移出此标签</span>
                        </button>`
                     : ''
@@ -890,6 +972,7 @@ export async function openCharacter(idx, chatFile = null) {
         }
 
         snapshotActiveChat();
+        requestAnimationFrame(() => dismissStaleThirdPartyOverlays());
     } catch (error) {
         log('切换角色/存档失败:', error);
         await openShelf({ skipCloseChat: true });
@@ -917,6 +1000,7 @@ async function startNewCharacterChat(idx) {
             document.getElementById('option_start_new_chat')?.click();
         }
         snapshotActiveChat();
+        requestAnimationFrame(() => dismissStaleThirdPartyOverlays());
     } catch (error) {
         log('新建对话失败:', error);
     } finally {
@@ -936,6 +1020,7 @@ export async function startTemporaryChat() {
         } else {
             document.getElementById('temporary_chat_button')?.click();
         }
+        requestAnimationFrame(() => dismissStaleThirdPartyOverlays());
         if (window.innerWidth > 768) {
             document.getElementById('send_textarea')?.focus();
         }
@@ -1018,8 +1103,9 @@ async function promptCreateTag({ attachToChar = null, attachToChars = null } = {
         return;
     }
 
-    state.filter = 'tag';
-    state.tag = res.tag.name;
+    state.filter = 'all';
+    state.selectedFilterTags.clear();
+    state.selectedFilterTags.add(res.tag.name);
     render();
 }
 
@@ -1071,9 +1157,10 @@ function deleteTagsByIds(ids) {
         }
     }
 
-    if (state.filter === 'tag' && state.tag && deletedNames.has(state.tag)) {
-        state.filter = 'all';
-        state.tag = null;
+    if (state.selectedFilterTags.size > 0) {
+        for (const name of deletedNames) {
+            state.selectedFilterTags.delete(name);
+        }
     }
 
     ctx.saveSettingsDebounced?.();
@@ -1539,8 +1626,12 @@ async function batchMergeTags(tagIds) {
 
     state.selectedTagIds.clear();
     state.selectedTagIds.add(targetTag.id);
-    if (state.filter === 'tag' && tags.some(t => t.name === state.tag)) {
-        state.tag = targetTag.name;
+    if (state.selectedFilterTags.size > 0) {
+        let hit = false;
+        for (const t of tags) {
+            if (state.selectedFilterTags.delete(t.name)) hit = true;
+        }
+        if (hit) state.selectedFilterTags.add(targetTag.name);
     }
 
     ctx.saveSettingsDebounced?.();
@@ -2005,22 +2096,19 @@ async function executeBatchDeleteCharacters() {
     const deletedWorlds = [];
 
     try {
-        const scriptMod = await import('/script.js');
-        if (typeof scriptMod.deleteCharacter !== 'function') {
-            throw new Error('酒馆未暴露 deleteCharacter 接口');
+        const { deleted, failed } = await deleteCharactersSilently(avatars, {
+            deleteChats,
+            onProgress: (i, total) => {
+                if (progressEl) progressEl.textContent = `正在删除角色 ${i + 1} / ${total}…`;
+            },
+        });
+        deletedCount = deleted.length;
+        failedCount = failed.length;
+        for (const av of deleted) {
+            state.selectedCharAvatars.delete(av);
         }
-
-        for (let i = 0; i < avatars.length; i++) {
-            const av = avatars[i];
-            if (progressEl) progressEl.textContent = `正在删除角色 ${i + 1} / ${avatars.length}…`;
-            try {
-                await scriptMod.deleteCharacter(av, { deleteChats });
-                deletedCount += 1;
-                state.selectedCharAvatars.delete(av);
-            } catch (err) {
-                failedCount += 1;
-                log('批量删除单项失败:', av, err);
-            }
+        if (failed.length > 0) {
+            log('批量删除部分失败:', failed);
         }
 
         if (worldsToDelete.length > 0) {
@@ -2328,8 +2416,9 @@ function buildTagManagerDom() {
 
         const jumpBtn = event.target.closest('[data-tm-jump]');
         if (jumpBtn) {
-            state.filter = 'tag';
-            state.tag = jumpBtn.dataset.tmJump;
+            state.filter = 'all';
+            state.selectedFilterTags.clear();
+            state.selectedFilterTags.add(jumpBtn.dataset.tmJump);
             closeTagManager();
             setMobileSideOpen(false);
             render();
@@ -2411,8 +2500,9 @@ function buildTagManagerDom() {
             }
             const oldName = tag.name;
             tag.name = nextName;
-            if (state.filter === 'tag' && state.tag === oldName) {
-                state.tag = nextName;
+            if (state.selectedFilterTags.has(oldName)) {
+                state.selectedFilterTags.delete(oldName);
+                state.selectedFilterTags.add(nextName);
             }
             ctx.saveSettingsDebounced?.();
             toast('success', `标签已重命名为「${nextName}」`);
@@ -2479,7 +2569,8 @@ export async function openShelf({ resetFilter = false, skipCloseChat = false } =
 
     if (resetFilter) {
         state.filter = 'all';
-        state.tag = null;
+        state.onlyFav = false;
+        state.selectedFilterTags.clear();
         state.query = '';
         if (state.els) state.els.search.value = '';
     }
@@ -2516,6 +2607,7 @@ export function closeShelf() {
     clearCardDragState();
     clearTagDragState();
     setOpenMenu(null);
+    dismissStaleThirdPartyOverlays();
     document.body.classList.remove('st-shelf-open');
     syncPopupSkinState();
     setChatHidden(false);
@@ -2552,7 +2644,8 @@ export function refreshShelf() {
 
 export function resetToLibrary() {
     state.filter = 'all';
-    state.tag = null;
+    state.onlyFav = false;
+    state.selectedFilterTags.clear();
     if (state.els) state.els.mainScroll.scrollTop = 0;
     render();
 }
@@ -2605,7 +2698,7 @@ export function handleShelfBack() {
         renderMain();
         return true;
     }
-    if (state.filter !== 'all') {
+    if (state.filter !== 'all' || state.onlyFav || state.selectedFilterTags.size > 0) {
         resetToLibrary();
         return true;
     }
@@ -2795,6 +2888,7 @@ function buildDom() {
                 </header>
 
                 <div class="st-mob-chips" aria-label="快捷筛选"></div>
+                <div class="st-active-tags-bar" hidden></div>
                 <div class="st-char-batch-bar" hidden></div>
                 <div class="st-drag-trash-dock" data-drop-delete-chars="1" hidden></div>
 
@@ -2824,6 +2918,7 @@ function buildDom() {
         charBatchBar: shelf.querySelector('.st-char-batch-bar'),
         dragTrashDock: shelf.querySelector('.st-drag-trash-dock'),
         mobChips: shelf.querySelector('.st-mob-chips'),
+        activeTagsBar: shelf.querySelector('.st-active-tags-bar'),
         resizer: shelf.querySelector('.st-col-resizer'),
         title: shelf.querySelector('.st-main-title'),
         count: shelf.querySelector('.st-main-count'),
@@ -2968,17 +3063,29 @@ function buildDom() {
                     return;
                 }
             }
-            state.filter = 'tag';
-            state.tag = tagBtn.dataset.tag;
-            setMobileSideOpen(false);
+            const tagName = tagBtn.dataset.tag;
+            if (!tagName) return;
+            if (state.selectedFilterTags.has(tagName)) {
+                state.selectedFilterTags.delete(tagName);
+            } else {
+                state.selectedFilterTags.add(tagName);
+            }
             renderSidebar();
             renderMain();
             return;
         }
         const filterBtn = event.target.closest('[data-filter]');
         if (filterBtn) {
-            state.filter = filterBtn.dataset.filter;
-            state.tag = null;
+            const f = filterBtn.dataset.filter;
+            if (f === 'fav') {
+                state.onlyFav = !state.onlyFav;
+            } else if (f === 'recent') {
+                state.filter = state.filter === 'recent' ? 'all' : 'recent';
+            } else {
+                state.filter = 'all';
+                state.onlyFav = false;
+                state.selectedFilterTags.clear();
+            }
             setMobileSideOpen(false);
             renderSidebar();
             renderMain();
@@ -2993,6 +3100,36 @@ function buildDom() {
         tagItem.click();
     });
     els.mobChips?.addEventListener('click', handleFilterClick);
+
+    /* 已选多标签胶囊栏：单项移除 / 取消收藏 / AND-OR 切换 / 清空筛选 */
+    els.activeTagsBar?.addEventListener('click', event => {
+        if (event.target.closest('[data-atag-rm-fav]')) {
+            state.onlyFav = false;
+            renderSidebar();
+            renderMain();
+            return;
+        }
+        const rmBtn = event.target.closest('[data-atag-rm]');
+        if (rmBtn) {
+            state.selectedFilterTags.delete(rmBtn.dataset.atagRm);
+            renderSidebar();
+            renderMain();
+            return;
+        }
+        const modeBtn = event.target.closest('[data-atag-mode]');
+        if (modeBtn) {
+            state.tagFilterMode = modeBtn.dataset.atagMode === 'or' ? 'or' : 'and';
+            renderMain();
+            return;
+        }
+        if (event.target.closest('[data-atag-clear]')) {
+            state.selectedFilterTags.clear();
+            state.onlyFav = false;
+            state.filter = 'all';
+            renderSidebar();
+            renderMain();
+        }
+    });
 
     /* 左侧标签批量操作栏点击 */
     els.tagBatchBar?.addEventListener('click', async event => {
@@ -3090,8 +3227,9 @@ function buildDom() {
         if (chars.length === 0) return;
         if (act === 'tags') return openBatchTagModal();
         if (act === 'remove-cur-tag') {
-            if (state.filter !== 'tag' || !state.tag) return;
-            const tagObj = (getCtx()?.tags ?? []).find(t => t?.name === state.tag);
+            if (state.selectedFilterTags.size !== 1) return;
+            const singleTagName = [...state.selectedFilterTags][0];
+            const tagObj = (getCtx()?.tags ?? []).find(t => t?.name === singleTagName);
             if (tagObj) batchRemoveTagFromCharacters(tagObj, chars);
             return;
         }
