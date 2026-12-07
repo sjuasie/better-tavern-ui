@@ -28,3 +28,7 @@ secrets.json
 # 内部文档与试验代码
 PLAN.md
 _wip/
+
+# 开发文档不随仓库分发（架构/兼容红线/原生速查等，存放于私有 notes 仓）
+docs/*.md
+
