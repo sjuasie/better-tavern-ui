@@ -722,68 +722,33 @@ function attachAutoUnhideOnClassChange(el) {
     overlayRestoreObservers.set(el, obs);
 }
 
-/**
- * 通用底层清理：从第 0 页（书架）进入角色卡/临时聊天时，清理残留的酒馆原生弹窗、浮动窗口与社区插件阻塞遮罩，
- * 防止第 0 页误触发或未完全渲染的第三方弹窗/暗色遮罩残留在阅读页上方造成页面无法操作。
- * 严格遵循通用底层策略：不针对任何单个插件做特判，优先优雅触发关闭，失败才做可逆非破坏性隐藏。
- */
-export function dismissStaleThirdPartyOverlays() {
-    setMobileHubOpen(false);
-    closeRailPopupMenu();
-    closeThirdPartyNativeDrawers();
+const LEGACY_POPUP_PAIRS = [
+    ['dialogue_popup', 'dialogue_popup_cancel'],
+    ['select_chat_popup', 'select_chat_cross'],
+    ['character_popup', 'character_cross'],
+    ['logprobsViewer', 'logprobsViewerClose'],
+];
 
-    // 1. 清理打开的原生 <dialog open>（Popup v2 及所有复用 <dialog> 的社区扩展）
-    for (const dlg of [...document.querySelectorAll('dialog[open]')]) {
-        if (OWN_OVERLAY_IDS.has(dlg.id)) continue;
-        try {
-            const closeBtn = dlg.querySelector('.popup-button-close, .popup-button-cancel');
-            if (closeBtn instanceof HTMLElement && isElCurrentlyVisible(closeBtn)) {
-                closeBtn.click();
-            } else if (typeof dlg.close === 'function') {
-                dlg.close();
-            }
-        } catch {
-            /* 忽略 */
-        }
-    }
+const LEGACY_SHADOW_IDS = [
+    'shadow_popup',
+    'shadow_select_chat_popup',
+    'shadow_character_popup',
+    'options',
+    'extensionsMenu',
+    'character_context_menu',
+];
 
-    // 2. 清理酒馆旧版全局弹窗、菜单与 #movingDivs 浮动窗
-    const legacyPairs = [
-        ['dialogue_popup', 'dialogue_popup_cancel'],
-        ['select_chat_popup', 'select_chat_cross'],
-        ['character_popup', 'character_cross'],
-        ['logprobsViewer', 'logprobsViewerClose'],
-    ];
-    for (const [hostId, btnId] of legacyPairs) {
-        const host = document.getElementById(hostId);
-        if (host && isElCurrentlyVisible(host)) {
-            const btn = document.getElementById(btnId);
-            if (btn instanceof HTMLElement && isElCurrentlyVisible(btn)) {
-                try {
-                    btn.click();
-                } catch {
-                    /* 忽略 */
-                }
-            }
-        }
-    }
-    for (const shadowId of ['shadow_popup', 'shadow_select_chat_popup', 'shadow_character_popup', 'options', 'extensionsMenu', 'character_context_menu']) {
-        const el = document.getElementById(shadowId);
-        if (el && isElCurrentlyVisible(el)) {
-            el.style.display = 'none';
-        }
-    }
-    for (const closeBtn of [...document.querySelectorAll('#movingDivs .floating_panel_close')]) {
-        if (closeBtn instanceof HTMLElement && isElCurrentlyVisible(closeBtn)) {
-            try {
-                closeBtn.click();
-            } catch {
-                /* 忽略 */
-            }
-        }
-    }
+const NATIVE_POPUP_SINGLETON_IDS = new Set([
+    ...LEGACY_POPUP_PAIRS.map(([hostId]) => hostId),
+    ...LEGACY_SHADOW_IDS,
+]);
 
-    // 3. 通用扫描 document.body 与 #sheld 下滞留的社区插件阻塞遮罩/弹窗容器
+function getOverlayNodeSignature(el) {
+    if (!(el instanceof HTMLElement)) return '';
+    return `${el.id ? `${el.id}:` : ''}${String(el.textContent || '').trim().slice(0, 64)}`;
+}
+
+function findBlockingOverlayCandidates() {
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
     const roots = [document.body, document.getElementById('sheld')].filter(Boolean);
@@ -824,6 +789,111 @@ export function dismissStaleThirdPartyOverlays() {
             }
         }
     }
+    return blockingCandidates;
+}
+
+function collectVisibleThirdPartyOverlays() {
+    const snap = new Map();
+    for (const dlg of document.querySelectorAll('dialog[open]')) {
+        if (!(dlg instanceof HTMLElement) || OWN_OVERLAY_IDS.has(dlg.id)) continue;
+        snap.set(dlg, getOverlayNodeSignature(dlg));
+    }
+    for (const id of NATIVE_POPUP_SINGLETON_IDS) {
+        const el = document.getElementById(id);
+        if (el instanceof HTMLElement && isElCurrentlyVisible(el)) {
+            snap.set(el, getOverlayNodeSignature(el));
+        }
+    }
+    for (const closeBtn of document.querySelectorAll('#movingDivs .floating_panel_close')) {
+        if (!(closeBtn instanceof HTMLElement) || !isElCurrentlyVisible(closeBtn)) continue;
+        const panel = closeBtn.closest('#movingDivs > *') || closeBtn;
+        if (panel instanceof HTMLElement && !snap.has(panel)) {
+            snap.set(panel, getOverlayNodeSignature(panel));
+        }
+    }
+    for (const { el } of findBlockingOverlayCandidates()) {
+        if (!snap.has(el)) {
+            snap.set(el, getOverlayNodeSignature(el));
+        }
+    }
+    return snap;
+}
+
+/**
+ * 通用底层清理：从第 0 页（书架）进入角色卡/临时聊天时，清理残留的酒馆原生弹窗、浮动窗口与社区插件阻塞遮罩，
+ * 防止第 0 页误触发或未完全渲染的第三方弹窗/暗色遮罩残留在阅读页上方造成页面无法操作。
+ * 严格遵循通用底层策略：不针对任何单个插件做特判，优先优雅触发关闭，失败才做可逆非破坏性隐藏。
+ *
+ * 参数 `{ onlySnapshots }`:
+ *   - 第 0 页离开前直接调用无参版本，同步清场并返回清理前的第 0 页弹窗快照；
+ *   - 切换角色/存档完成后的 rAF 复检必须传入该快照：仅清理切卡前已存在但尚未退场的第 0 页残留弹窗，
+ *     绝不误关切卡期间由酒馆或酒馆助手（如角色卡内嵌脚本/正则导入确认框）新弹出的原生弹窗。
+ */
+export function dismissStaleThirdPartyOverlays({ onlySnapshots = null } = {}) {
+    const hasScope = onlySnapshots instanceof Map;
+    const preSnapshot = hasScope ? null : collectVisibleThirdPartyOverlays();
+    const matchesStaleScope = el => {
+        if (!hasScope) return true;
+        if (!(el instanceof HTMLElement) || !onlySnapshots.has(el)) return false;
+        // 常驻单例弹窗若已被前一步关闭并被后续流程以新内容复用，禁止误关
+        if (NATIVE_POPUP_SINGLETON_IDS.has(el.id)) {
+            return onlySnapshots.get(el) === getOverlayNodeSignature(el);
+        }
+        return true;
+    };
+
+    setMobileHubOpen(false);
+    closeRailPopupMenu();
+    closeThirdPartyNativeDrawers();
+
+    // 1. 清理打开的原生 <dialog open>（Popup v2 及所有复用 <dialog> 的社区扩展）
+    for (const dlg of [...document.querySelectorAll('dialog[open]')]) {
+        if (OWN_OVERLAY_IDS.has(dlg.id) || !matchesStaleScope(dlg)) continue;
+        try {
+            const closeBtn = dlg.querySelector('.popup-button-close, .popup-button-cancel');
+            if (closeBtn instanceof HTMLElement && isElCurrentlyVisible(closeBtn)) {
+                closeBtn.click();
+            } else if (typeof dlg.close === 'function') {
+                dlg.close();
+            }
+        } catch {
+            /* 忽略 */
+        }
+    }
+
+    // 2. 清理酒馆旧版全局弹窗、菜单与 #movingDivs 浮动窗
+    for (const [hostId, btnId] of LEGACY_POPUP_PAIRS) {
+        const host = document.getElementById(hostId);
+        if (host && isElCurrentlyVisible(host) && matchesStaleScope(host)) {
+            const btn = document.getElementById(btnId);
+            if (btn instanceof HTMLElement && isElCurrentlyVisible(btn)) {
+                try {
+                    btn.click();
+                } catch {
+                    /* 忽略 */
+                }
+            }
+        }
+    }
+    for (const shadowId of LEGACY_SHADOW_IDS) {
+        const el = document.getElementById(shadowId);
+        if (el && isElCurrentlyVisible(el) && matchesStaleScope(el)) {
+            el.style.display = 'none';
+        }
+    }
+    for (const closeBtn of [...document.querySelectorAll('#movingDivs .floating_panel_close')]) {
+        if (!(closeBtn instanceof HTMLElement) || !isElCurrentlyVisible(closeBtn)) continue;
+        const panel = closeBtn.closest('#movingDivs > *') || closeBtn;
+        if (!matchesStaleScope(panel)) continue;
+        try {
+            closeBtn.click();
+        } catch {
+            /* 忽略 */
+        }
+    }
+
+    // 3. 通用扫描 document.body 与 #sheld 下滞留的社区插件阻塞遮罩/弹窗容器
+    const blockingCandidates = findBlockingOverlayCandidates().filter(({ el }) => matchesStaleScope(el));
 
     if (blockingCandidates.length > 0) {
         try {
@@ -874,15 +944,38 @@ export function dismissStaleThirdPartyOverlays() {
         }
     }
 
-    // 4. 解除可能被滞留弹窗锁死的页面滚动或交互屏蔽
-    document.body.classList.remove('modal-open', 'no-scroll', 'overflow-hidden');
-    if (document.body.style.overflow === 'hidden') document.body.style.removeProperty('overflow');
-    if (document.documentElement.style.overflow === 'hidden') document.documentElement.style.removeProperty('overflow');
-    const sheld = document.getElementById('sheld');
-    if (sheld instanceof HTMLElement) {
-        if (sheld.hasAttribute('inert')) sheld.removeAttribute('inert');
-        if (sheld.style.pointerEvents === 'none') sheld.style.removeProperty('pointer-events');
+    // 4. 解除可能被滞留弹窗锁死的页面滚动或交互屏蔽（若当前存在切卡新弹出的交互弹窗则保持模态不强解）
+    const hasFreshPostLoadModal =
+        hasScope &&
+        ([...document.querySelectorAll('dialog[open]')].some(
+            d => !OWN_OVERLAY_IDS.has(d.id) && !onlySnapshots.has(d),
+        ) ||
+            LEGACY_POPUP_PAIRS.some(([hostId]) => {
+                const el = document.getElementById(hostId);
+                return el && isElCurrentlyVisible(el) && !matchesStaleScope(el);
+            }));
+
+    if (!hasFreshPostLoadModal) {
+        document.body.classList.remove('modal-open', 'no-scroll', 'overflow-hidden');
+        if (document.body.style.overflow === 'hidden') document.body.style.removeProperty('overflow');
+        if (document.documentElement.style.overflow === 'hidden') document.documentElement.style.removeProperty('overflow');
+        const sheld = document.getElementById('sheld');
+        if (sheld instanceof HTMLElement) {
+            if (sheld.hasAttribute('inert')) sheld.removeAttribute('inert');
+            if (sheld.style.pointerEvents === 'none') sheld.style.removeProperty('pointer-events');
+        }
     }
+
+    if (preSnapshot) {
+        // 已成功关闭的原生常驻单例容器移出残留名单，确保进卡后酒馆/扩展复用时不被误判为第 0 页滞留
+        for (const el of [...preSnapshot.keys()]) {
+            if (NATIVE_POPUP_SINGLETON_IDS.has(el.id) && !isElCurrentlyVisible(el)) {
+                preSnapshot.delete(el);
+            }
+        }
+        return preSnapshot;
+    }
+    return null;
 }
 
 /** 供系统返回键关闭首页底栏整合弹窗或 TT / 社区扩展纵向菜单 */

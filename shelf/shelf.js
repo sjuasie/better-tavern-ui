@@ -1486,7 +1486,7 @@ export async function openCharacter(idx, chatFile = null) {
     if (!ctx || !ch) return;
 
     state.enteringRead = true;
-    closeShelf();
+    const stalePageZeroOverlays = closeShelf();
 
     try {
         const cleanChat = chatFile ? String(chatFile).replace(/\.jsonl$/i, '') : null;
@@ -1503,7 +1503,7 @@ export async function openCharacter(idx, chatFile = null) {
         }
 
         snapshotActiveChat();
-        requestAnimationFrame(() => dismissStaleThirdPartyOverlays());
+        requestAnimationFrame(() => dismissStaleThirdPartyOverlays({ onlySnapshots: stalePageZeroOverlays }));
     } catch (error) {
         log('切换角色/存档失败:', error);
         await openShelf({ skipCloseChat: true });
@@ -1518,7 +1518,7 @@ async function startNewCharacterChat(idx) {
     if (!ctx || !ch) return;
 
     state.enteringRead = true;
-    closeShelf();
+    const stalePageZeroOverlays = closeShelf();
 
     try {
         if (currentCharIdx() !== idx) {
@@ -1531,7 +1531,7 @@ async function startNewCharacterChat(idx) {
             document.getElementById('option_start_new_chat')?.click();
         }
         snapshotActiveChat();
-        requestAnimationFrame(() => dismissStaleThirdPartyOverlays());
+        requestAnimationFrame(() => dismissStaleThirdPartyOverlays({ onlySnapshots: stalePageZeroOverlays }));
     } catch (error) {
         log('新建对话失败:', error);
     } finally {
@@ -1542,7 +1542,7 @@ async function startNewCharacterChat(idx) {
 /** 启动酒馆原生临时聊天（不生成角色卡、关闭后不留记录） */
 export async function startTemporaryChat() {
     state.enteringRead = true;
-    closeShelf();
+    const stalePageZeroOverlays = closeShelf();
 
     try {
         const mod = await import('/script.js');
@@ -1551,7 +1551,7 @@ export async function startTemporaryChat() {
         } else {
             document.getElementById('temporary_chat_button')?.click();
         }
-        requestAnimationFrame(() => dismissStaleThirdPartyOverlays());
+        requestAnimationFrame(() => dismissStaleThirdPartyOverlays({ onlySnapshots: stalePageZeroOverlays }));
         if (window.innerWidth > 768) {
             document.getElementById('send_textarea')?.focus();
         }
@@ -3172,7 +3172,7 @@ export async function openShelf({ resetFilter = false, skipCloseChat = false } =
 }
 
 export function closeShelf() {
-    if (!state.mounted) return;
+    if (!state.mounted) return new Map();
     closeActiveWorkspace();
     detail.close();
     closeTagManager();
@@ -3183,11 +3183,12 @@ export function closeShelf() {
     clearCardDragState();
     clearTagDragState();
     setOpenMenu(null);
-    dismissStaleThirdPartyOverlays();
+    const residualPageZeroOverlays = dismissStaleThirdPartyOverlays() ?? new Map();
     document.body.classList.remove('st-shelf-open');
     syncPopupSkinState();
     setChatHidden(false);
     setChromeMode('read');
+    return residualPageZeroOverlays;
 }
 
 export function isShelfOpen() {
