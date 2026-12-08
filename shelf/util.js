@@ -55,6 +55,8 @@ export function coverUrl(character) {
     return `/thumbnail?type=avatar&file=${encodeURIComponent(character.avatar)}`;
 }
 
+export const zhCollator = new Intl.Collator('zh');
+
 export function isFav(ch) {
     return ch?.fav === true || ch?.fav === 'true';
 }
@@ -63,25 +65,34 @@ export function isFav(ch) {
 /* 酒馆真实标签读取（仅读取 ctx.tagMap + ctx.tags，不再把未导入的作者标签混入） */
 /* ------------------------------------------------------------------ */
 
-export function getCharacterTags(ch, ctx = getCtx()) {
-    if (!ch?.avatar) return [];
-    const allTags = Array.isArray(ctx?.tags) ? ctx.tags : [];
+export function buildTagByIdMap(ctx = getCtx()) {
     const byId = new Map();
-    for (const t of allTags) {
+    const allTags = Array.isArray(ctx?.tags) ? ctx.tags : [];
+    for (let i = 0; i < allTags.length; i++) {
+        const t = allTags[i];
         if (t?.id && t?.name) byId.set(t.id, t);
     }
+    return byId;
+}
+
+export function getCharacterTags(ch, ctx = getCtx(), prebuiltById = null) {
+    if (!ch?.avatar) return [];
+    const byId = prebuiltById instanceof Map ? prebuiltById : buildTagByIdMap(ctx);
+
+    const mappedIds = ctx?.tagMap?.[ch.avatar];
+    if (!Array.isArray(mappedIds) || mappedIds.length === 0) return [];
 
     const result = [];
-    const seenIds = new Set();
-    const mappedIds = ctx?.tagMap?.[ch.avatar];
-    if (Array.isArray(mappedIds)) {
-        for (const id of mappedIds) {
+    const seenIds = mappedIds.length > 1 ? new Set() : null;
+    for (let i = 0; i < mappedIds.length; i++) {
+        const id = mappedIds[i];
+        if (seenIds) {
             if (seenIds.has(id)) continue;
-            const tag = byId.get(id);
-            if (!tag?.name) continue;
             seenIds.add(id);
-            result.push({ id: tag.id, name: tag.name, color: tag.color || '' });
         }
+        const tag = byId.get(id);
+        if (!tag?.name) continue;
+        result.push({ id: tag.id, name: tag.name, color: tag.color || '' });
     }
 
     return result;
@@ -116,36 +127,61 @@ function parseTagSortOrder(raw) {
     return Number.isFinite(n) ? n : 999999;
 }
 
-export function collectShelfTags(characters, ctx = getCtx()) {
+export function collectShelfTags(characters, ctx = getCtx(), prebuiltById = null) {
+    const byId = new Map();
     const map = new Map();
     const allTags = Array.isArray(ctx?.tags) ? ctx.tags : [];
 
-    for (const t of allTags) {
+    for (let i = 0; i < allTags.length; i++) {
+        const t = allTags[i];
         if (!t?.name) continue;
-        map.set(t.name, {
-            id: t.id,
-            name: t.name,
-            color: t.color || '',
-            count: 0,
-            sortOrder: parseTagSortOrder(t.sort_order),
-        });
+        if (t.id) byId.set(t.id, t);
+        if (!map.has(t.name)) {
+            map.set(t.name, {
+                id: t.id,
+                name: t.name,
+                color: t.color || '',
+                count: 0,
+                sortOrder: parseTagSortOrder(t.sort_order),
+            });
+        }
+    }
+    if (prebuiltById instanceof Map) {
+        for (const [k, v] of prebuiltById) {
+            if (!byId.has(k)) byId.set(k, v);
+        }
     }
 
-    for (const ch of characters) {
-        if (!ch) continue;
-        for (const t of getCharacterTags(ch, ctx)) {
-            const cur = map.get(t.name);
-            if (cur) {
-                cur.count += 1;
-                if (!cur.color && t.color) cur.color = t.color;
-            } else {
-                map.set(t.name, {
-                    id: t.id,
-                    name: t.name,
-                    color: t.color || '',
-                    count: 1,
-                    sortOrder: 999999,
-                });
+    const list = Array.isArray(characters) ? characters : [];
+    const tagMap = ctx?.tagMap;
+    if (tagMap && typeof tagMap === 'object') {
+        for (let i = 0; i < list.length; i++) {
+            const ch = list[i];
+            if (!ch?.avatar) continue;
+            const mappedIds = tagMap[ch.avatar];
+            if (!Array.isArray(mappedIds) || mappedIds.length === 0) continue;
+            const seenIds = mappedIds.length > 1 ? new Set() : null;
+            for (let j = 0; j < mappedIds.length; j++) {
+                const id = mappedIds[j];
+                if (seenIds) {
+                    if (seenIds.has(id)) continue;
+                    seenIds.add(id);
+                }
+                const tag = byId.get(id);
+                if (!tag?.name) continue;
+                const cur = map.get(tag.name);
+                if (cur) {
+                    cur.count += 1;
+                    if (!cur.color && tag.color) cur.color = tag.color;
+                } else {
+                    map.set(tag.name, {
+                        id: tag.id,
+                        name: tag.name,
+                        color: tag.color || '',
+                        count: 1,
+                        sortOrder: 999999,
+                    });
+                }
             }
         }
     }
@@ -154,7 +190,7 @@ export function collectShelfTags(characters, ctx = getCtx()) {
         (a, b) =>
             a.sortOrder - b.sortOrder ||
             b.count - a.count ||
-            a.name.localeCompare(b.name, 'zh'),
+            zhCollator.compare(a.name, b.name),
     );
 }
 

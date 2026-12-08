@@ -184,11 +184,19 @@ body.st-modern #st-detail .st-d-actions {
     gap: 7px;
 }
 
+body.st-modern #st-detail .st-d-actions-main {
+    display: contents;
+}
+
 body.st-modern #st-detail .st-d-act-btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
+    box-sizing: border-box;
+    margin: 0;
     height: var(--st-ctl-md);
+    min-height: 0;
     padding: 0 11px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
@@ -196,6 +204,8 @@ body.st-modern #st-detail .st-d-act-btn {
     color: var(--sh-fg);
     font-size: var(--st-fs-md);
     font-weight: 500;
+    line-height: 1;
+    vertical-align: middle;
     cursor: pointer;
     white-space: nowrap;
     box-shadow: var(--sh-shadow-xs);
@@ -241,6 +251,15 @@ body.st-modern #st-detail .st-d-act-btn.is-danger:hover {
 
 body.st-modern #st-detail .st-d-pop-wrap {
     position: relative;
+    display: flex;
+    align-items: stretch;
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 0;
+}
+
+body.st-modern #st-detail .st-d-pop-wrap > .st-d-act-btn {
+    width: 100%;
 }
 
 body.st-modern #st-detail .st-d-pop {
@@ -1432,23 +1451,38 @@ body.st-modern #st-detail .st-del-acts {
     }
 
     body.st-modern #st-detail .st-d-head {
-        padding: 9px 11px 7px;
-        gap: 7px;
+        display: grid;
+        grid-template-columns: 52px minmax(0, 1fr) auto;
+        column-gap: 10px;
+        row-gap: 4px;
+        align-items: center;
+        padding: 10px 11px 9px;
     }
 
-    body.st-modern #st-detail .st-d-head-main {
-        gap: 10px;
-        align-items: center;
+    body.st-modern #st-detail .st-d-head-main,
+    body.st-modern #st-detail .st-d-id,
+    body.st-modern #st-detail .st-d-title-row,
+    body.st-modern #st-detail .st-d-actions {
+        display: contents;
+    }
+
+    body.st-modern #st-detail .st-d-cover {
+        grid-column: 1;
+        grid-row: 1 / span 3;
+        align-self: center;
     }
 
     body.st-modern #st-detail .st-d-cover img {
-        width: 44px;
-        height: 58px;
+        width: 52px;
+        height: 76px;
         border-radius: var(--st-r-sm);
     }
 
     body.st-modern #st-detail .st-d-name {
-        margin: 0 0 2px;
+        grid-column: 2;
+        grid-row: 1;
+        min-width: 0;
+        margin: 0;
         font-size: var(--st-fs-lg);
         line-height: 1.25;
         overflow: hidden;
@@ -1456,12 +1490,32 @@ body.st-modern #st-detail .st-del-acts {
         white-space: nowrap;
     }
 
+    body.st-modern #st-detail .st-d-close {
+        grid-column: 3;
+        grid-row: 1;
+        justify-self: end;
+        align-self: center;
+        width: 26px;
+        height: 26px;
+        margin: 0;
+    }
+
     body.st-modern #st-detail .st-d-sub {
+        grid-column: 2;
+        grid-row: 2;
+        min-width: 0;
         font-size: var(--st-fs-sm);
-        margin-bottom: 4px;
+        margin: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+
+    body.st-modern #st-detail .st-d-tags-wrap {
+        grid-column: 2;
+        grid-row: 3;
+        min-width: 0;
+        width: 100%;
     }
 
     body.st-modern #st-detail .st-d-tags {
@@ -1478,16 +1532,62 @@ body.st-modern #st-detail .st-del-acts {
     body.st-modern #st-detail .st-d-tag,
     body.st-modern #st-detail .st-d-tag-add {
         flex: 0 0 auto;
-        height: 22px;
+        height: 24px;
         padding: 0 7px;
     }
 
-    body.st-modern #st-detail .st-d-actions {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        scrollbar-width: none;
-        gap: 5px;
-        padding-bottom: 1px;
+    /* 充分利用右上角角色元信息与标签右侧空白区放置「收藏」与「删除」，彻底消除横滑遮挡与漏找删除键 */
+    body.st-modern #st-detail .st-d-fav-btn {
+        grid-column: 3;
+        grid-row: 2;
+        justify-self: stretch;
+        height: 26px;
+        padding: 0 8px;
+        gap: 4px;
+        font-size: var(--st-fs-sm);
+    }
+
+    body.st-modern #st-detail .st-d-act-btn.is-danger {
+        grid-column: 3;
+        grid-row: 3;
+        justify-self: stretch;
+        margin-left: 0;
+        height: 26px;
+        padding: 0 8px;
+        gap: 4px;
+        font-size: var(--st-fs-sm);
+    }
+
+    body.st-modern #st-detail .st-d-actions-main {
+        grid-column: 1 / -1;
+        grid-row: 4;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        align-items: stretch;
+        gap: 6px;
+        padding-top: 3px;
+    }
+
+    body.st-modern #st-detail .st-d-actions-main .st-d-pop-wrap {
+        width: 100%;
+        min-width: 0;
+        display: flex;
+        align-items: stretch;
+    }
+
+    body.st-modern #st-detail .st-d-actions-main .st-d-act-btn {
+        width: 100%;
+        min-width: 0;
+        height: 30px;
+        min-height: 30px;
+        max-height: 30px;
+        padding: 0 6px;
+        gap: 4px;
+        font-size: var(--st-fs-sm);
+    }
+
+    body.st-modern #st-detail .st-d-tag-pop {
+        width: min(270px, calc(100vw - 86px));
     }
 
     body.st-modern #st-detail .st-d-export-pop,
@@ -1503,22 +1603,6 @@ body.st-modern #st-detail .st-del-acts {
         max-height: min(56dvh, 380px);
         overflow-y: auto;
         z-index: 60;
-    }
-
-    body.st-modern #st-detail .st-d-actions::-webkit-scrollbar {
-        display: none;
-    }
-
-    body.st-modern #st-detail .st-d-act-btn {
-        flex: 0 0 auto;
-        height: 28px;
-        padding: 0 8px;
-        gap: 4px;
-        font-size: var(--st-fs-sm);
-    }
-
-    body.st-modern #st-detail .st-d-act-btn.is-danger {
-        margin-left: 0;
     }
 
     body.st-modern #st-detail .st-d-tabs {

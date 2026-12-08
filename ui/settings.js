@@ -5,10 +5,11 @@
  *   - 电脑端 / 手机端封面墙单卡宽度独立设置
  */
 
-import { getPrefs, setPref, resetPrefs } from '../shelf/prefs.js';
+import { DEFAULTS, getPrefs, setPref, resetPrefs } from '../shelf/prefs.js';
 import { esc, syncPopupSkinState } from '../shelf/util.js';
 import { getUpdateState, onUpdateStateChange, checkForUpdate, openUpdateModal } from './updater.js';
 import { syncNativeBuiltinTheme } from './builtin-themes.js';
+import { solveMobileReaderLayout, normalizeBarPlacement, MOBILE_SIM_VIEWPORT } from './reader-layout.js';
 
 const BUILTIN_READ_SKINS = new Set(['paper', 'dusk']);
 
@@ -53,6 +54,432 @@ export function applySkin({ onThemeReady, syncNative = false } = {}) {
     } else {
         onThemeReady?.();
     }
+}
+
+const MOB_LAYOUT_PREF_KEYS = [
+    'mobReadTabSide',
+    'mobReadTabOffset',
+    'mobReadNavDir',
+    'mobReadNavV',
+    'mobReadNavH',
+    'mobReadSetDir',
+    'mobReadSetV',
+    'mobReadSetH',
+    'mobReadDoubleTap',
+];
+
+function pct(val, total) {
+    return `${((val / total) * 100).toFixed(2)}%`;
+}
+
+function buildPlaceSegHtml(role, place) {
+    const vOpts =
+        place.dir === 'horizontal'
+            ? [
+                  ['top', '顶部'],
+                  ['bottom', '底部'],
+              ]
+            : [
+                  ['top', '偏上'],
+                  ['middle', '居中'],
+                  ['bottom', '靠下'],
+              ];
+    const hOpts =
+        place.dir === 'horizontal'
+            ? [
+                  ['left', '靠左'],
+                  ['center', '居中'],
+                  ['right', '靠右'],
+              ]
+            : [
+                  ['left', '左侧'],
+                  ['right', '右侧'],
+              ];
+
+    return `
+        <div class="st-phone-ctrl-row">
+            <span class="st-phone-ctrl-label">排列方向</span>
+            <div class="st-seg">
+                <button type="button" data-mob-bar="${role}" data-mob-dir="vertical"${place.dir === 'vertical' ? ' class="is-active"' : ''}>纵向</button>
+                <button type="button" data-mob-bar="${role}" data-mob-dir="horizontal"${place.dir === 'horizontal' ? ' class="is-active"' : ''}>横向</button>
+            </div>
+        </div>
+        <div class="st-phone-ctrl-row">
+            <span class="st-phone-ctrl-label">上下位置</span>
+            <div class="st-seg">
+                ${vOpts
+                    .map(
+                        ([val, label]) =>
+                            `<button type="button" data-mob-bar="${role}" data-mob-v="${val}"${place.v === val ? ' class="is-active"' : ''}>${label}</button>`,
+                    )
+                    .join('')}
+            </div>
+        </div>
+        <div class="st-phone-ctrl-row">
+            <span class="st-phone-ctrl-label">左右位置</span>
+            <div class="st-seg">
+                ${hOpts
+                    .map(
+                        ([val, label]) =>
+                            `<button type="button" data-mob-bar="${role}" data-mob-h="${val}"${place.hAlign === val ? ' class="is-active"' : ''}>${label}</button>`,
+                    )
+                    .join('')}
+            </div>
+        </div>`;
+}
+
+function buildTabOffsetSectionHtml(p) {
+    const side = p.mobReadTabSide || 'left';
+    const offset = Math.min(100, Math.max(0, Math.round(Number(p.mobReadTabOffset ?? 4))));
+    const horizontalEdge = side === 'top' || side === 'bottom';
+    const presets = horizontalEdge
+        ? [
+              [6, '靠左'],
+              [50, '居中'],
+              [94, '靠右'],
+          ]
+        : [
+              [4, '靠上'],
+              [50, '居中'],
+              [92, '靠下'],
+          ];
+
+    return `
+        <div class="st-phone-ctrl-row">
+            <span class="st-phone-ctrl-label">停靠边（上下左右）</span>
+            <div class="st-seg">
+                ${[
+                    ['left', '左侧'],
+                    ['right', '右侧'],
+                    ['top', '顶部'],
+                    ['bottom', '底部'],
+                ]
+                    .map(
+                        ([val, label]) =>
+                            `<button type="button" data-mob-tab-side="${val}"${side === val ? ' class="is-active"' : ''}>${label}</button>`,
+                    )
+                    .join('')}
+            </div>
+        </div>
+        <div class="st-phone-ctrl-row">
+            <span class="st-phone-ctrl-label">沿边位置</span>
+            <div class="st-phone-offset-box">
+                <input type="range" class="st-mob-tab-offset" min="0" max="100" step="1" value="${offset}">
+                <span class="st-set-range-val st-mob-tab-offset-val">${offset}%</span>
+            </div>
+        </div>
+        <div class="st-phone-ctrl-row">
+            <span class="st-phone-ctrl-label">快捷微调</span>
+            <div class="st-phone-presets">
+                ${presets
+                    .map(
+                        ([v, label]) =>
+                            `<button type="button" class="st-phone-preset-btn${Math.abs(offset - v) <= 2 ? ' is-active' : ''}" data-mob-tab-preset="${v}">${label}</button>`,
+                    )
+                    .join('')}
+            </div>
+        </div>`;
+}
+
+function initMobileReaderLayoutCard(card) {
+    if (!card) return;
+    let simMode = 'expanded'; // expanded | collapsed
+
+    const liveDrawerCount = document.querySelectorAll('#top-settings-holder > .drawer').length;
+    const setCount = Math.max(8, liveDrawerCount > 0 ? liveDrawerCount + 1 : 10);
+
+    card.innerHTML = `
+        <header class="st-set-card-head">
+            <div class="st-phone-card-head-row">
+                <div class="st-set-card-title-row">
+                    <i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i>
+                    <h3 class="st-set-card-h">手机端阅读页布局与快捷操作</h3>
+                </div>
+                <button type="button" class="st-btn st-btn-ghost st-phone-reset-btn">
+                    <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认布局
+                </button>
+            </div>
+            <p class="st-set-card-desc">自定义手机/窄屏阅读页的耳标、导航栏与设置栏位置及横纵排布，内建自动防重叠避让并支持可选双击唤醒</p>
+        </header>
+
+        <div class="st-set-group-list">
+            <label class="st-set-row st-set-check-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">双击阅读区展开设置</span>
+                    <span class="st-set-row-s">收起状态下快速双击聊天阅读区即可展开工具栏（已自动避开按钮、输入框与文本选区）</span>
+                </div>
+                <input type="checkbox" class="st-set-mob-dbltap">
+            </label>
+        </div>
+
+        <div class="st-phone-editor">
+            <div class="st-phone-sim-col">
+                <div class="st-seg st-phone-sim-tabs">
+                    <button type="button" data-sim-mode="expanded">展开态（两栏）</button>
+                    <button type="button" data-sim-mode="collapsed">收起态（耳标）</button>
+                </div>
+                <div class="st-phone-frame" aria-label="手机阅读页布局模拟器">
+                    <div class="st-phone-notch" aria-hidden="true"></div>
+                    <div class="st-phone-screen">
+                        <div class="st-phone-safe-top" aria-hidden="true"></div>
+                        <div class="st-phone-chat" aria-hidden="true">
+                            <div class="st-phone-bubble is-user">
+                                <span class="st-phone-line"></span>
+                                <span class="st-phone-line is-short"></span>
+                            </div>
+                            <div class="st-phone-bubble is-char">
+                                <span class="st-phone-line"></span>
+                                <span class="st-phone-line"></span>
+                                <span class="st-phone-line is-short"></span>
+                            </div>
+                            <div class="st-phone-bubble is-char">
+                                <span class="st-phone-line"></span>
+                                <span class="st-phone-line is-short"></span>
+                            </div>
+                        </div>
+                        <div class="st-phone-input" aria-hidden="true">
+                            <span class="st-phone-input-field">输入避让区…</span>
+                            <span class="st-phone-input-btn"><i class="fa-solid fa-paper-plane"></i></span>
+                        </div>
+                        <button type="button" class="st-phone-ear" title="点击模拟展开工具栏" aria-label="模拟耳标">
+                            <span class="st-phone-ear-bar"></span>
+                        </button>
+                        <div class="st-phone-nav" title="导航栏（角色卡/详情/消息顶/底部/收起）">
+                            <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-left"></i></span>
+                            <span class="st-phone-nav-chip"><i class="fa-regular fa-id-card"></i></span>
+                            <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-up"></i></span>
+                            <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-down"></i></span>
+                            <span class="st-phone-nav-chip is-collapse" title="点击模拟收起"><i class="fa-solid fa-angles-left"></i></span>
+                        </div>
+                        <div class="st-phone-set" title="酒馆设置与工具栏"></div>
+                    </div>
+                </div>
+                <div class="st-phone-legend">
+                    <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-nav"></span>耳标 / 导航栏</span>
+                    <span class="st-phone-legend-item"><span class="st-phone-legend-swatch"></span>设置栏</span>
+                </div>
+                <div class="st-phone-sim-status"></div>
+                <div class="st-phone-sim-tip">可点耳标或屏幕测试收起/展开效果</div>
+            </div>
+
+            <div class="st-phone-ctrl-col">
+                <div class="st-phone-sec" data-sec="ear">
+                    <div class="st-phone-sec-head">
+                        <span class="st-phone-sec-title">耳标位置（收起态触发条）</span>
+                    </div>
+                    <div class="st-phone-sec-body st-phone-ear-body"></div>
+                </div>
+                <div class="st-phone-sec" data-sec="nav">
+                    <div class="st-phone-sec-head">
+                        <span class="st-phone-sec-title">导航栏（返回 / 详情 / 跳顶 / 底部）</span>
+                    </div>
+                    <div class="st-phone-sec-body st-phone-nav-body"></div>
+                </div>
+                <div class="st-phone-sec" data-sec="set">
+                    <div class="st-phone-sec-head">
+                        <span class="st-phone-sec-title">设置栏（预设 / API / 世界书 / 扩展等）</span>
+                    </div>
+                    <div class="st-phone-sec-body st-phone-set-body"></div>
+                </div>
+            </div>
+        </div>`;
+
+    const dblTapInput = card.querySelector('.st-set-mob-dbltap');
+    const earBody = card.querySelector('.st-phone-ear-body');
+    const navBody = card.querySelector('.st-phone-nav-body');
+    const setBody = card.querySelector('.st-phone-set-body');
+    const earEl = card.querySelector('.st-phone-ear');
+    const navEl = card.querySelector('.st-phone-nav');
+    const setEl = card.querySelector('.st-phone-set');
+    const statusEl = card.querySelector('.st-phone-sim-status');
+    const tipEl = card.querySelector('.st-phone-sim-tip');
+    const screenEl = card.querySelector('.st-phone-screen');
+
+    const dotsHtml = Array.from({ length: setCount }, (_, i) =>
+        `<span class="st-phone-set-dot${i === setCount - 1 ? ' is-gear' : ''}"></span>`,
+    ).join('');
+    if (setEl) setEl.innerHTML = dotsHtml;
+
+    const updateSimulatorOnly = () => {
+        const p = getPrefs();
+        const layout = solveMobileReaderLayout(p, MOBILE_SIM_VIEWPORT, { navCount: 5, setCount });
+        const { width: vw, height: vh } = layout.viewport;
+
+        for (const btn of card.querySelectorAll('[data-sim-mode]')) {
+            btn.classList.toggle('is-active', btn.dataset.simMode === simMode);
+        }
+
+        if (earEl) {
+            earEl.hidden = simMode !== 'collapsed';
+            earEl.dataset.edgeSide = layout.ear.side;
+            earEl.style.left = pct(layout.ear.x, vw);
+            earEl.style.top = pct(layout.ear.y, vh);
+            earEl.style.width = pct(layout.ear.w, vw);
+            earEl.style.height = pct(layout.ear.h, vh);
+        }
+
+        if (navEl) {
+            navEl.hidden = simMode !== 'expanded';
+            navEl.dataset.dir = layout.nav.dir;
+            navEl.style.left = pct(layout.nav.x, vw);
+            navEl.style.top = pct(layout.nav.y, vh);
+            navEl.style.width = pct(layout.nav.w, vw);
+            navEl.style.height = pct(layout.nav.h, vh);
+        }
+
+        if (setEl) {
+            setEl.hidden = simMode !== 'expanded';
+            setEl.dataset.dir = layout.set.dir;
+            setEl.style.left = pct(layout.set.x, vw);
+            setEl.style.top = pct(layout.set.y, vh);
+            setEl.style.width = pct(layout.set.w, vw);
+            setEl.style.height = pct(layout.set.h, vh);
+        }
+
+        if (statusEl) {
+            statusEl.classList.toggle('is-adjusted', layout.adjusted);
+            statusEl.innerHTML = layout.adjusted
+                ? `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(layout.conflictNote)}`
+                : '<i class="fa-solid fa-check" aria-hidden="true"></i> 无重叠冲突 · 已自动避让底部输入区';
+        }
+        if (tipEl) {
+            tipEl.textContent = p.mobReadDoubleTap
+                ? '预览支持点耳标切换，收起态可双击模拟屏幕展开'
+                : '可点击预览区切换「展开态 / 收起态」核对排布效果';
+        }
+    };
+
+    const syncControlsDom = () => {
+        const p = getPrefs();
+        if (dblTapInput) dblTapInput.checked = Boolean(p.mobReadDoubleTap);
+        if (earBody) earBody.innerHTML = buildTabOffsetSectionHtml(p);
+        if (navBody) {
+            navBody.innerHTML = buildPlaceSegHtml(
+                'nav',
+                normalizeBarPlacement(p.mobReadNavDir, p.mobReadNavV, p.mobReadNavH, 'left'),
+            );
+        }
+        if (setBody) {
+            setBody.innerHTML = buildPlaceSegHtml(
+                'set',
+                normalizeBarPlacement(p.mobReadSetDir, p.mobReadSetV, p.mobReadSetH, 'right'),
+            );
+        }
+        updateSimulatorOnly();
+    };
+
+    syncControlsDom();
+
+    dblTapInput?.addEventListener('change', () => {
+        setPref('mobReadDoubleTap', dblTapInput.checked);
+        updateSimulatorOnly();
+    });
+
+    card.addEventListener('click', event => {
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        if (!target) return;
+
+        const simBtn = target.closest('[data-sim-mode]');
+        if (simBtn) {
+            simMode = simBtn.dataset.simMode === 'collapsed' ? 'collapsed' : 'expanded';
+            updateSimulatorOnly();
+            return;
+        }
+
+        if (target.closest('.st-phone-ear')) {
+            simMode = 'expanded';
+            updateSimulatorOnly();
+            return;
+        }
+
+        if (target.closest('.st-phone-nav-chip.is-collapse')) {
+            simMode = 'collapsed';
+            updateSimulatorOnly();
+            return;
+        }
+
+        if (target.closest('.st-phone-reset-btn')) {
+            for (const key of MOB_LAYOUT_PREF_KEYS) {
+                setPref(key, DEFAULTS[key]);
+            }
+            syncControlsDom();
+            return;
+        }
+
+        const sideBtn = target.closest('[data-mob-tab-side]');
+        if (sideBtn) {
+            setPref('mobReadTabSide', sideBtn.dataset.mobTabSide);
+            simMode = 'collapsed';
+            syncControlsDom();
+            return;
+        }
+
+        const presetBtn = target.closest('[data-mob-tab-preset]');
+        if (presetBtn) {
+            const val = Number(presetBtn.dataset.mobTabPreset);
+            setPref('mobReadTabOffset', val);
+            simMode = 'collapsed';
+            syncControlsDom();
+            return;
+        }
+
+        const barBtn = target.closest('[data-mob-bar]');
+        if (barBtn) {
+            const role = barBtn.dataset.mobBar;
+            const isNav = role === 'nav';
+            const kDir = isNav ? 'mobReadNavDir' : 'mobReadSetDir';
+            const kV = isNav ? 'mobReadNavV' : 'mobReadSetV';
+            const kH = isNav ? 'mobReadNavH' : 'mobReadSetH';
+            const defH = isNav ? 'left' : 'right';
+
+            if (barBtn.dataset.mobDir) {
+                const nextDir = barBtn.dataset.mobDir;
+                const p = getPrefs();
+                const norm = normalizeBarPlacement(nextDir, p[kV], p[kH], defH);
+                setPref(kDir, norm.dir);
+                setPref(kV, norm.v);
+                setPref(kH, norm.hAlign);
+            } else if (barBtn.dataset.mobV) {
+                setPref(kV, barBtn.dataset.mobV);
+            } else if (barBtn.dataset.mobH) {
+                setPref(kH, barBtn.dataset.mobH);
+            }
+            simMode = 'expanded';
+            syncControlsDom();
+        }
+    });
+
+    card.addEventListener('input', event => {
+        const range = event.target instanceof HTMLInputElement && event.target.classList.contains('st-mob-tab-offset')
+            ? event.target
+            : null;
+        if (!range) return;
+        const val = Number(range.value);
+        setPref('mobReadTabOffset', val);
+        const valEl = card.querySelector('.st-mob-tab-offset-val');
+        if (valEl) valEl.textContent = `${val}%`;
+        for (const pBtn of card.querySelectorAll('[data-mob-tab-preset]')) {
+            pBtn.classList.toggle('is-active', Math.abs(val - Number(pBtn.dataset.mobTabPreset)) <= 2);
+        }
+        simMode = 'collapsed';
+        updateSimulatorOnly();
+    });
+
+    screenEl?.addEventListener('click', event => {
+        if (event.target.closest('.st-phone-ear, .st-phone-nav, .st-phone-set')) return;
+        if (simMode === 'expanded') {
+            simMode = 'collapsed';
+            updateSimulatorOnly();
+        }
+    });
+
+    screenEl?.addEventListener('dblclick', event => {
+        if (event.target.closest('.st-phone-ear, .st-phone-nav, .st-phone-set')) return;
+        if (getPrefs().mobReadDoubleTap && simMode === 'collapsed') {
+            simMode = 'expanded';
+            updateSimulatorOnly();
+        }
+    });
 }
 
 export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
@@ -279,15 +706,42 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">自动收纳管理社区工具悬浮按钮</span>
-                            <span class="st-set-row-s">互不重叠停靠，首页隐藏、窄屏阅读页随左侧耳标同步显隐；如已用其他悬浮窗管理插件可关闭</span>
+                            <span class="st-set-row-s">互不重叠停靠，首页隐藏、窄屏阅读页随耳标同步显隐；如已用其他悬浮窗管理插件可关闭</span>
                         </div>
                         <input type="checkbox" class="st-set-manage-floats"${p.manageFloatingWidgets !== false ? ' checked' : ''}>
                     </label>
                 </div>
             </section>
 
+            <section class="st-set-card st-set-mob-layout-card"></section>
+
+            <section class="st-set-card">
+                <header class="st-set-card-head">
+                    <div class="st-set-card-title-row">
+                        <i class="fa-solid fa-flask" aria-hidden="true"></i>
+                        <h3 class="st-set-card-h">实验性功能</h3>
+                    </div>
+                    <p class="st-set-card-desc">默认关闭；仅针对极端大批量操作（数百至上千张大卡）开启体验优化</p>
+                </header>
+                <div class="st-set-group-list">
+                    <label class="st-set-row st-set-check-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">
+                                极速大批量导入引擎
+                                <span class="st-set-badge-now">实验性</span>
+                            </span>
+                            <span class="st-set-row-s">开启后对本地拖入启用 PNG 跳过图像切片解析（百卡内存直降）、3 路并发导入、整批结束统一刷新及进度条/暂停控制，队列超 50 项时默认以紧凑虚拟列表呈现（可随时切换完整视图）；关闭则保持原版经典逐卡完整交互方式</span>
+                        </div>
+                        <input type="checkbox" class="st-set-exp-batch-importer"${p.experimentalBatchImporter ? ' checked' : ''}>
+                    </label>
+                </div>
+            </section>
+
             <section class="st-set-card st-set-upd-card"></section>
         </div>`;
+
+    const mobLayoutCard = host.querySelector('.st-set-mob-layout-card');
+    initMobileReaderLayoutCard(mobLayoutCard);
 
     const updCard = host.querySelector('.st-set-upd-card');
     const renderUpdateCard = snap => {
@@ -451,4 +905,5 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
     host.querySelector('.st-set-wi-group-pos')?.addEventListener('change', e => setPref('wiGroupByPos', e.target.checked));
     host.querySelector('.st-set-wi-expand-default')?.addEventListener('change', e => setPref('wiExpandContentByDefault', e.target.checked));
     host.querySelector('.st-set-manage-floats')?.addEventListener('change', e => setPref('manageFloatingWidgets', e.target.checked));
+    host.querySelector('.st-set-exp-batch-importer')?.addEventListener('change', e => setPref('experimentalBatchImporter', e.target.checked));
 }

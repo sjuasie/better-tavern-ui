@@ -15,6 +15,7 @@
 import { BUILTIN_DRAWER_IDS, openWorkspace, closeWorkspace, getActiveWorkspaceModule, isWorkspaceOpen } from './workspace.js';
 import { esc, scheduleThemePalette, isTauriTavern } from '../shelf/util.js';
 import { getPrefs, onPrefsChange } from '../shelf/prefs.js';
+import { solveMobileReaderLayout } from './reader-layout.js';
 import {
     mountFloatingManager,
     unmountFloatingManager,
@@ -224,6 +225,7 @@ let readHint = null;
 let holderHomeParent = null;
 let holderNextSibling = null;
 let sheldResizeObserver = null;
+let formResizeObserver = null;
 let inputMenuObserver = null;
 let inputMenuSyncRaf = 0;
 let holderLabelObserver = null;
@@ -233,9 +235,21 @@ let rafId = 0;
 let edgeMode = false;
 let edgeCollapsed = false; // 窄屏/手机端左右两栏唯一同步收起态
 let justEnteredRead = false;
-let lastAnchorSnap = { leftX: null, rightX: null, compact: null };
+let lastAnchorSnap = { leftX: null, rightX: null, compact: null, vw: null, vh: null, formTop: null, sig: '' };
+let lastMobLayout = null;
 let idleFadeTimer = 0;
 let hintAutoTimer = 0;
+let suppressDoubleTapUntil = 0;
+const doubleTapState = {
+    count: 0,
+    lastUpTs: 0,
+    lastX: 0,
+    lastY: 0,
+    downX: 0,
+    downY: 0,
+    downTime: 0,
+    validDown: false,
+};
 
 function log(...args) {
     console.log('%c[BetterTavern UI / Chrome]', 'color:#4f8cff', ...args);
@@ -888,6 +902,140 @@ export function handleChromeBack() {
 /* PC 窄屏与手机端阅读页：左右两栏同步贴边折叠 + 静置渐隐 + 首次引导      */
 /* ------------------------------------------------------------------ */
 
+function getMobLayoutSignature(prefs = getPrefs()) {
+    return [
+        prefs.mobReadTabSide,
+        prefs.mobReadTabOffset,
+        prefs.mobReadNavDir,
+        prefs.mobReadNavV,
+        prefs.mobReadNavH,
+        prefs.mobReadSetDir,
+        prefs.mobReadSetV,
+        prefs.mobReadSetH,
+    ].join('|');
+}
+
+function measureMobileEdgeViewport() {
+    const vw = Math.max(260, window.innerWidth || document.documentElement.clientWidth || 390);
+    const vh = Math.max(320, window.innerHeight || document.documentElement.clientHeight || 780);
+    let topInset = 0;
+    let bottomInset = 0;
+    if (readLeft) {
+        try {
+            const cs = getComputedStyle(readLeft);
+            const t = Number.parseFloat(cs.scrollMarginTop);
+            const b = Number.parseFloat(cs.scrollMarginBottom);
+            if (Number.isFinite(t)) topInset = Math.max(0, t);
+            if (Number.isFinite(b)) bottomInset = Math.max(0, b);
+        } catch {
+            /* 忽略 */
+        }
+    }
+    const formSheld = document.getElementById('form_sheld');
+    const formRect = formSheld?.getBoundingClientRect();
+    const formTop = formRect && formRect.height > 0 && formRect.top > 120 ? formRect.top : vh - bottomInset;
+
+    const holder = document.getElementById('top-settings-holder');
+    const drawerCount = holder ? holder.querySelectorAll(':scope > .drawer').length : 9;
+    const setCount = Math.max(4, drawerCount + 1);
+    const navBtns = readLeft?.querySelectorAll('.st-rl-btn').length || 5;
+
+    return {
+        viewport: { width: vw, height: vh, topInset, bottomInset, formTop },
+        measures: { navCount: navBtns, setCount },
+    };
+}
+
+function clearEdgeLayoutStyles() {
+    if (readLeft) {
+        delete readLeft.dataset.dir;
+        delete readLeft.dataset.edgeSide;
+        for (const prop of [
+            '--st-mob-rl-left',
+            '--st-mob-rl-right',
+            '--st-mob-rl-top',
+            '--st-mob-rl-bottom',
+            '--st-mob-rl-max-w',
+            '--st-mob-rl-max-h',
+        ]) {
+            readLeft.style.removeProperty(prop);
+        }
+    }
+    if (readRight) {
+        delete readRight.dataset.dir;
+        for (const prop of [
+            '--st-mob-rr-left',
+            '--st-mob-rr-right',
+            '--st-mob-rr-top',
+            '--st-mob-rr-bottom',
+            '--st-mob-rr-max-w',
+            '--st-mob-rr-max-h',
+        ]) {
+            readRight.style.removeProperty(prop);
+        }
+    }
+}
+
+function applyEdgeBarCoords(el, prefix, rect, { isEar = false, vw = window.innerWidth, vh = window.innerHeight } = {}) {
+    if (!el || !rect) return;
+    if (isEar) {
+        const isRight = rect.side === 'right';
+        const isBottom = rect.side === 'bottom';
+        const bottomPx = Math.max(0, Math.round(vh - (rect.y + rect.h)));
+        el.style.setProperty(`--${prefix}-left`, isRight ? 'auto' : `${rect.x}px`);
+        el.style.setProperty(`--${prefix}-right`, isRight ? '0px' : 'auto');
+        el.style.setProperty(`--${prefix}-top`, isBottom ? 'auto' : `${rect.y}px`);
+        el.style.setProperty(`--${prefix}-bottom`, isBottom ? `${bottomPx}px` : 'auto');
+        return;
+    }
+    const useRight = rect.dir === 'vertical' && rect.hAlign === 'right';
+    const useBottom = rect.v === 'bottom';
+    const rightPx = Math.max(8, Math.round(vw - (rect.x + rect.w)));
+    const bottomPx = Math.max(10, Math.round(vh - (rect.y + rect.h)));
+    el.style.setProperty(`--${prefix}-left`, useRight ? 'auto' : `${rect.x}px`);
+    el.style.setProperty(`--${prefix}-right`, useRight ? `${rightPx}px` : 'auto');
+    el.style.setProperty(`--${prefix}-top`, useBottom ? 'auto' : `${rect.y}px`);
+    el.style.setProperty(`--${prefix}-bottom`, useBottom ? `${bottomPx}px` : 'auto');
+    el.style.setProperty(`--${prefix}-max-w`, `${rect.maxW}px`);
+    el.style.setProperty(`--${prefix}-max-h`, `${rect.maxH}px`);
+}
+
+function updateMobileEdgeLayout(prefs = getPrefs()) {
+    if (!edgeMode || !readLeft || !readRight) {
+        lastMobLayout = null;
+        clearEdgeLayoutStyles();
+        return;
+    }
+
+    const { viewport, measures } = measureMobileEdgeViewport();
+    const layout = solveMobileReaderLayout(prefs, viewport, measures);
+    lastMobLayout = layout;
+
+    readLeft.dataset.edgeSide = layout.ear.side;
+    if (edgeCollapsed) {
+        delete readLeft.dataset.dir;
+        applyEdgeBarCoords(readLeft, 'st-mob-rl', layout.ear, {
+            isEar: true,
+            vw: viewport.width,
+            vh: viewport.height,
+        });
+    } else {
+        readLeft.dataset.dir = layout.nav.dir;
+        applyEdgeBarCoords(readLeft, 'st-mob-rl', layout.nav, {
+            isEar: false,
+            vw: viewport.width,
+            vh: viewport.height,
+        });
+    }
+
+    readRight.dataset.dir = layout.set.dir;
+    applyEdgeBarCoords(readRight, 'st-mob-rr', layout.set, {
+        isEar: false,
+        vw: viewport.width,
+        vh: viewport.height,
+    });
+}
+
 function scheduleIdleFade() {
     clearTimeout(idleFadeTimer);
     readLeft?.classList.remove('is-idle');
@@ -907,6 +1055,7 @@ function applyEdgeCollapseState() {
         document.body.classList.remove('st-read-edge-collapsed');
         readLeft.classList.remove('is-collapsed', 'is-idle', 'is-guided');
         readRight.classList.remove('is-collapsed');
+        clearEdgeLayoutStyles();
         hideReadHint(false);
         refreshFloatingWidgets();
         return;
@@ -915,6 +1064,7 @@ function applyEdgeCollapseState() {
     document.body.classList.toggle('st-read-edge-collapsed', edgeCollapsed);
     readLeft.classList.toggle('is-collapsed', edgeCollapsed);
     readRight.classList.toggle('is-collapsed', edgeCollapsed);
+    updateMobileEdgeLayout();
     scheduleIdleFade();
     if (!edgeCollapsed) refreshFloatingWidgets();
 }
@@ -956,6 +1106,110 @@ function maybeShowMobileReadHint() {
     hintAutoTimer = window.setTimeout(() => hideReadHint(true), 7500);
 }
 
+function isDoubleTapEligibleTarget(target) {
+    if (!(target instanceof Element)) return false;
+    if (!target.closest('#sheld')) return false;
+    if (
+        target.closest(
+            '#form_sheld, #st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
+        )
+    ) {
+        return false;
+    }
+    if (
+        target.closest(
+            'a, button, input, textarea, select, label, summary, [role="button"], [contenteditable], audio, video, iframe, .mes_button, .mes_buttons, .swipe_left, .swipe_right, .extraMesButtons, .mes_edit, .mes_edit_buttons, .qr--button, .custom-swipe-arrow',
+        )
+    ) {
+        return false;
+    }
+    return true;
+}
+
+function resetDoubleTapState() {
+    doubleTapState.count = 0;
+    doubleTapState.lastUpTs = 0;
+    doubleTapState.validDown = false;
+}
+
+function handleReadDoubleTapDown(event) {
+    if (!edgeMode || !edgeCollapsed || document.body.classList.contains('st-shelf-open')) {
+        doubleTapState.validDown = false;
+        return;
+    }
+    if (!getPrefs().mobReadDoubleTap) {
+        resetDoubleTapState();
+        return;
+    }
+    if (performance.now() < suppressDoubleTapUntil) {
+        doubleTapState.validDown = false;
+        return;
+    }
+    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) {
+        doubleTapState.validDown = false;
+        return;
+    }
+    if (!isDoubleTapEligibleTarget(event.target)) {
+        resetDoubleTapState();
+        return;
+    }
+    const cl = document.body.classList;
+    if (cl.contains('st-ws-open') || cl.contains('st-modal-open')) {
+        resetDoubleTapState();
+        return;
+    }
+    // 用户先前已有选中文本时，首次点击视为取消选区而非启动双击
+    const selStr = window.getSelection?.()?.toString?.().trim() || '';
+    if (selStr.length > 0) {
+        resetDoubleTapState();
+        return;
+    }
+
+    doubleTapState.downX = event.clientX;
+    doubleTapState.downY = event.clientY;
+    doubleTapState.downTime = performance.now();
+    doubleTapState.validDown = true;
+}
+
+function handleReadDoubleTapUp(event) {
+    if (!doubleTapState.validDown) return;
+    doubleTapState.validDown = false;
+
+    if (!edgeMode || !edgeCollapsed || document.body.classList.contains('st-shelf-open')) {
+        resetDoubleTapState();
+        return;
+    }
+    if (!getPrefs().mobReadDoubleTap || performance.now() < suppressDoubleTapUntil) {
+        resetDoubleTapState();
+        return;
+    }
+
+    const now = performance.now();
+    const moved = Math.hypot(event.clientX - doubleTapState.downX, event.clientY - doubleTapState.downY);
+    if (moved > 14 || now - doubleTapState.downTime > 360) {
+        resetDoubleTapState();
+        return;
+    }
+
+    const distFromPrev = Math.hypot(event.clientX - doubleTapState.lastX, event.clientY - doubleTapState.lastY);
+    if (doubleTapState.count === 1 && now - doubleTapState.lastUpTs <= 290 && distFromPrev <= 28) {
+        resetDoubleTapState();
+        try {
+            window.getSelection?.()?.removeAllRanges?.();
+        } catch {
+            /* 忽略 */
+        }
+        hideReadHint(true);
+        setEdgeCollapsed(false);
+        return;
+    }
+
+    doubleTapState.count = 1;
+    doubleTapState.lastUpTs = now;
+    doubleTapState.lastX = event.clientX;
+    doubleTapState.lastY = event.clientY;
+}
+
 function handleChatAreaTap(event) {
     if (!edgeMode || edgeCollapsed || document.body.classList.contains('st-shelf-open')) return;
     if (
@@ -965,6 +1219,8 @@ function handleChatAreaTap(event) {
     ) {
         return;
     }
+    suppressDoubleTapUntil = performance.now() + 420;
+    resetDoubleTapState();
     setEdgeCollapsed(true);
 }
 
@@ -1022,7 +1278,8 @@ function interceptDrawerClick(event) {
 /* 阅读页磁吸定位（紧贴 #sheld 左上与右下外沿）                          */
 /* ------------------------------------------------------------------ */
 
-export function syncReadingAnchors() {
+export function syncReadingAnchors(arg) {
+    const force = arg === true || Boolean(arg?.force);
     if (rafId) cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(() => {
         rafId = 0;
@@ -1036,6 +1293,7 @@ export function syncReadingAnchors() {
         if (rect.width < 120) return;
 
         const vw = window.innerWidth;
+        const vh = window.innerHeight;
         const gap = 12;
         const leftW = 54;
         const rightW = 42;
@@ -1043,6 +1301,10 @@ export function syncReadingAnchors() {
         const compact = vw <= 768 || rect.left < leftW + gap + 6 || vw - rect.right < rightW + gap + 6;
         const leftX = Math.max(8, Math.round(rect.left - leftW - gap));
         const rightX = Math.min(vw - rightW - 8, Math.round(rect.right + gap));
+
+        const formEl = document.getElementById('form_sheld');
+        const formTop = formEl ? Math.round(formEl.getBoundingClientRect().top) : vh;
+        const sig = compact ? getMobLayoutSignature() : '';
 
         const wasEdge = edgeMode;
         edgeMode = compact;
@@ -1056,10 +1318,15 @@ export function syncReadingAnchors() {
         const geometryChanged =
             lastAnchorSnap.leftX !== leftX ||
             lastAnchorSnap.rightX !== rightX ||
-            lastAnchorSnap.compact !== compact;
-        if (!geometryChanged && !enteredRead && !needCollapseInit) return;
+            lastAnchorSnap.compact !== compact ||
+            (compact &&
+                (lastAnchorSnap.vw !== vw ||
+                    lastAnchorSnap.vh !== vh ||
+                    lastAnchorSnap.formTop !== formTop ||
+                    lastAnchorSnap.sig !== sig));
+        if (!force && !geometryChanged && !enteredRead && !needCollapseInit) return;
 
-        lastAnchorSnap = { leftX, rightX, compact };
+        lastAnchorSnap = { leftX, rightX, compact, vw, vh, formTop, sig };
         document.body.classList.toggle('st-read-compact', compact);
         readLeft.style.setProperty('--st-read-left-x', `${leftX}px`);
         readRight.style.setProperty('--st-read-right-x', `${rightX}px`);
@@ -1230,7 +1497,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     readHint.setAttribute('role', 'status');
     readHint.innerHTML = `
         <i class="fa-solid fa-hand-pointer"></i>
-        <span>点左侧边缘半透明耳标可同步展开导航与右侧设置，点「收起」或正文空白处同步隐藏</span>
+        <span>点边缘半透明耳标可同步展开导航与设置栏（可在界面设置自定义位置），点「收起」或正文空白处同步隐藏</span>
         <button type="button" class="st-read-hint-ok" data-act="dismiss-hint">知道了</button>`;
     document.body.appendChild(readHint);
 
@@ -1321,17 +1588,23 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     });
 
     document.addEventListener('pointerdown', handleChatAreaTap, { passive: true });
+    document.addEventListener('pointerdown', handleReadDoubleTapDown, { passive: true });
+    document.addEventListener('pointerup', handleReadDoubleTapUp, { passive: true });
     document.addEventListener('click', handleManagedFloatClick, true);
     document.addEventListener('pointerdown', handleDocumentOutsideClick, { passive: true });
 
     mountFloatingManager({
         enabled: getPrefs().manageFloatingWidgets !== false,
         getReadLeft: () => readLeft,
+        getReadRight: () => readRight,
         isEdgeMode: () => edgeMode,
     });
     unsubPrefs = onPrefsChange(p => {
         setFloatingManagerEnabled(p.manageFloatingWidgets !== false);
         syncMobileHubLayoutPref(p);
+        if (edgeMode && !document.body.classList.contains('st-shelf-open')) {
+            syncReadingAnchors(true);
+        }
     });
 
     const holder = document.getElementById('top-settings-holder');
@@ -1341,7 +1614,12 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         railDrawers.append(holder);
         syncDrawerShortLabels();
         if (typeof MutationObserver === 'function') {
-            holderLabelObserver = new MutationObserver(() => syncDrawerShortLabels());
+            holderLabelObserver = new MutationObserver(() => {
+                syncDrawerShortLabels();
+                if (edgeMode && !document.body.classList.contains('st-shelf-open')) {
+                    syncReadingAnchors(true);
+                }
+            });
             holderLabelObserver.observe(holder, { childList: true });
         }
     } else {
@@ -1354,6 +1632,13 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     if (sheld && typeof ResizeObserver === 'function') {
         sheldResizeObserver = new ResizeObserver(() => syncReadingAnchors());
         sheldResizeObserver.observe(sheld);
+    }
+    const formSheld = document.getElementById('form_sheld');
+    if (formSheld && typeof ResizeObserver === 'function') {
+        formResizeObserver = new ResizeObserver(() => {
+            if (edgeMode) syncReadingAnchors();
+        });
+        formResizeObserver.observe(formSheld);
     }
     window.addEventListener('resize', handleWindowResize, { passive: true });
 }
@@ -1371,8 +1656,8 @@ export function setChromeMode(mode) {
     if (mode === 'read') {
         scheduleThemePalette();
         justEnteredRead = true;
-        lastAnchorSnap = { leftX: null, rightX: null, compact: null };
-        syncReadingAnchors();
+        lastAnchorSnap = { leftX: null, rightX: null, compact: null, vw: null, vh: null, formTop: null, sig: '' };
+        syncReadingAnchors(true);
         refreshFloatingWidgets();
     } else {
         justEnteredRead = false;
@@ -1384,6 +1669,8 @@ export function setChromeMode(mode) {
 export function unmountChrome() {
     sheldResizeObserver?.disconnect();
     sheldResizeObserver = null;
+    formResizeObserver?.disconnect();
+    formResizeObserver = null;
     inputMenuObserver?.disconnect();
     inputMenuObserver = null;
     holderLabelObserver?.disconnect();
@@ -1394,8 +1681,11 @@ export function unmountChrome() {
     }
     window.removeEventListener('resize', handleWindowResize);
     document.removeEventListener('pointerdown', handleChatAreaTap);
+    document.removeEventListener('pointerdown', handleReadDoubleTapDown);
+    document.removeEventListener('pointerup', handleReadDoubleTapUp);
     document.removeEventListener('click', handleManagedFloatClick, true);
     document.removeEventListener('pointerdown', handleDocumentOutsideClick);
+    resetDoubleTapState();
     unsubPrefs?.();
     unsubPrefs = null;
     unmountFloatingManager();

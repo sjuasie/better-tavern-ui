@@ -16,6 +16,8 @@ import {
     isFav,
     isTauriTavern,
     relTime,
+    zhCollator,
+    buildTagByIdMap,
     getCharacterTags,
     collectShelfTags,
     syncPopupSkinState,
@@ -31,15 +33,22 @@ import {
     flushPlayTime,
     onStatsChange,
 } from './stats.js';
+import { applyBenchDiversifyIfEnabled } from './bench-diversify.js';
 import * as detail from './detail.js';
 import { pruneDeletedBooksFromGroups } from './sync-store.js';
 import { setChromeMode, closeActiveWorkspace, dismissStaleThirdPartyOverlays } from '../ui/chrome.js';
+import { openWorkspace, searchWorkspaceEntries } from '../ui/workspace.js';
 import { getUpdateState, onUpdateStateChange, openUpdateModal } from '../ui/updater.js';
 
 const SHELF_ID = 'st-shelf';
 const TAG_MGR_ID = 'st-tag-manager';
 const BATCH_TAG_ID = 'st-batch-tag-modal';
 const BATCH_DEL_ID = 'st-batch-del-modal';
+const SEARCH_DEBOUNCE_MS = 150;
+const VIRTUAL_THRESHOLD = 48;
+const VIRTUAL_OVERSCAN_ROWS = 2;
+const FAST_SCROLL_VELOCITY_PX = 2800;
+const FAST_SCROLL_SETTLE_MS = 90;
 const LONG_PRESS_MS = 420;
 const LONG_PRESS_MOVE_TOL = 8;
 const TAG_COLORS = [
@@ -93,6 +102,12 @@ const state = {
     randomRanks: new Map(),
     openMenu: null, // 'sort' | 'import' | 'width' | null
     enteringRead: false,
+    cachedSnap: null,
+    lastVisibleRows: [],
+    lastVisibleAvatars: [],
+    hasVisibleWorldSlot: false,
+    searchFilterTimer: 0,
+    resizeRafId: 0,
     unsubUpdater: null,
     draggingCharAvatars: [],
     draggingTagIds: [],
@@ -197,16 +212,10 @@ function setMobileSideOpen(open) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 过滤与排序                                                          */
+/* 版本化单趟索引缓存 + 过滤与排序                                      */
 /* ------------------------------------------------------------------ */
 
-function matchesQuery(ch, q, tags) {
-    if (!q) return true;
-    const world = ch?.data?.extensions?.world ?? '';
-    const creator = ch?.data?.creator ?? ch?.creator ?? '';
-    const hay = [ch?.name, creator, world, ...tags.map(t => t.name)].filter(Boolean).join('\n').toLowerCase();
-    return hay.includes(q);
-}
+const charDerivedCache = new WeakMap();
 
 function parseCreateTs(ch) {
     const added = Number(ch?.date_added);
@@ -232,6 +241,175 @@ function parseCreateTs(ch) {
     return 0;
 }
 
+function getCharDerived(ch) {
+    const nameStr = String(ch.name ?? '');
+    const creator = String(ch?.data?.creator ?? ch?.creator ?? '');
+    const world = String(ch?.data?.extensions?.world ?? '');
+    const dateAdded = ch?.date_added;
+    const createDate = ch?.create_date;
+
+    const cached = charDerivedCache.get(ch);
+    if (
+        cached &&
+        cached.nameStr === nameStr &&
+        cached.creator === creator &&
+        cached.world === world &&
+        cached.dateAdded === dateAdded &&
+        cached.createDate === createDate
+    ) {
+        return cached;
+    }
+
+    const createTs = parseCreateTs(ch);
+    const baseHay = [nameStr, creator, world].filter(Boolean).join('\n').toLowerCase();
+    const entry = { nameStr, creator, world, dateAdded, createDate, createTs, baseHay };
+    charDerivedCache.set(ch, entry);
+    return entry;
+}
+
+function invalidateShelfSnap() {
+    state.cachedSnap = null;
+}
+
+function buildShelfSnapshot(ctx = getCtx()) {
+    const list = Array.isArray(ctx?.characters) ? ctx.characters : [];
+    const allTags = Array.isArray(ctx?.tags) ? ctx.tags : [];
+    const tagMap = ctx?.tagMap && typeof ctx.tagMap === 'object' ? ctx.tagMap : null;
+
+    const tagById = buildTagByIdMap(ctx);
+    const tagCountMap = new Map();
+    for (let i = 0; i < allTags.length; i++) {
+        const t = allTags[i];
+        if (!t?.name || tagCountMap.has(t.name)) continue;
+        const rawOrder = t.sort_order;
+        const sortOrder =
+            rawOrder === null || rawOrder === undefined || rawOrder === ''
+                ? 999999
+                : Number.isFinite(Number(rawOrder))
+                  ? Number(rawOrder)
+                  : 999999;
+        tagCountMap.set(t.name, {
+            id: t.id,
+            name: t.name,
+            color: t.color || '',
+            count: 0,
+            sortOrder,
+        });
+    }
+
+    const items = [];
+    const byAvatar = new Map();
+    let favCount = 0;
+    let recentCount = 0;
+
+    for (let idx = 0; idx < list.length; idx++) {
+        const ch = list[idx];
+        if (!ch) continue;
+        const avatar = String(ch.avatar ?? '');
+        const fav = isFav(ch);
+        const lastChatTs = Number(ch.date_last_chat) || 0;
+        if (fav) favCount += 1;
+        if (lastChatTs > 0) recentCount += 1;
+
+        const derived = getCharDerived(ch);
+        const tags = [];
+        const mappedIds = avatar && tagMap ? tagMap[avatar] : null;
+        let tagHay = '';
+
+        if (Array.isArray(mappedIds) && mappedIds.length > 0) {
+            const seenIds = mappedIds.length > 1 ? new Set() : null;
+            for (let j = 0; j < mappedIds.length; j++) {
+                const tid = mappedIds[j];
+                if (seenIds) {
+                    if (seenIds.has(tid)) continue;
+                    seenIds.add(tid);
+                }
+                const t = tagById.get(tid);
+                if (!t?.name) continue;
+                const tagObj = { id: t.id, name: t.name, color: t.color || '' };
+                tags.push(tagObj);
+                tagHay += tagHay ? `\n${t.name}` : t.name;
+
+                const meta = tagCountMap.get(t.name);
+                if (meta) {
+                    meta.count += 1;
+                    if (!meta.color && t.color) meta.color = t.color;
+                } else {
+                    tagCountMap.set(t.name, {
+                        id: t.id,
+                        name: t.name,
+                        color: t.color || '',
+                        count: 1,
+                        sortOrder: 999999,
+                    });
+                }
+            }
+        }
+
+        const searchHaystack = tagHay
+            ? derived.baseHay
+                ? `${derived.baseHay}\n${tagHay.toLowerCase()}`
+                : tagHay.toLowerCase()
+            : derived.baseHay;
+
+        const row = {
+            ch,
+            idx,
+            avatar,
+            nameStr: derived.nameStr,
+            creator: derived.creator,
+            world: derived.world,
+            hasWorld: Boolean(derived.world),
+            fav,
+            lastChatTs,
+            createTs: derived.createTs,
+            chatSize: Number(ch.chat_size) || 0,
+            dataSize: Number(ch.data_size) || 0,
+            tags,
+            stats: getCharStats(avatar),
+            searchHaystack,
+        };
+        items.push(row);
+        if (avatar) byAvatar.set(avatar, row);
+    }
+
+    const tagList = [...tagCountMap.values()].sort(
+        (a, b) => a.sortOrder - b.sortOrder || b.count - a.count || zhCollator.compare(a.name, b.name),
+    );
+
+    const snap = {
+        charsRef: list,
+        charsLen: list.length,
+        tagsRef: allTags,
+        tagsLen: allTags.length,
+        totalCount: list.length,
+        favCount,
+        recentCount,
+        items,
+        byAvatar,
+        tagById,
+        tagList,
+    };
+    state.cachedSnap = snap;
+    return snap;
+}
+
+function getShelfSnap() {
+    const ctx = getCtx();
+    const list = ctx?.characters;
+    const tags = ctx?.tags;
+    if (
+        state.cachedSnap &&
+        state.cachedSnap.charsRef === list &&
+        state.cachedSnap.charsLen === (Array.isArray(list) ? list.length : 0) &&
+        state.cachedSnap.tagsRef === tags &&
+        state.cachedSnap.tagsLen === (Array.isArray(tags) ? tags.length : 0)
+    ) {
+        return state.cachedSnap;
+    }
+    return buildShelfSnapshot(ctx);
+}
+
 function getRandomRank(avatar) {
     const key = String(avatar ?? '');
     if (!state.randomRanks.has(key)) {
@@ -240,42 +418,67 @@ function getRandomRank(avatar) {
     return state.randomRanks.get(key);
 }
 
-function getVisibleRows() {
-    const ctx = getCtx();
-    const list = getCharacters();
+function rowHasAllTags(rowTags, selectedNames) {
+    if (rowTags.length < selectedNames.length) return false;
+    for (let i = 0; i < selectedNames.length; i++) {
+        const target = selectedNames[i];
+        let found = false;
+        for (let j = 0; j < rowTags.length; j++) {
+            if (rowTags[j].name === target) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+function rowHasAnyTag(rowTags, selectedNames) {
+    for (let i = 0; i < selectedNames.length; i++) {
+        const target = selectedNames[i];
+        for (let j = 0; j < rowTags.length; j++) {
+            if (rowTags[j].name === target) return true;
+        }
+    }
+    return false;
+}
+
+function getVisibleRows(snap = getShelfSnap()) {
     const q = state.query.trim().toLowerCase();
+    const hasTagFilter = state.selectedFilterTags.size > 0;
+    const selectedTagNames = hasTagFilter ? [...state.selectedFilterTags] : null;
+    const isOrMode = state.tagFilterMode === 'or';
+    const onlyFav = state.onlyFav;
+    const onlyRecent = state.filter === 'recent';
+
+    const items = snap.items;
     const rows = [];
 
-    for (let idx = 0; idx < list.length; idx++) {
-        const ch = list[idx];
-        if (!ch) continue;
-        const tags = getCharacterTags(ch, ctx);
-
-        if (state.onlyFav && !isFav(ch)) continue;
-        if (state.filter === 'recent' && !(Number(ch.date_last_chat) > 0)) continue;
-        if (state.selectedFilterTags.size > 0) {
-            const tagNameSet = new Set(tags.map(t => t.name));
-            const selected = [...state.selectedFilterTags];
-            const matched =
-                state.tagFilterMode === 'or'
-                    ? selected.some(name => tagNameSet.has(name))
-                    : selected.every(name => tagNameSet.has(name));
+    for (let i = 0; i < items.length; i++) {
+        const row = items[i];
+        if (onlyFav && !row.fav) continue;
+        if (onlyRecent && !(row.lastChatTs > 0)) continue;
+        if (selectedTagNames) {
+            if (row.tags.length === 0) continue;
+            const matched = isOrMode
+                ? rowHasAnyTag(row.tags, selectedTagNames)
+                : rowHasAllTags(row.tags, selectedTagNames);
             if (!matched) continue;
         }
-        if (!matchesQuery(ch, q, tags)) continue;
-
-        rows.push({ ch, idx, tags, stats: getCharStats(ch.avatar) });
+        if (q && !row.searchHaystack.includes(q)) continue;
+        rows.push(row);
     }
 
-    const byNameAsc = (a, b) => String(a.ch.name ?? '').localeCompare(String(b.ch.name ?? ''), 'zh');
-    const byNameDesc = (a, b) => byNameAsc(b, a);
-    const byRecent = (a, b) => (Number(b.ch.date_last_chat) || 0) - (Number(a.ch.date_last_chat) || 0);
-    const byNewest = (a, b) => parseCreateTs(b.ch) - parseCreateTs(a.ch);
-    const byOldest = (a, b) => parseCreateTs(a.ch) - parseCreateTs(b.ch);
-    const byMostChats = (a, b) => (Number(b.ch.chat_size) || 0) - (Number(a.ch.chat_size) || 0);
-    const byLeastChats = (a, b) => (Number(a.ch.chat_size) || 0) - (Number(b.ch.chat_size) || 0);
-    const byMostTokens = (a, b) => (Number(b.ch.data_size) || 0) - (Number(a.ch.data_size) || 0);
-    const byLeastTokens = (a, b) => (Number(a.ch.data_size) || 0) - (Number(b.ch.data_size) || 0);
+    const byNameAsc = (a, b) => zhCollator.compare(a.nameStr, b.nameStr);
+    const byNameDesc = (a, b) => zhCollator.compare(b.nameStr, a.nameStr);
+    const byRecent = (a, b) => b.lastChatTs - a.lastChatTs;
+    const byNewest = (a, b) => b.createTs - a.createTs;
+    const byOldest = (a, b) => a.createTs - b.createTs;
+    const byMostChats = (a, b) => b.chatSize - a.chatSize;
+    const byLeastChats = (a, b) => a.chatSize - b.chatSize;
+    const byMostTokens = (a, b) => b.dataSize - a.dataSize;
+    const byLeastTokens = (a, b) => a.dataSize - b.dataSize;
     const byPlay = (a, b) => (b.stats?.playSeconds || 0) - (a.stats?.playSeconds || 0);
     const byWords = (a, b) => (b.stats?.totalChars || 0) - (a.stats?.totalChars || 0);
 
@@ -295,7 +498,7 @@ function getVisibleRows() {
             rows.sort((a, b) => byOldest(a, b) || byNameAsc(a, b));
             break;
         case 'fav':
-            rows.sort((a, b) => Number(isFav(b.ch)) - Number(isFav(a.ch)) || byRecent(a, b) || byNameAsc(a, b));
+            rows.sort((a, b) => Number(b.fav) - Number(a.fav) || byRecent(a, b) || byNameAsc(a, b));
             break;
         case 'most_chats':
             rows.sort((a, b) => byMostChats(a, b) || byNameAsc(a, b));
@@ -310,7 +513,7 @@ function getVisibleRows() {
             rows.sort((a, b) => byLeastTokens(a, b) || byNameAsc(a, b));
             break;
         case 'random':
-            rows.sort((a, b) => getRandomRank(a.ch.avatar) - getRandomRank(b.ch.avatar));
+            rows.sort((a, b) => getRandomRank(a.avatar) - getRandomRank(b.avatar));
             break;
         case 'play':
             rows.sort((a, b) => byPlay(a, b) || byRecent(a, b) || byNameAsc(a, b));
@@ -375,17 +578,12 @@ function renderTopbar() {
 /* 左侧书架分组列                                                      */
 /* ------------------------------------------------------------------ */
 
-function getSelectedCharacters() {
-    const list = getCharacters();
-    const validAvatars = new Set();
+function getSelectedCharacters(snap = getShelfSnap()) {
     const out = [];
-    for (const ch of list) {
-        if (!ch?.avatar) continue;
-        validAvatars.add(ch.avatar);
-        if (state.selectedCharAvatars.has(ch.avatar)) out.push(ch);
-    }
     for (const av of [...state.selectedCharAvatars]) {
-        if (!validAvatars.has(av)) state.selectedCharAvatars.delete(av);
+        const row = snap.byAvatar.get(av);
+        if (row?.ch) out.push(row.ch);
+        else state.selectedCharAvatars.delete(av);
     }
     return out;
 }
@@ -405,15 +603,14 @@ function getSelectedTagObjects() {
     return out;
 }
 
-function renderSidebar() {
+function renderSidebar(snap = getShelfSnap()) {
     const els = state.els;
     if (!els) return;
 
-    const ctx = getCtx();
-    const list = getCharacters();
-    const favCount = list.filter(isFav).length;
-    const recentCount = list.filter(ch => Number(ch?.date_last_chat) > 0).length;
-    const tagList = collectShelfTags(list, ctx);
+    const totalCount = snap.totalCount;
+    const favCount = snap.favCount;
+    const recentCount = snap.recentCount;
+    const tagList = snap.tagList;
     getSelectedTagObjects(); // 清理已失效标签 ID
 
     els.shelf.classList.toggle('is-tag-selecting', state.tagSelectMode);
@@ -428,7 +625,7 @@ function renderSidebar() {
         <div class="st-col-group">
             <button type="button" class="st-shelf-item${isAllActive ? ' is-active' : ''}" data-filter="all">
                 <span class="st-shelf-item-name">角色卡</span>
-                <span class="st-shelf-item-count">${list.length}</span>
+                <span class="st-shelf-item-count">${totalCount}</span>
             </button>
             <button type="button" class="st-shelf-item${state.onlyFav ? ' is-active' : ''}" data-filter="fav" data-drop-fav="1" title="点击切换仅看收藏，可与下方标签自由并选">
                 <i class="fa-solid fa-star st-shelf-item-ico is-star"></i>
@@ -492,7 +689,7 @@ function renderSidebar() {
 
     if (els.mobChips) {
         const chips = [
-            `<button type="button" class="st-mchip${isAllActive ? ' is-active' : ''}" data-filter="all">全部 (${list.length})</button>`,
+            `<button type="button" class="st-mchip${isAllActive ? ' is-active' : ''}" data-filter="all">全部 (${totalCount})</button>`,
             `<button type="button" class="st-mchip${state.onlyFav ? ' is-active' : ''}" data-filter="fav"><i class="fa-solid fa-star"></i> 收藏 (${favCount})</button>`,
             `<button type="button" class="st-mchip${state.filter === 'recent' ? ' is-active' : ''}" data-filter="recent">最近 (${recentCount})</button>`,
             ...tagList.slice(0, 12).map(
@@ -508,7 +705,7 @@ function renderSidebar() {
     renderTagBatchBar(tagList);
 }
 
-function renderTagBatchBar(tagList = collectShelfTags(getCharacters(), getCtx())) {
+function renderTagBatchBar(tagList = getShelfSnap().tagList) {
     const bar = state.els?.tagBatchBar;
     if (!bar) return;
 
@@ -577,7 +774,291 @@ function renderTagBatchBar(tagList = collectShelfTags(getCharacters(), getCtx())
 /* 主区渲染：重做后的封面墙 / 详情网格 / 列表                            */
 /* ------------------------------------------------------------------ */
 
-function coverCardHtml({ ch, idx, tags, stats }, lastAvatar, prefs) {
+const vgrid = {
+    active: false,
+    renderSeq: 0,
+    lastRenderedSeq: -1,
+    lastStartIdx: 0,
+    lastEndIdx: 0,
+    rows: [],
+    totalRows: 0,
+    cols: 1,
+    rowStride: 0,
+    basePadTop: 0,
+    basePadBot: 0,
+    view: 'cover',
+    lastAvatar: '',
+    hasWorldSlot: false,
+    prefsSnap: null,
+    layoutKey: '',
+    strideCache: new Map(),
+    baseStyleCache: new Map(),
+    fastScrollIdleTimer: 0,
+    scrollRafId: 0,
+    lastScrollTop: 0,
+    lastScrollAt: 0,
+    isFastScrolling: false,
+    resizeObs: null,
+    tpl: null,
+};
+
+function clearVirtualGridInlineStyles() {
+    const grid = state.els?.grid;
+    if (!grid) return;
+    grid.style.paddingTop = '';
+    grid.style.paddingBottom = '';
+}
+
+function flushDeferredShelfImages() {
+    vgrid.fastScrollIdleTimer = 0;
+    vgrid.isFastScrolling = false;
+    const grid = state.els?.grid;
+    if (!grid) return;
+    const imgs = grid.querySelectorAll('img.st-book-img[data-src]');
+    for (let i = 0; i < imgs.length; i++) {
+        const img = imgs[i];
+        const src = img.dataset.src;
+        if (src) {
+            img.src = src;
+            img.removeAttribute('data-src');
+        }
+    }
+}
+
+function buildSliceHtml(rows, startIdx, endIdx, lastAvatar, prefs, { deferImg = false, hasWorldSlot = false } = {}) {
+    let html = '';
+    if (prefs.view === 'list') {
+        for (let i = startIdx; i < endIdx; i++) {
+            html += listRowHtml(rows[i], lastAvatar, { deferImg });
+        }
+    } else if (prefs.view === 'grid') {
+        for (let i = startIdx; i < endIdx; i++) {
+            html += detailCardHtml(rows[i], lastAvatar, { deferImg });
+        }
+    } else {
+        for (let i = startIdx; i < endIdx; i++) {
+            html += coverCardHtml(rows[i], lastAvatar, prefs, { deferImg, hasWorldSlot });
+        }
+    }
+    return html;
+}
+
+function parseFragmentFromHtml(html) {
+    if (!vgrid.tpl) vgrid.tpl = document.createElement('template');
+    vgrid.tpl.innerHTML = html;
+    return vgrid.tpl.content;
+}
+
+function readGridBaseStyles(grid, view) {
+    const isMob = window.innerWidth <= 768 ? 1 : 0;
+    const styleKey = `${view}|${isMob}`;
+    if (vgrid.baseStyleCache.has(styleKey)) {
+        return vgrid.baseStyleCache.get(styleKey);
+    }
+    const prevTop = grid.style.paddingTop;
+    const prevBot = grid.style.paddingBottom;
+    grid.style.paddingTop = '';
+    grid.style.paddingBottom = '';
+    const cs = getComputedStyle(grid);
+    const metrics = {
+        basePadTop: Number.parseFloat(cs.paddingTop) || 0,
+        basePadBot: Number.parseFloat(cs.paddingBottom) || 0,
+        padLeft: Number.parseFloat(cs.paddingLeft) || 0,
+        padRight: Number.parseFloat(cs.paddingRight) || 0,
+        rowGap: Number.parseFloat(cs.rowGap) || 0,
+        colGap: Number.parseFloat(cs.columnGap) || 0,
+    };
+    grid.style.paddingTop = prevTop;
+    grid.style.paddingBottom = prevBot;
+    vgrid.baseStyleCache.set(styleKey, metrics);
+    return metrics;
+}
+
+function computeVirtualGeometry(view, prefs, rows, hasWorldSlot) {
+    const els = state.els;
+    const grid = els.grid;
+    const scrollEl = els.mainScroll;
+    const style = readGridBaseStyles(grid, view);
+    const isMob = window.innerWidth <= 768;
+
+    const rawGridW = grid.clientWidth || scrollEl.clientWidth || Math.max(320, window.innerWidth - (isMob ? 0 : 280));
+    const innerW = Math.max(160, rawGridW - style.padLeft - style.padRight);
+    const viewportH = Math.max(240, scrollEl.clientHeight || window.innerHeight || 640);
+
+    let cols = 1;
+    let colW = innerW;
+    if (view === 'grid') {
+        cols = isMob ? 1 : Math.max(1, Math.floor((innerW + style.colGap) / (300 + style.colGap)));
+        colW = (innerW - style.colGap * (cols - 1)) / cols;
+    } else if (view === 'cover') {
+        const minCardW = Math.max(64, getEffectiveCardWidth(prefs));
+        cols = Math.max(1, Math.floor((innerW + style.colGap) / (minCardW + style.colGap)));
+        colW = (innerW - style.colGap * (cols - 1)) / cols;
+    } else {
+        colW = Math.min(1020, innerW);
+    }
+
+    const totalRows = Math.ceil(rows.length / cols);
+    const layoutKey = `${view}|${isMob ? 'm' : 'd'}|${cols}|${Math.round(colW * 2)}|${hasWorldSlot ? 1 : 0}|${prefs.showTime ? 1 : 0}|${prefs.showBadge ? 1 : 0}`;
+    const cachedStride = vgrid.strideCache.get(layoutKey);
+
+    let estStride = cachedStride || 0;
+    if (!estStride) {
+        if (view === 'list') estStride = 78 + style.rowGap;
+        else if (view === 'grid') estStride = 118 + style.rowGap;
+        else estStride = Math.round((colW * 7) / 5) + 7 + 20 + (hasWorldSlot ? 26 : 0) + style.rowGap;
+    }
+
+    return {
+        ...style,
+        viewportH,
+        cols,
+        colW,
+        totalRows,
+        layoutKey,
+        rowStride: Math.max(40, estStride),
+        hasMeasuredStride: Boolean(cachedStride),
+    };
+}
+
+function measureDomRowStride(grid, cols, rowGap) {
+    const children = grid.children;
+    if (!children || children.length === 0) return 0;
+    if (children.length > cols) {
+        const delta = children[cols].offsetTop - children[0].offsetTop;
+        if (Number.isFinite(delta) && delta > 20) return delta;
+    }
+    const rect = children[0].getBoundingClientRect();
+    if (Number.isFinite(rect.height) && rect.height > 20) {
+        return rect.height + rowGap;
+    }
+    return 0;
+}
+
+function renderVirtualWindow({ forceFull = false } = {}) {
+    if (!vgrid.active || !state.els) return;
+    const { grid, mainScroll } = state.els;
+    const rows = vgrid.rows;
+    if (rows.length === 0) return;
+
+    const prefs = vgrid.prefsSnap || getPrefs();
+    const geom = computeVirtualGeometry(prefs.view, prefs, rows, vgrid.hasWorldSlot);
+
+    const prevCols = vgrid.cols;
+    const layoutChanged = geom.layoutKey !== vgrid.layoutKey;
+    if (layoutChanged && !forceFull && vgrid.lastRenderedSeq === vgrid.renderSeq && prevCols !== geom.cols && mainScroll.scrollTop > 0) {
+        const anchorItem = Math.min(rows.length - 1, vgrid.lastStartIdx + prevCols);
+        const targetRow = Math.floor(anchorItem / geom.cols);
+        mainScroll.scrollTop = geom.basePadTop + targetRow * geom.rowStride;
+    }
+
+    vgrid.cols = geom.cols;
+    vgrid.totalRows = geom.totalRows;
+    vgrid.basePadTop = geom.basePadTop;
+    vgrid.basePadBot = geom.basePadBot;
+    vgrid.rowStride = geom.rowStride;
+    vgrid.layoutKey = geom.layoutKey;
+
+    const scrollTop = mainScroll.scrollTop;
+    const relTop = Math.max(0, scrollTop - geom.basePadTop);
+    const firstVisRow = Math.floor(relTop / geom.rowStride);
+    const visRowCount = Math.max(1, Math.ceil(geom.viewportH / geom.rowStride));
+
+    const startRow = Math.max(0, Math.min(geom.totalRows - 1, firstVisRow - VIRTUAL_OVERSCAN_ROWS));
+    const endRow = Math.max(startRow + 1, Math.min(geom.totalRows, firstVisRow + visRowCount + VIRTUAL_OVERSCAN_ROWS));
+
+    const newStartIdx = startRow * geom.cols;
+    const newEndIdx = Math.min(rows.length, endRow * geom.cols);
+
+    const canIncremental =
+        !forceFull &&
+        !layoutChanged &&
+        vgrid.lastRenderedSeq === vgrid.renderSeq &&
+        newStartIdx < vgrid.lastEndIdx &&
+        newEndIdx > vgrid.lastStartIdx;
+
+    if (canIncremental && newStartIdx === vgrid.lastStartIdx && newEndIdx === vgrid.lastEndIdx) {
+        return;
+    }
+
+    const padTopPx = geom.basePadTop + startRow * geom.rowStride;
+    const padBotPx = geom.basePadBot + Math.max(0, geom.totalRows - endRow) * geom.rowStride;
+
+    if (canIncremental) {
+        const oldStart = vgrid.lastStartIdx;
+        const oldEnd = vgrid.lastEndIdx;
+        const overlapStart = Math.max(oldStart, newStartIdx);
+        const overlapEnd = Math.min(oldEnd, newEndIdx);
+
+        for (let i = oldStart; i < overlapStart; i++) {
+            grid.firstElementChild?.remove();
+        }
+        for (let i = overlapEnd; i < oldEnd; i++) {
+            grid.lastElementChild?.remove();
+        }
+        if (newStartIdx < overlapStart) {
+            const topHtml = buildSliceHtml(rows, newStartIdx, overlapStart, vgrid.lastAvatar, prefs, {
+                deferImg: vgrid.isFastScrolling,
+                hasWorldSlot: vgrid.hasWorldSlot,
+            });
+            grid.prepend(parseFragmentFromHtml(topHtml));
+        }
+        if (overlapEnd < newEndIdx) {
+            const botHtml = buildSliceHtml(rows, overlapEnd, newEndIdx, vgrid.lastAvatar, prefs, {
+                deferImg: vgrid.isFastScrolling,
+                hasWorldSlot: vgrid.hasWorldSlot,
+            });
+            grid.append(parseFragmentFromHtml(botHtml));
+        }
+    } else {
+        grid.innerHTML = buildSliceHtml(rows, newStartIdx, newEndIdx, vgrid.lastAvatar, prefs, {
+            deferImg: vgrid.isFastScrolling,
+            hasWorldSlot: vgrid.hasWorldSlot,
+        });
+    }
+
+    grid.style.paddingTop = `${padTopPx}px`;
+    grid.style.paddingBottom = `${padBotPx}px`;
+    vgrid.lastRenderedSeq = vgrid.renderSeq;
+    vgrid.lastStartIdx = newStartIdx;
+    vgrid.lastEndIdx = newEndIdx;
+
+    // 首次渲染该视口/列宽布局时，立即用真实 DOM 校准行高与底部补偿
+    if (!geom.hasMeasuredStride && grid.children.length > 0) {
+        const measured = measureDomRowStride(grid, geom.cols, geom.rowGap);
+        if (measured > 20) {
+            vgrid.strideCache.set(geom.layoutKey, measured);
+            vgrid.rowStride = measured;
+            if (Math.abs(measured - geom.rowStride) >= 0.5) {
+                grid.style.paddingTop = `${geom.basePadTop + startRow * measured}px`;
+                grid.style.paddingBottom = `${geom.basePadBot + Math.max(0, geom.totalRows - endRow) * measured}px`;
+            }
+        }
+    }
+}
+
+function handleMainScroll() {
+    if (!vgrid.active || !state.els?.mainScroll) return;
+    const now = performance.now();
+    const st = state.els.mainScroll.scrollTop;
+    const dt = Math.max(1, now - vgrid.lastScrollAt);
+    const velocity = dt < 250 ? (Math.abs(st - vgrid.lastScrollTop) / dt) * 1000 : 0;
+    vgrid.lastScrollTop = st;
+    vgrid.lastScrollAt = now;
+
+    if (velocity > FAST_SCROLL_VELOCITY_PX) {
+        vgrid.isFastScrolling = true;
+        window.clearTimeout(vgrid.fastScrollIdleTimer);
+        vgrid.fastScrollIdleTimer = window.setTimeout(flushDeferredShelfImages, FAST_SCROLL_SETTLE_MS);
+    } else if (vgrid.isFastScrolling) {
+        window.clearTimeout(vgrid.fastScrollIdleTimer);
+        vgrid.fastScrollIdleTimer = window.setTimeout(flushDeferredShelfImages, 60);
+    }
+
+    renderVirtualWindow({ forceFull: false });
+}
+
+function coverCardHtml({ ch, idx, tags, stats }, lastAvatar, prefs, { deferImg = false, hasWorldSlot = false } = {}) {
     const name = ch.name ?? '未命名';
     const fav = isFav(ch);
     const recent = relTime(ch.date_last_chat) || '未开始';
@@ -612,7 +1093,11 @@ function coverCardHtml({ ch, idx, tags, stats }, lastAvatar, prefs) {
             <div class="st-book" role="button" tabindex="0" data-act="card" title="${esc(name)}">
                 <span class="st-sel-chk st-card-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
                 <span class="st-book-fallback">${esc(String(name).slice(0, 1))}</span>
-                <img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">
+                ${
+                    deferImg
+                        ? `<img class="st-book-img" data-src="${esc(coverUrl(ch))}" alt="" decoding="async" draggable="false">`
+                        : `<img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">`
+                }
                 <span class="st-book-scrim" aria-hidden="true"></span>
                 ${fav ? '<span class="st-book-fav" title="已收藏"><i class="fa-solid fa-star"></i></span>' : ''}
                 <div class="st-book-quick">
@@ -640,13 +1125,15 @@ function coverCardHtml({ ch, idx, tags, stats }, lastAvatar, prefs) {
                                <i class="fa-solid fa-book-atlas"></i>
                                <span>${esc(world)}</span>
                            </button>`
-                        : ''
+                        : hasWorldSlot
+                          ? `<span class="st-bf-world is-placeholder" aria-hidden="true"><i class="fa-solid fa-book-atlas"></i><span>&nbsp;</span></span>`
+                          : ''
                 }
             </div>
         </article>`;
 }
 
-function detailCardHtml({ ch, idx, tags, stats }, lastAvatar) {
+function detailCardHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false } = {}) {
     const name = ch.name ?? '未命名';
     const creator = ch?.data?.creator ?? ch?.creator ?? '';
     const world = ch?.data?.extensions?.world ?? '';
@@ -666,7 +1153,12 @@ function detailCardHtml({ ch, idx, tags, stats }, lastAvatar) {
         <div class="st-gcard${ch.avatar === lastAvatar ? ' is-current' : ''}${selected ? ' is-selected' : ''}" role="button" tabindex="0" data-idx="${idx}" data-avatar="${esc(ch.avatar ?? '')}" data-act="card" draggable="true">
             <span class="st-sel-chk st-gcard-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
             <span class="st-gcard-thumb">
-                <img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">
+                <span class="st-book-fallback is-mini">${esc(String(name).slice(0, 1))}</span>
+                ${
+                    deferImg
+                        ? `<img class="st-book-img" data-src="${esc(coverUrl(ch))}" alt="" decoding="async" draggable="false">`
+                        : `<img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">`
+                }
             </span>
             <span class="st-gcard-body">
                 <span class="st-gcard-head">
@@ -689,7 +1181,7 @@ function detailCardHtml({ ch, idx, tags, stats }, lastAvatar) {
         </div>`;
 }
 
-function listRowHtml({ ch, idx, tags, stats }, lastAvatar) {
+function listRowHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false } = {}) {
     const name = ch.name ?? '未命名';
     const creator = ch?.data?.creator ?? ch?.creator ?? '';
     const world = ch?.data?.extensions?.world ?? '';
@@ -708,7 +1200,12 @@ function listRowHtml({ ch, idx, tags, stats }, lastAvatar) {
         <div class="st-row${ch.avatar === lastAvatar ? ' is-current' : ''}${selected ? ' is-selected' : ''}" data-idx="${idx}" data-avatar="${esc(ch.avatar ?? '')}" data-act="card" draggable="true">
             <span class="st-sel-chk st-row-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
             <span class="st-row-cover">
-                <img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">
+                <span class="st-book-fallback is-mini">${esc(String(name).slice(0, 1))}</span>
+                ${
+                    deferImg
+                        ? `<img class="st-book-img" data-src="${esc(coverUrl(ch))}" alt="" decoding="async" draggable="false">`
+                        : `<img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">`
+                }
             </span>
             <span class="st-row-main">
                 <span class="st-row-title">
@@ -790,13 +1287,16 @@ function renderActiveTagsBar() {
         <button type="button" class="st-atag-clear" data-atag-clear="1">清空筛选</button>`;
 }
 
-function renderMain() {
+function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
     const els = state.els;
     if (!els) return;
 
     const prefs = getPrefs();
-    const rows = getVisibleRows();
-    const total = getCharacters().length;
+    const rows = getVisibleRows(snap);
+    state.lastVisibleRows = rows;
+    state.lastVisibleAvatars = rows.map(r => r.avatar).filter(Boolean);
+    state.hasVisibleWorldSlot = rows.some(r => r.hasWorld);
+    const total = snap.totalCount;
     const lastAvatar = findResumeTarget()?.ch?.avatar ?? '';
 
     const activeTagNames = [...state.selectedFilterTags];
@@ -821,10 +1321,19 @@ function renderMain() {
     renderActiveTagsBar();
 
     els.grid.dataset.view = prefs.view;
+    els.grid.classList.toggle('has-world-slot', state.hasVisibleWorldSlot);
     els.grid.style.setProperty('--st-card-w', `${getEffectiveCardWidth(prefs)}px`);
     syncWidthPopoverUI();
 
+    if (resetScroll && els.mainScroll) {
+        els.mainScroll.scrollTop = 0;
+    }
+
     if (rows.length === 0) {
+        vgrid.active = false;
+        vgrid.rows = [];
+        vgrid.renderSeq += 1;
+        clearVirtualGridInlineStyles();
         const emptyTitle = total === 0 ? '还没有角色卡' : '没有找到匹配的角色卡';
         const emptyDesc =
             total === 0
@@ -836,12 +1345,27 @@ function renderMain() {
                 <div class="st-empty-title">${emptyTitle}</div>
                 <div class="st-empty-desc">${emptyDesc}</div>
             </div>`;
-    } else if (prefs.view === 'list') {
-        els.grid.innerHTML = rows.map(row => listRowHtml(row, lastAvatar)).join('');
-    } else if (prefs.view === 'grid') {
-        els.grid.innerHTML = rows.map(row => detailCardHtml(row, lastAvatar)).join('');
+    } else if (rows.length <= VIRTUAL_THRESHOLD) {
+        vgrid.active = false;
+        vgrid.rows = rows;
+        vgrid.renderSeq += 1;
+        clearVirtualGridInlineStyles();
+        els.grid.innerHTML = buildSliceHtml(rows, 0, rows.length, lastAvatar, prefs, {
+            deferImg: false,
+            hasWorldSlot: state.hasVisibleWorldSlot,
+        });
     } else {
-        els.grid.innerHTML = rows.map(row => coverCardHtml(row, lastAvatar, prefs)).join('');
+        vgrid.active = true;
+        vgrid.rows = rows;
+        vgrid.view = prefs.view;
+        vgrid.lastAvatar = lastAvatar;
+        vgrid.hasWorldSlot = state.hasVisibleWorldSlot;
+        vgrid.prefsSnap = { ...prefs };
+        vgrid.renderSeq += 1;
+        vgrid.isFastScrolling = false;
+        window.clearTimeout(vgrid.fastScrollIdleTimer);
+        vgrid.fastScrollIdleTimer = 0;
+        renderVirtualWindow({ forceFull: true });
     }
 
     for (const btn of els.viewBtns) {
@@ -862,10 +1386,10 @@ function renderMain() {
             : `<i class="fa-regular fa-square-check"></i><span>多选</span>`;
     }
 
-    renderCharBatchBar(rows);
+    renderCharBatchBar(rows, snap);
 }
 
-function renderCharDragTrashDock() {
+function renderCharDragTrashDock(snap = getShelfSnap()) {
     const dock = state.els?.dragTrashDock;
     if (!dock) return;
     const count = state.draggingCharAvatars.length;
@@ -876,7 +1400,7 @@ function renderCharDragTrashDock() {
     }
     let label = `松手删除已拖动的 ${count} 张角色卡（支持二次确认）`;
     if (count === 1) {
-        const ch = getCharacters().find(c => c?.avatar === state.draggingCharAvatars[0]);
+        const ch = snap.byAvatar.get(state.draggingCharAvatars[0])?.ch;
         label = ch?.name ? `松手删除「${ch.name}」（支持二次确认）` : '松手删除此角色卡（支持二次确认）';
     }
     dock.innerHTML = `
@@ -884,8 +1408,8 @@ function renderCharDragTrashDock() {
         <span class="st-trash-dock-txt">${esc(label)}</span>`;
 }
 
-function renderCharBatchBar(visibleRows = getVisibleRows()) {
-    renderCharDragTrashDock();
+function renderCharBatchBar(visibleRows = state.lastVisibleRows, snap = getShelfSnap()) {
+    renderCharDragTrashDock(snap);
 
     const bar = state.els?.charBatchBar;
     if (!bar) return;
@@ -894,9 +1418,12 @@ function renderCharBatchBar(visibleRows = getVisibleRows()) {
     bar.hidden = !show;
     if (!show) return;
 
-    const selectedChars = getSelectedCharacters();
+    const selectedChars = getSelectedCharacters(snap);
     const selCount = selectedChars.length;
-    const visibleAvatars = visibleRows.map(r => r.ch?.avatar).filter(Boolean);
+    const visibleAvatars =
+        visibleRows === state.lastVisibleRows && state.lastVisibleAvatars.length === visibleRows.length
+            ? state.lastVisibleAvatars
+            : visibleRows.map(r => r.ch?.avatar).filter(Boolean);
     const allVisibleSelected =
         visibleAvatars.length > 0 && visibleAvatars.every(av => state.selectedCharAvatars.has(av));
     const allFav = selCount > 0 && selectedChars.every(isFav);
@@ -937,11 +1464,15 @@ function renderCharBatchBar(visibleRows = getVisibleRows()) {
 
 function render() {
     if (!state.els) return;
+    applyBenchDiversifyIfEnabled(getCtx());
+    invalidateShelfSnap();
+    const snap = getShelfSnap();
     const scrollTop = state.els.mainScroll.scrollTop;
     renderTopbar();
-    renderSidebar();
-    renderMain();
+    renderSidebar(snap);
+    renderMain(snap);
     state.els.mainScroll.scrollTop = scrollTop;
+    if (vgrid.active) renderVirtualWindow({ forceFull: false });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1256,7 +1787,7 @@ function toggleCharSelect(avatar, { shiftKey = false } = {}) {
     if (!state.charSelectMode) state.charSelectMode = true;
 
     if (shiftKey && state.lastSelectedCharAvatar && state.lastSelectedCharAvatar !== avatar) {
-        const rows = getVisibleRows();
+        const rows = state.lastVisibleRows.length > 0 ? state.lastVisibleRows : getVisibleRows();
         const a = rows.findIndex(r => r.ch?.avatar === state.lastSelectedCharAvatar);
         const b = rows.findIndex(r => r.ch?.avatar === avatar);
         if (a >= 0 && b >= 0) {
@@ -1307,7 +1838,7 @@ function toggleTagSelect(tagId, { shiftKey = false } = {}) {
     if (!state.tagSelectMode) state.tagSelectMode = true;
 
     if (shiftKey && state.lastSelectedTagId && state.lastSelectedTagId !== tagId) {
-        const tagList = collectShelfTags(getCharacters(), getCtx());
+        const tagList = getShelfSnap().tagList;
         const a = tagList.findIndex(t => t.id === state.lastSelectedTagId);
         const b = tagList.findIndex(t => t.id === tagId);
         if (a >= 0 && b >= 0) {
@@ -1415,33 +1946,26 @@ async function batchAttachTagsToCharacters(tagObjs, chars) {
     const validChars = (chars ?? []).filter(c => c?.avatar);
     if (!ctx || validTags.length === 0 || validChars.length === 0) return;
 
-    let tagsMod = null;
-    try {
-        tagsMod = await import('/scripts/tags.js');
-    } catch {
-        tagsMod = null;
-    }
-
     ctx.tagMap = ctx.tagMap || {};
     let addedPairs = 0;
     let touchedChars = 0;
 
-    for (const ch of validChars) {
-        let cur = Array.isArray(ctx.tagMap[ch.avatar]) ? ctx.tagMap[ch.avatar] : [];
-        let charChanged = false;
-        for (const tagObj of validTags) {
-            if (cur.includes(tagObj.id)) continue;
-            if (typeof tagsMod?.addTagsToEntity === 'function') {
-                tagsMod.addTagsToEntity(tagObj, ch.avatar);
-                cur = Array.isArray(ctx.tagMap[ch.avatar]) ? ctx.tagMap[ch.avatar] : [...cur, tagObj.id];
-            } else {
-                cur = [...cur, tagObj.id];
-                ctx.tagMap[ch.avatar] = cur;
-            }
+    for (let i = 0; i < validChars.length; i++) {
+        const av = validChars[i].avatar;
+        let cur = Array.isArray(ctx.tagMap[av]) ? ctx.tagMap[av] : [];
+        let next = null;
+        for (let j = 0; j < validTags.length; j++) {
+            const tid = validTags[j].id;
+            const target = next ?? cur;
+            if (target.includes(tid)) continue;
+            if (!next) next = [...cur];
+            next.push(tid);
             addedPairs += 1;
-            charChanged = true;
         }
-        if (charChanged) touchedChars += 1;
+        if (next) {
+            ctx.tagMap[av] = next;
+            touchedChars += 1;
+        }
     }
 
     if (addedPairs === 0) {
@@ -1505,25 +2029,32 @@ async function batchSetFavoriteCharacters(chars, favValue = true) {
         ? ctx.getRequestHeaders()
         : { 'Content-Type': 'application/json' };
 
-    for (const ch of todo) {
-        try {
-            const res = await fetch('/api/characters/merge-attributes', {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({
-                    avatar: ch.avatar,
-                    fav: Boolean(favValue),
-                    data: { extensions: { fav: Boolean(favValue) } },
-                }),
-            });
-            if (!res.ok) continue;
-            ch.fav = Boolean(favValue);
-            if (ch.data?.extensions) ch.data.extensions.fav = Boolean(favValue);
-            okCount += 1;
-        } catch {
-            /* 忽略单项失败 */
-        }
-    }
+    let cursor = 0;
+    const workers = Math.min(4, todo.length);
+    await Promise.all(
+        Array.from({ length: workers }, async () => {
+            while (cursor < todo.length) {
+                const ch = todo[cursor++];
+                try {
+                    const res = await fetch('/api/characters/merge-attributes', {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify({
+                            avatar: ch.avatar,
+                            fav: Boolean(favValue),
+                            data: { extensions: { fav: Boolean(favValue) } },
+                        }),
+                    });
+                    if (!res.ok) continue;
+                    ch.fav = Boolean(favValue);
+                    if (ch.data?.extensions) ch.data.extensions.fav = Boolean(favValue);
+                    okCount += 1;
+                } catch {
+                    /* 忽略单项失败 */
+                }
+            }
+        }),
+    );
 
     if (okCount > 0) {
         toast(
@@ -1731,10 +2262,24 @@ function renderBatchTagModal() {
     if (!root || !state.batchTagOpen) return;
 
     const ctx = getCtx();
-    const chars = getSelectedCharacters();
-    const allTags = collectShelfTags(getCharacters(), ctx);
+    const snap = getShelfSnap();
+    const chars = getSelectedCharacters(snap);
+    const allTags = snap.tagList;
     const q = state.batchTagQuery.trim().toLowerCase();
     const filtered = q ? allTags.filter(t => t.name.toLowerCase().includes(q)) : allTags;
+
+    const tagHitCounts = new Map();
+    const tagMap = ctx?.tagMap;
+    if (tagMap && typeof tagMap === 'object') {
+        for (let i = 0; i < chars.length; i++) {
+            const mapped = tagMap[chars[i].avatar];
+            if (!Array.isArray(mapped)) continue;
+            for (let j = 0; j < mapped.length; j++) {
+                const tid = mapped[j];
+                tagHitCounts.set(tid, (tagHitCounts.get(tid) ?? 0) + 1);
+            }
+        }
+    }
 
     const sub = root.querySelector('.st-bt-sub');
     if (sub) sub.textContent = `已选 ${chars.length} 张角色卡`;
@@ -1758,17 +2303,18 @@ function renderBatchTagModal() {
 
     listEl.innerHTML = filtered
         .map(tag => {
-            const cov = computeTagCoverage(tag.id, chars, ctx);
+            const cnt = tagHitCounts.get(tag.id) ?? 0;
+            const covState = cnt === 0 ? 'none' : cnt === chars.length ? 'all' : 'partial';
             const change = state.batchTagChanges.get(tag.id) || null;
-            const effective = change === 'add' ? 'all' : change === 'remove' ? 'none' : cov.state;
+            const effective = change === 'add' ? 'all' : change === 'remove' ? 'none' : covState;
             const badge =
                 change === 'add'
                     ? `<span class="st-bt-diff is-add">+ 批量添加</span>`
                     : change === 'remove'
                       ? `<span class="st-bt-diff is-rm">- 批量移除</span>`
-                      : cov.state === 'partial'
-                        ? `<span class="st-bt-diff is-mix">${cov.count}/${chars.length} 已有</span>`
-                        : cov.state === 'all'
+                      : covState === 'partial'
+                        ? `<span class="st-bt-diff is-mix">${cnt}/${chars.length} 已有</span>`
+                        : covState === 'all'
                           ? `<span class="st-bt-diff is-done">全部已有</span>`
                           : '';
 
@@ -1944,34 +2490,62 @@ async function openBatchDeleteModal(avatars) {
     }
 
     const allWorldNames = Array.isArray(wiMod?.world_names) ? wiMod.world_names : [];
+    const validWorldSet = allWorldNames.length > 0 ? new Set(allWorldNames) : null;
     const charLore = Array.isArray(wiMod?.world_info?.charLore) ? wiMod.world_info.charLore : [];
-    const seenW = new Set();
-    const worldItems = [];
-
-    for (const ch of targetChars) {
-        const cand = [];
-        const primary = String(ch?.data?.extensions?.world ?? '').trim();
-        if (primary) cand.push(primary);
-        const base = getCharFileBase(ch);
-        const aux = charLore.find(e => e?.name === base)?.extraBooks ?? [];
-        for (const w of aux) {
-            if (w) cand.push(String(w).trim());
-        }
-        for (const w of cand) {
-            if (!w || seenW.has(w) || (allWorldNames.length > 0 && !allWorldNames.includes(w))) continue;
-            seenW.add(w);
-            const sharedWith = [];
-            for (const other of allChars) {
-                if (!other?.avatar || delSet.has(other.avatar)) continue;
-                const ob = getCharFileBase(other);
-                const used =
-                    other?.data?.extensions?.world === w ||
-                    charLore.find(e => e?.name === ob)?.extraBooks?.includes(w);
-                if (used) sharedWith.push(other.name || other.avatar);
-            }
-            worldItems.push({ name: w, sharedWith });
+    const charLoreByBase = new Map();
+    for (const entry of charLore) {
+        if (entry?.name && Array.isArray(entry.extraBooks) && entry.extraBooks.length > 0) {
+            charLoreByBase.set(entry.name, entry.extraBooks);
         }
     }
+
+    const seenW = new Set();
+    const targetWorlds = [];
+
+    for (const ch of targetChars) {
+        const primary = String(ch?.data?.extensions?.world ?? '').trim();
+        if (primary && !seenW.has(primary) && (!validWorldSet || validWorldSet.has(primary))) {
+            seenW.add(primary);
+            targetWorlds.push(primary);
+        }
+        const base = getCharFileBase(ch);
+        const aux = charLoreByBase.get(base);
+        if (aux) {
+            for (const rawW of aux) {
+                const w = String(rawW ?? '').trim();
+                if (w && !seenW.has(w) && (!validWorldSet || validWorldSet.has(w))) {
+                    seenW.add(w);
+                    targetWorlds.push(w);
+                }
+            }
+        }
+    }
+
+    const sharedMap = new Map();
+    if (seenW.size > 0) {
+        for (let i = 0; i < allChars.length; i++) {
+            const other = allChars[i];
+            if (!other?.avatar || delSet.has(other.avatar)) continue;
+            const otherLabel = other.name || other.avatar;
+            const primary = String(other?.data?.extensions?.world ?? '').trim();
+            if (primary && seenW.has(primary)) {
+                if (!sharedMap.has(primary)) sharedMap.set(primary, []);
+                sharedMap.get(primary).push(otherLabel);
+            }
+            const ob = getCharFileBase(other);
+            const aux = charLoreByBase.get(ob);
+            if (aux) {
+                for (let j = 0; j < aux.length; j++) {
+                    const aw = String(aux[j] ?? '').trim();
+                    if (!aw || aw === primary || !seenW.has(aw)) continue;
+                    if (!sharedMap.has(aw)) sharedMap.set(aw, []);
+                    sharedMap.get(aw).push(otherLabel);
+                }
+            }
+        }
+    }
+
+    const worldItems = targetWorlds.map(w => ({ name: w, sharedWith: sharedMap.get(w) ?? [] }));
 
     state.batchDelWorlds = worldItems;
     state.batchDelEl.classList.add('is-open');
@@ -2568,6 +3142,8 @@ export async function openShelf({ resetFilter = false, skipCloseChat = false } =
     setMobileSideOpen(false);
 
     if (resetFilter) {
+        window.clearTimeout(state.searchFilterTimer);
+        state.searchFilterTimer = 0;
         state.filter = 'all';
         state.onlyFav = false;
         state.selectedFilterTags.clear();
@@ -2692,10 +3268,12 @@ export function handleShelfBack() {
         return true;
     }
     if (state.query.trim()) {
+        window.clearTimeout(state.searchFilterTimer);
+        state.searchFilterTimer = 0;
         state.query = '';
         if (state.els?.search) state.els.search.value = '';
         if (state.els?.searchClear) state.els.searchClear.hidden = true;
-        renderMain();
+        renderMain(getShelfSnap(), { resetScroll: true });
         return true;
     }
     if (state.filter !== 'all' || state.onlyFav || state.selectedFilterTags.size > 0) {
@@ -2765,11 +3343,14 @@ function buildDom() {
                 <span class="st-brand-name">${brandName}</span>
             </div>
 
-            <label class="st-top-search">
-                <input type="search" placeholder="查询本地角色卡、标签、作者..." autocomplete="off" spellcheck="false">
-                <button type="button" class="st-search-clear" title="清空搜索" hidden><i class="fa-solid fa-xmark"></i></button>
-                <i class="fa-solid fa-magnifying-glass st-search-ico" aria-hidden="true"></i>
-            </label>
+            <div class="st-top-search-wrap">
+                <label class="st-top-search">
+                    <input type="search" placeholder="搜索角色卡、标签或设置大纲..." autocomplete="off" spellcheck="false">
+                    <button type="button" class="st-search-clear" title="清空搜索" hidden><i class="fa-solid fa-xmark"></i></button>
+                    <i class="fa-solid fa-magnifying-glass st-search-ico" aria-hidden="true"></i>
+                </label>
+                <div class="st-search-pop" hidden role="listbox" aria-label="匹配的设置项与大纲"></div>
+            </div>
 
             <div class="st-top-actions">
                 <button type="button" class="st-resume-btn" title="继续上次阅读的角色对话" hidden>
@@ -2902,8 +3483,10 @@ function buildDom() {
 
     const els = {
         shelf,
+        searchWrap: shelf.querySelector('.st-top-search-wrap'),
         search: shelf.querySelector('.st-top-search input'),
         searchClear: shelf.querySelector('.st-search-clear'),
+        searchPop: shelf.querySelector('.st-search-pop'),
         resumeBtn: shelf.querySelector('.st-resume-btn'),
         resumeImg: shelf.querySelector('.st-resume-img'),
         resumeName: shelf.querySelector('.st-resume-name'),
@@ -2944,20 +3527,196 @@ function buildDom() {
 
     bindSidebarResizer(els.resizer);
 
-    /* 顶栏交互 */
-    els.search.addEventListener('focus', () => closeActiveWorkspace());
+    /* 顶栏交互（角色卡过滤 + 设置项与上层大纲实时检索直达） */
+    let searchPopHits = [];
+    let searchPopIdx = -1;
+    let searchPopTimer = 0;
+
+    const LEVEL_LABELS = {
+        module: '模块',
+        outline: '大纲',
+        'sub-outline': '次级大纲',
+        setting: '设置项',
+    };
+
+    const highlightSearchMatch = (text, q) => {
+        const raw = String(text ?? '');
+        const cleanQ = String(q ?? '').trim();
+        if (!cleanQ) return esc(raw);
+        const tokens = cleanQ.split(/\s+/).filter(Boolean).sort((a, b) => b.length - a.length);
+        if (tokens.length === 0) return esc(raw);
+        const pattern = new RegExp(`(${tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'ig');
+        let out = '';
+        let last = 0;
+        for (const m of raw.matchAll(pattern)) {
+            const idx = m.index ?? 0;
+            if (idx > last) out += esc(raw.slice(last, idx));
+            out += `<mark>${esc(m[0])}</mark>`;
+            last = idx + m[0].length;
+        }
+        if (last < raw.length) out += esc(raw.slice(last));
+        return out;
+    };
+
+    const formatHitBreadcrumb = hit => {
+        const parts = [];
+        if (hit.moduleTitle) parts.push(hit.moduleTitle);
+        if (hit.outlineTitle && hit.outlineTitle !== hit.moduleTitle && hit.outlineTitle !== hit.title) {
+            parts.push(hit.outlineTitle);
+        }
+        if (hit.subOutlineTitle && hit.subOutlineTitle !== hit.outlineTitle && hit.subOutlineTitle !== hit.title) {
+            parts.push(hit.subOutlineTitle);
+        }
+        const crumb = parts.join(' › ');
+        if (hit.level === 'setting' && hit.desc && hit.desc !== crumb) {
+            return crumb ? `${crumb} · ${hit.desc}` : hit.desc;
+        }
+        return crumb || hit.desc || hit.moduleTitle;
+    };
+
+    const closeSettingsSearchPop = () => {
+        clearTimeout(searchPopTimer);
+        searchPopTimer = 0;
+        searchPopHits = [];
+        searchPopIdx = -1;
+        if (els.searchPop) {
+            els.searchPop.hidden = true;
+            els.searchPop.innerHTML = '';
+        }
+    };
+
+    const syncSearchPopActive = () => {
+        if (!els.searchPop) return;
+        const rows = els.searchPop.querySelectorAll('.st-search-hit');
+        rows.forEach((row, i) => {
+            const on = i === searchPopIdx;
+            row.classList.toggle('is-active', on);
+            if (on) row.scrollIntoView?.({ block: 'nearest' });
+        });
+    };
+
+    const renderSettingsSearchPop = () => {
+        const q = state.query.trim();
+        if (!q || !els.searchPop || document.activeElement !== els.search) {
+            if (!q) closeSettingsSearchPop();
+            return;
+        }
+        searchPopHits = searchWorkspaceEntries(q, 12);
+        searchPopIdx = -1;
+        if (searchPopHits.length === 0) {
+            closeSettingsSearchPop();
+            return;
+        }
+        els.searchPop.innerHTML = `
+            <div class="st-search-pop-head">
+                <span><i class="fa-solid fa-sliders"></i> 设置项与大纲</span>
+                <span class="st-search-pop-tip">点击直达 (${searchPopHits.length})</span>
+            </div>
+            <div class="st-search-pop-list">
+                ${searchPopHits
+                    .map(
+                        (hit, idx) => `
+                    <button type="button" class="st-search-hit" data-hit-idx="${idx}" role="option">
+                        <span class="st-search-hit-ico"><i class="${esc(hit.moduleIcon || 'fa-solid fa-gear')}" aria-hidden="true"></i></span>
+                        <span class="st-search-hit-main">
+                            <span class="st-search-hit-title">${highlightSearchMatch(hit.title, q)}</span>
+                            <span class="st-search-hit-path">${highlightSearchMatch(formatHitBreadcrumb(hit), q)}</span>
+                        </span>
+                        <span class="st-search-hit-kind is-${esc(hit.level)}">${esc(LEVEL_LABELS[hit.level] || '设置')}</span>
+                    </button>`,
+                    )
+                    .join('')}
+            </div>`;
+        els.searchPop.hidden = false;
+    };
+
+    const jumpToSearchHit = idx => {
+        const hit = searchPopHits[idx];
+        if (!hit) return;
+        closeSettingsSearchPop();
+        els.search.blur();
+        openWorkspace(hit.moduleId, { forceOpen: true, target: hit });
+    };
+
+    const scheduleSettingsSearchPop = () => {
+        clearTimeout(searchPopTimer);
+        if (!state.query.trim()) {
+            closeSettingsSearchPop();
+            return;
+        }
+        searchPopTimer = window.setTimeout(() => {
+            searchPopTimer = 0;
+            renderSettingsSearchPop();
+        }, SEARCH_DEBOUNCE_MS);
+    };
+
+    const scheduleShelfSearchFilter = () => {
+        window.clearTimeout(state.searchFilterTimer);
+        if (!state.query.trim()) {
+            state.searchFilterTimer = 0;
+            renderMain(getShelfSnap(), { resetScroll: true });
+            return;
+        }
+        state.searchFilterTimer = window.setTimeout(() => {
+            state.searchFilterTimer = 0;
+            renderMain(getShelfSnap(), { resetScroll: true });
+        }, SEARCH_DEBOUNCE_MS);
+    };
+
+    els.searchPop?.addEventListener('mousedown', event => {
+        // 阻止点击下拉项时输入框先行失焦关闭列表
+        event.preventDefault();
+    });
+
+    els.searchPop?.addEventListener('click', event => {
+        const btn = event.target.closest('.st-search-hit');
+        if (!btn) return;
+        jumpToSearchHit(Number(btn.dataset.hitIdx));
+    });
+
+    els.search.addEventListener('focus', () => {
+        closeActiveWorkspace();
+        if (state.query.trim()) renderSettingsSearchPop();
+    });
     els.search.addEventListener('input', () => {
         closeActiveWorkspace();
         state.query = els.search.value;
         els.searchClear.hidden = !state.query;
-        renderMain();
+        scheduleShelfSearchFilter();
+        scheduleSettingsSearchPop();
+    });
+    els.search.addEventListener('keydown', event => {
+        if (!els.searchPop || els.searchPop.hidden || searchPopHits.length === 0) return;
+        if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            searchPopIdx = (searchPopIdx + 1) % searchPopHits.length;
+            syncSearchPopActive();
+        } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            searchPopIdx = searchPopIdx <= 0 ? searchPopHits.length - 1 : searchPopIdx - 1;
+            syncSearchPopActive();
+        } else if (event.key === 'Enter' && searchPopIdx >= 0) {
+            event.preventDefault();
+            jumpToSearchHit(searchPopIdx);
+        } else if (event.key === 'Escape') {
+            event.stopPropagation();
+            closeSettingsSearchPop();
+        }
     });
     els.searchClear.addEventListener('click', () => {
+        window.clearTimeout(state.searchFilterTimer);
+        state.searchFilterTimer = 0;
         state.query = '';
         els.search.value = '';
         els.searchClear.hidden = true;
+        closeSettingsSearchPop();
         els.search.focus();
-        renderMain();
+        renderMain(getShelfSnap(), { resetScroll: true });
+    });
+    document.addEventListener('pointerdown', event => {
+        if (!els.searchPop || els.searchPop.hidden) return;
+        if (els.searchWrap?.contains(event.target)) return;
+        closeSettingsSearchPop();
     });
 
     els.resumeBtn.addEventListener('click', () => {
@@ -3070,8 +3829,10 @@ function buildDom() {
             } else {
                 state.selectedFilterTags.add(tagName);
             }
-            renderSidebar();
-            renderMain();
+            if (els.mainScroll) els.mainScroll.scrollTop = 0;
+            const snap = getShelfSnap();
+            renderSidebar(snap);
+            renderMain(snap);
             return;
         }
         const filterBtn = event.target.closest('[data-filter]');
@@ -3087,8 +3848,10 @@ function buildDom() {
                 state.selectedFilterTags.clear();
             }
             setMobileSideOpen(false);
-            renderSidebar();
-            renderMain();
+            if (els.mainScroll) els.mainScroll.scrollTop = 0;
+            const snap = getShelfSnap();
+            renderSidebar(snap);
+            renderMain(snap);
         }
     };
     els.sideScroll.addEventListener('click', handleFilterClick);
@@ -3105,29 +3868,32 @@ function buildDom() {
     els.activeTagsBar?.addEventListener('click', event => {
         if (event.target.closest('[data-atag-rm-fav]')) {
             state.onlyFav = false;
-            renderSidebar();
-            renderMain();
+            const snap = getShelfSnap();
+            renderSidebar(snap);
+            renderMain(snap, { resetScroll: true });
             return;
         }
         const rmBtn = event.target.closest('[data-atag-rm]');
         if (rmBtn) {
             state.selectedFilterTags.delete(rmBtn.dataset.atagRm);
-            renderSidebar();
-            renderMain();
+            const snap = getShelfSnap();
+            renderSidebar(snap);
+            renderMain(snap, { resetScroll: true });
             return;
         }
         const modeBtn = event.target.closest('[data-atag-mode]');
         if (modeBtn) {
             state.tagFilterMode = modeBtn.dataset.atagMode === 'or' ? 'or' : 'and';
-            renderMain();
+            renderMain(getShelfSnap(), { resetScroll: true });
             return;
         }
         if (event.target.closest('[data-atag-clear]')) {
             state.selectedFilterTags.clear();
             state.onlyFav = false;
             state.filter = 'all';
-            renderSidebar();
-            renderMain();
+            const snap = getShelfSnap();
+            renderSidebar(snap);
+            renderMain(snap, { resetScroll: true });
         }
     });
 
@@ -3147,7 +3913,7 @@ function buildDom() {
         if (!act) return;
         if (act === 'exit') return exitTagSelectMode();
         if (act === 'toggle-all') {
-            const all = collectShelfTags(getCharacters(), getCtx());
+            const all = getShelfSnap().tagList;
             const allSel = all.length > 0 && all.every(t => state.selectedTagIds.has(t.id));
             if (allSel) state.selectedTagIds.clear();
             else for (const t of all) state.selectedTagIds.add(t.id);
@@ -3204,7 +3970,7 @@ function buildDom() {
             return;
         }
         if (act === 'select-all') {
-            const vis = getVisibleRows().map(r => r.ch?.avatar).filter(Boolean);
+            const vis = state.lastVisibleAvatars;
             const allSel = vis.length > 0 && vis.every(av => state.selectedCharAvatars.has(av));
             if (allSel) {
                 for (const av of vis) state.selectedCharAvatars.delete(av);
@@ -3215,7 +3981,7 @@ function buildDom() {
             return;
         }
         if (act === 'invert') {
-            const vis = getVisibleRows().map(r => r.ch?.avatar).filter(Boolean);
+            const vis = state.lastVisibleAvatars;
             for (const av of vis) {
                 if (state.selectedCharAvatars.has(av)) state.selectedCharAvatars.delete(av);
                 else state.selectedCharAvatars.add(av);
@@ -3535,6 +4301,28 @@ function buildDom() {
         void batchAttachTagsToCharacters(tagObjs, targets);
     });
 
+    /* 虚拟滚动主区监听 + 视口尺寸/侧栏宽度变化自适应重排 */
+    els.mainScroll.addEventListener('scroll', handleMainScroll, { passive: true });
+
+    const scheduleVirtualRelayout = () => {
+        if (!vgrid.active || state.resizeRafId) return;
+        state.resizeRafId = requestAnimationFrame(() => {
+            state.resizeRafId = 0;
+            if (!state.els || !isShelfOpen() || !vgrid.active) return;
+            vgrid.prefsSnap = { ...getPrefs() };
+            renderVirtualWindow({ forceFull: false });
+        });
+    };
+
+    if (typeof ResizeObserver === 'function') {
+        vgrid.resizeObs?.disconnect();
+        vgrid.resizeObs = new ResizeObserver(() => {
+            if (!state.els || !isShelfOpen()) return;
+            scheduleVirtualRelayout();
+        });
+        vgrid.resizeObs.observe(els.mainScroll);
+    }
+
     /* 视口尺寸变化时自动在桌面/手机端单卡宽度之间切换 */
     window.addEventListener(
         'resize',
@@ -3542,6 +4330,7 @@ function buildDom() {
             if (!state.els || !isShelfOpen()) return;
             state.els.grid.style.setProperty('--st-card-w', `${getEffectiveCardWidth(getPrefs())}px`);
             syncWidthPopoverUI();
+            scheduleVirtualRelayout();
         },
         { passive: true },
     );
@@ -3601,7 +4390,7 @@ function buildDom() {
         state.sort = nextSort;
         setPref('shelfSort', nextSort);
         setOpenMenu(null);
-        if (sameSort) renderMain();
+        if (sameSort) renderMain(getShelfSnap(), { resetScroll: true });
     });
 
     shelf.querySelector('.st-split-main').addEventListener('click', () => triggerImportAction('batch'));
@@ -3717,12 +4506,20 @@ function buildDom() {
         if (cardWChanged && state.els?.grid) {
             state.els.grid.style.setProperty('--st-card-w', `${getEffectiveCardWidth(prefs)}px`);
             syncWidthPopoverUI();
+            if (isShelfOpen() && vgrid.active && !state.resizeRafId) {
+                state.resizeRafId = requestAnimationFrame(() => {
+                    state.resizeRafId = 0;
+                    if (!state.els || !isShelfOpen() || !vgrid.active) return;
+                    vgrid.prefsSnap = { ...getPrefs() };
+                    renderVirtualWindow({ forceFull: false });
+                });
+            }
         }
 
         const skinChanged = prefs.skin !== prev.skin;
+        const resetOrderChanged = prefs.view !== prev.view || prefs.shelfSort !== prev.shelfSort;
         const mainChanged =
-            prefs.view !== prev.view ||
-            prefs.shelfSort !== prev.shelfSort ||
+            resetOrderChanged ||
             prefs.showBadge !== prev.showBadge ||
             prefs.showTime !== prev.showTime;
 
@@ -3731,10 +4528,15 @@ function buildDom() {
             return;
         }
         if (skinChanged) renderTopbar();
-        if (mainChanged) renderMain();
+        if (mainChanged) renderMain(getShelfSnap(), { resetScroll: resetOrderChanged });
     });
 
     onStatsChange(() => {
+        if (state.cachedSnap) {
+            for (const row of state.cachedSnap.items) {
+                row.stats = getCharStats(row.avatar);
+            }
+        }
         if (isShelfOpen()) renderMain();
     });
 }
@@ -3763,6 +4565,23 @@ export function initShelf({ onSkinCycle, onOpenWorldInfo, onOpenBatchImport, onO
 
 export function destroyShelf() {
     if (!state.mounted) return;
+    window.clearTimeout(state.searchFilterTimer);
+    state.searchFilterTimer = 0;
+    window.clearTimeout(vgrid.fastScrollIdleTimer);
+    vgrid.fastScrollIdleTimer = 0;
+    if (state.resizeRafId) {
+        cancelAnimationFrame(state.resizeRafId);
+        state.resizeRafId = 0;
+    }
+    vgrid.resizeObs?.disconnect();
+    vgrid.resizeObs = null;
+    vgrid.active = false;
+    vgrid.rows = [];
+    vgrid.strideCache.clear();
+    vgrid.baseStyleCache.clear();
+    state.cachedSnap = null;
+    state.lastVisibleRows = [];
+    state.lastVisibleAvatars = [];
     detail.unmount();
     state.tagMgrEl?.remove();
     state.tagMgrEl = null;

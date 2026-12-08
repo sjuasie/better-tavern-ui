@@ -27,6 +27,7 @@ import { applyThemePalette, scheduleThemePalette, resetThemePaletteCache, isTaur
 import { getPrefs, hydratePrefsFromSyncStore } from './shelf/prefs.js';
 import { notifySyncStoreChanged } from './shelf/sync-store.js';
 import { startPlayTracker, stopPlayTracker, scheduleSnapshotActiveChat } from './shelf/stats.js';
+import { applyBenchDiversifyIfEnabled } from './shelf/bench-diversify.js';
 import {
     mountChrome,
     unmountChrome,
@@ -59,7 +60,7 @@ import {
     unmountUpdater,
 } from './ui/updater.js';
 
-const VERSION = '0.5.4';
+const VERSION = '0.5.5';
 const BUILD_ID = `${VERSION}+${Date.now().toString(36)}`;
 
 const CSS_FILES = [
@@ -469,6 +470,7 @@ function bindEvents(ctx) {
 
     const onAppReady = () => {
         hydratePrefsFromSyncStore();
+        applyBenchDiversifyIfEnabled(getCtx());
         applySkin({
             onThemeReady: () => {
                 scheduleThemePalette();
@@ -509,6 +511,7 @@ function bindEvents(ctx) {
 
     const onSettingsUpdated = () => {
         hydratePrefsFromSyncStore();
+        applyBenchDiversifyIfEnabled(getCtx());
         applySkin({
             onThemeReady: () => {
                 scheduleThemePalette();
@@ -557,6 +560,7 @@ function unbindEvents() {
 function waitForCharacters(tries = 28) {
     const ctx = getCtx();
     if (ctx?.characters?.length) {
+        applyBenchDiversifyIfEnabled(ctx);
         scheduleThemePalette();
         refreshShelf();
         return;

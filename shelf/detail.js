@@ -152,13 +152,19 @@ function findOtherCharsUsingWorld(bookName, excludeAvatar) {
     if (!bookName) return [];
     const chars = getCtx()?.characters ?? [];
     const charLore = Array.isArray(wiModCache?.world_info?.charLore) ? wiModCache.world_info.charLore : [];
+    const auxUsers = new Set();
+    for (const entry of charLore) {
+        if (entry?.name && Array.isArray(entry.extraBooks) && entry.extraBooks.includes(bookName)) {
+            auxUsers.add(entry.name);
+        }
+    }
     const shared = [];
     for (const c of chars) {
         if (!c || c.avatar === excludeAvatar) continue;
         const primary = c?.data?.extensions?.world === bookName;
-        const base = getCharFileBase(c);
-        const aux = charLore.find(e => e?.name === base)?.extraBooks?.includes(bookName);
-        if (primary || aux) shared.push(c.name || c.avatar);
+        if (primary || (auxUsers.size > 0 && auxUsers.has(getCharFileBase(c)))) {
+            shared.push(c.name || c.avatar);
+        }
     }
     return shared;
 }
@@ -1896,26 +1902,28 @@ export function mount({
                     <button type="button" class="st-d-act-btn st-d-fav-btn" data-head-act="fav" title="收藏角色卡">
                         <i class="fa-regular fa-star"></i><span>收藏</span>
                     </button>
-                    <button type="button" class="st-d-act-btn st-d-world-btn" data-head-act="world-tab" title="世界书与聊天世界书绑定">
-                        <i class="fa-solid fa-globe"></i><span>世界书</span>
-                    </button>
-                    <div class="st-d-pop-wrap">
-                        <button type="button" class="st-d-act-btn" data-head-act="export" title="导出角色卡">
-                            <i class="fa-solid fa-file-export"></i><span>导出</span><i class="fa-solid fa-chevron-down st-d-caret"></i>
+                    <div class="st-d-actions-main">
+                        <button type="button" class="st-d-act-btn st-d-world-btn" data-head-act="world-tab" title="世界书与聊天世界书绑定">
+                            <i class="fa-solid fa-globe"></i><span>世界书</span>
                         </button>
-                        <div class="st-d-pop st-d-export-pop" hidden>
-                            <button type="button" data-export-fmt="png"><i class="fa-regular fa-image"></i>导出为 PNG 角色卡</button>
-                            <button type="button" data-export-fmt="json"><i class="fa-solid fa-file-code"></i>导出为 JSON 角色卡</button>
+                        <div class="st-d-pop-wrap">
+                            <button type="button" class="st-d-act-btn" data-head-act="export" title="导出角色卡">
+                                <i class="fa-solid fa-file-export"></i><span>导出</span><i class="fa-solid fa-chevron-down st-d-caret"></i>
+                            </button>
+                            <div class="st-d-pop st-d-export-pop" hidden>
+                                <button type="button" data-export-fmt="png"><i class="fa-regular fa-image"></i>导出为 PNG 角色卡</button>
+                                <button type="button" data-export-fmt="json"><i class="fa-solid fa-file-code"></i>导出为 JSON 角色卡</button>
+                            </div>
                         </div>
-                    </div>
-                    <button type="button" class="st-d-act-btn" data-head-act="duplicate" title="复制角色卡">
-                        <i class="fa-regular fa-clone"></i><span>复制</span>
-                    </button>
-                    <div class="st-d-pop-wrap">
-                        <button type="button" class="st-d-act-btn" data-head-act="more" title="更多原生角色操作">
-                            <i class="fa-solid fa-ellipsis"></i><span>更多</span><i class="fa-solid fa-chevron-down st-d-caret"></i>
+                        <button type="button" class="st-d-act-btn" data-head-act="duplicate" title="复制角色卡">
+                            <i class="fa-regular fa-clone"></i><span>复制</span>
                         </button>
-                        <div class="st-d-pop st-d-more-pop" hidden></div>
+                        <div class="st-d-pop-wrap">
+                            <button type="button" class="st-d-act-btn" data-head-act="more" title="更多原生角色操作">
+                                <i class="fa-solid fa-ellipsis"></i><span>更多</span><i class="fa-solid fa-chevron-down st-d-caret"></i>
+                            </button>
+                            <div class="st-d-pop st-d-more-pop" hidden></div>
+                        </div>
                     </div>
                     <button type="button" class="st-d-act-btn is-danger" data-head-act="delete" title="删除角色卡（可附带删除世界书与聊天记录）">
                         <i class="fa-solid fa-trash-can"></i><span>删除</span>

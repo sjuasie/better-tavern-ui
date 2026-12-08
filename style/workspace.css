@@ -361,18 +361,21 @@ body.st-modern #st-workspace .st-ws-head-acts {
     flex: 0 0 auto;
 }
 
-body.st-modern #st-workspace .st-ws-layout-btn {
+body.st-modern #st-workspace .st-ws-layout-btn,
+body.st-modern #st-workspace .st-ws-expand-btn {
     height: var(--st-ctl-md);
     padding: 0 10px;
     font-size: var(--st-fs-sm);
     white-space: nowrap;
 }
 
-body.st-modern #st-workspace .st-ws-layout-btn[hidden] {
+body.st-modern #st-workspace .st-ws-layout-btn[hidden],
+body.st-modern #st-workspace .st-ws-expand-btn[hidden] {
     display: none !important;
 }
 
-body.st-modern #st-workspace .st-ws-layout-btn.is-active {
+body.st-modern #st-workspace .st-ws-layout-btn.is-active,
+body.st-modern #st-workspace .st-ws-expand-btn.is-active {
     background: var(--sh-sel-bg);
     border-color: var(--sh-sel-line);
     color: var(--sh-accent-fg);
@@ -1092,6 +1095,432 @@ body.st-modern #st-workspace .st-set-upd-acts {
     flex-wrap: wrap;
 }
 
+/* ---------- 手机端阅读页布局模拟器与快捷设置卡片 ---------- */
+
+body.st-modern #st-workspace .st-phone-card-head-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+body.st-modern #st-workspace .st-phone-reset-btn {
+    flex: 0 0 auto;
+    height: var(--st-ctl-sm);
+    padding: 0 10px;
+    font-size: var(--st-fs-sm);
+}
+
+body.st-modern #st-workspace .st-phone-editor {
+    display: grid;
+    grid-template-columns: 224px minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+    padding-top: 14px;
+    border-top: 1px solid var(--sh-line);
+}
+
+body.st-modern #st-workspace .st-phone-sim-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+body.st-modern #st-workspace .st-phone-sim-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+}
+
+body.st-modern #st-workspace .st-phone-frame {
+    position: relative;
+    width: 196px;
+    padding: 10px 8px 12px;
+    border-radius: 22px;
+    border: 2px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+    box-shadow: var(--sh-shadow-md);
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace .st-phone-notch {
+    width: 58px;
+    height: 6px;
+    margin: 0 auto 8px;
+    border-radius: var(--st-r-pill);
+    background: var(--sh-line-strong);
+}
+
+body.st-modern #st-workspace .st-phone-screen {
+    position: relative;
+    width: 180px;
+    height: 360px;
+    border-radius: 14px;
+    border: 1px solid var(--sh-line);
+    background: var(--sh-bg-main);
+    overflow: hidden;
+    user-select: none;
+}
+
+body.st-modern #st-workspace .st-phone-safe-top {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3.1%;
+    border-bottom: 1px dashed var(--sh-line);
+    background: var(--sh-bg-side);
+    opacity: 0.65;
+    pointer-events: none;
+}
+
+body.st-modern #st-workspace .st-phone-chat {
+    position: absolute;
+    inset: 5% 12px 11% 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+    pointer-events: none;
+}
+
+body.st-modern #st-workspace .st-phone-bubble {
+    border-radius: 8px;
+    background: var(--sh-bg-side);
+    border: 1px solid var(--sh-line);
+    padding: 7px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+body.st-modern #st-workspace .st-phone-bubble.is-user {
+    align-self: flex-end;
+    width: 68%;
+    background: var(--sh-sel-bg);
+    border-color: var(--sh-sel-line);
+}
+
+body.st-modern #st-workspace .st-phone-bubble.is-char {
+    align-self: flex-start;
+    width: 84%;
+}
+
+body.st-modern #st-workspace .st-phone-line {
+    height: 5px;
+    border-radius: 3px;
+    background: var(--sh-line-strong);
+    opacity: 0.65;
+}
+
+body.st-modern #st-workspace .st-phone-line.is-short {
+    width: 62%;
+}
+
+body.st-modern #st-workspace .st-phone-input {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 9%;
+    border-top: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-side);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+    gap: 6px;
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace .st-phone-input-field {
+    flex: 1 1 auto;
+    height: 16px;
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-input);
+    display: flex;
+    align-items: center;
+    padding: 0 7px;
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-workspace .st-phone-input-btn {
+    width: 18px;
+    height: 18px;
+    border-radius: var(--st-r-pill);
+    background: var(--sh-primary);
+    color: var(--sh-primary-fg);
+    display: grid;
+    place-items: center;
+    font-size: var(--st-ico-sm);
+}
+
+body.st-modern #st-workspace .st-phone-ear {
+    position: absolute;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--sh-accent);
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+    cursor: pointer;
+    box-sizing: border-box;
+    box-shadow: var(--sh-shadow-sm);
+    transition: left 140ms ease, top 140ms ease, width 140ms ease, height 140ms ease;
+}
+
+body.st-modern #st-workspace .st-phone-ear[data-edge-side='left'] {
+    border-left: 0;
+    border-radius: 0 8px 8px 0;
+}
+
+body.st-modern #st-workspace .st-phone-ear[data-edge-side='right'] {
+    border-right: 0;
+    border-radius: 8px 0 0 8px;
+}
+
+body.st-modern #st-workspace .st-phone-ear[data-edge-side='top'] {
+    border-top: 0;
+    border-radius: 0 0 8px 8px;
+}
+
+body.st-modern #st-workspace .st-phone-ear[data-edge-side='bottom'] {
+    border-bottom: 0;
+    border-radius: 8px 8px 0 0;
+}
+
+body.st-modern #st-workspace .st-phone-ear-bar {
+    width: 2px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--sh-accent);
+}
+
+body.st-modern #st-workspace .st-phone-ear:is([data-edge-side='top'], [data-edge-side='bottom']) .st-phone-ear-bar {
+    width: 14px;
+    height: 2px;
+}
+
+body.st-modern #st-workspace .st-phone-nav,
+body.st-modern #st-workspace .st-phone-set {
+    position: absolute;
+    z-index: 5;
+    display: flex;
+    box-sizing: border-box;
+    overflow: hidden;
+    transition: left 140ms ease, top 140ms ease, width 140ms ease, height 140ms ease;
+}
+
+body.st-modern #st-workspace .st-phone-nav {
+    border: 1px solid var(--sh-accent);
+    border-radius: 6px;
+    background: var(--sh-bg-card);
+    box-shadow: var(--sh-shadow-sm);
+    padding: 2px;
+    gap: 2px;
+}
+
+body.st-modern #st-workspace .st-phone-nav[data-dir='vertical'] {
+    flex-direction: column;
+}
+
+body.st-modern #st-workspace .st-phone-nav[data-dir='horizontal'] {
+    flex-direction: row;
+}
+
+body.st-modern #st-workspace .st-phone-nav-chip {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 3px;
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+    font-size: var(--st-ico-sm);
+}
+
+body.st-modern #st-workspace .st-phone-set {
+    border: 1px solid var(--sh-line-strong);
+    border-radius: 10px;
+    background: var(--sh-bg-card);
+    box-shadow: var(--sh-shadow-sm);
+    padding: 3px;
+    gap: 3px;
+    align-items: center;
+}
+
+body.st-modern #st-workspace .st-phone-set[data-dir='vertical'] {
+    flex-direction: column;
+}
+
+body.st-modern #st-workspace .st-phone-set[data-dir='horizontal'] {
+    flex-direction: row;
+    border-radius: var(--st-r-pill);
+}
+
+body.st-modern #st-workspace .st-phone-set-dot {
+    flex: 0 0 auto;
+    width: 12px;
+    height: 12px;
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-side);
+}
+
+body.st-modern #st-workspace .st-phone-set-dot.is-gear {
+    border-color: var(--sh-accent);
+    background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-workspace .st-phone-legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-workspace .st-phone-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+body.st-modern #st-workspace .st-phone-legend-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-side);
+}
+
+body.st-modern #st-workspace .st-phone-legend-swatch.is-nav {
+    border-color: var(--sh-accent);
+    background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-workspace .st-phone-sim-status {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line);
+    background: var(--sh-bg-card);
+    font-size: var(--st-fs-sm);
+    line-height: 1.4;
+    color: var(--sh-fg2);
+    text-align: center;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace .st-phone-sim-status.is-adjusted {
+    border-color: var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-workspace .st-phone-sim-tip {
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg3);
+    text-align: center;
+    line-height: 1.35;
+}
+
+body.st-modern #st-workspace .st-phone-ctrl-col {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+body.st-modern #st-workspace .st-phone-sec {
+    padding: 10px 12px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line);
+    background: var(--sh-bg-card);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+body.st-modern #st-workspace .st-phone-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+body.st-modern #st-workspace .st-phone-sec-title {
+    font-size: var(--st-fs-md);
+    font-weight: 600;
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-workspace .st-phone-ctrl-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+body.st-modern #st-workspace .st-phone-ctrl-label {
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg2);
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-workspace .st-phone-offset-box {
+    flex: 1 1 180px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+body.st-modern #st-workspace .st-phone-offset-box input[type='range'] {
+    flex: 1 1 auto;
+    min-width: 72px;
+    accent-color: var(--sh-accent);
+}
+
+body.st-modern #st-workspace .st-phone-presets {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+body.st-modern #st-workspace .st-phone-preset-btn {
+    height: var(--st-ctl-sm);
+    padding: 0 8px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
+    color: var(--sh-fg2);
+    font-family: inherit;
+    font-size: var(--st-fs-sm);
+    cursor: pointer;
+}
+
+body.st-modern #st-workspace .st-phone-preset-btn:hover {
+    background: var(--sh-hover);
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-workspace .st-phone-preset-btn.is-active {
+    background: var(--sh-sel-bg);
+    border-color: var(--sh-sel-line);
+    color: var(--sh-accent-fg);
+}
+
 /* ---------- 手机端响应式（<= 768px） ---------- */
 
 @media (max-width: 768px) {
@@ -1253,19 +1682,11 @@ body.st-modern #st-workspace .st-set-upd-acts {
         gap: 4px;
     }
 
-    body.st-modern #st-workspace .st-ws-layout-btn {
+    body.st-modern #st-workspace .st-ws-layout-btn,
+    body.st-modern #st-workspace .st-ws-expand-btn {
         height: 28px;
         padding: 0 7px;
         font-size: var(--st-fs-sm);
-    }
-
-    body.st-modern #st-workspace .st-ws-close-btn {
-        height: 28px;
-        padding: 0 8px;
-    }
-
-    body.st-modern #st-workspace .st-ws-close-txt {
-        display: none;
     }
 
     body.st-modern #st-workspace .st-ws-sub-toggle {
@@ -1333,5 +1754,14 @@ body.st-modern #st-workspace .st-set-upd-acts {
 
     body.st-modern #st-workspace .st-set-range-wrap {
         width: 100%;
+    }
+
+    body.st-modern #st-workspace .st-phone-editor {
+        grid-template-columns: 1fr;
+        gap: 14px;
+    }
+
+    body.st-modern #st-workspace .st-phone-ctrl-row {
+        gap: 8px;
     }
 }

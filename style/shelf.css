@@ -89,10 +89,17 @@ body.st-modern #st-shelf .st-brand-name {
     white-space: nowrap;
 }
 
+body.st-modern #st-shelf .st-top-search-wrap {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+}
+
 body.st-modern #st-shelf .st-top-search {
     display: flex;
     align-items: center;
     gap: 8px;
+    width: 100%;
     height: var(--st-ctl-md);
     padding: 0 12px;
     border-radius: var(--st-r-sm);
@@ -102,6 +109,149 @@ body.st-modern #st-shelf .st-top-search {
     cursor: text;
     transition: border-color 120ms ease, box-shadow 120ms ease;
     box-sizing: border-box;
+}
+
+body.st-modern #st-shelf .st-search-pop {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    min-width: min(420px, 86vw);
+    max-height: min(64dvh, 460px);
+    display: flex;
+    flex-direction: column;
+    background: var(--sh-bg-card);
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-md);
+    box-shadow: 0 16px 42px rgba(0, 0, 0, 0.36);
+    z-index: 60;
+    overflow: hidden;
+}
+
+body.st-modern #st-shelf .st-search-pop[hidden] {
+    display: none;
+}
+
+body.st-modern #st-shelf .st-search-pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px;
+    font-size: var(--st-fs-sm);
+    font-weight: 600;
+    color: var(--sh-fg2);
+    background: var(--sh-bg-side);
+    border-bottom: 1px solid var(--sh-line);
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-shelf .st-search-pop-head i {
+    margin-right: 5px;
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-shelf .st-search-pop-tip {
+    font-weight: 400;
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-shelf .st-search-pop-list {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+body.st-modern #st-shelf .st-search-hit {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--st-r-sm);
+    background: transparent;
+    color: var(--sh-fg);
+    text-align: left;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+body.st-modern #st-shelf .st-search-hit:hover,
+body.st-modern #st-shelf .st-search-hit.is-active {
+    background: var(--sh-hover);
+    border-color: var(--sh-line);
+}
+
+body.st-modern #st-shelf .st-search-hit.is-active {
+    background: var(--sh-sel-bg);
+    border-color: var(--sh-sel-line);
+}
+
+body.st-modern #st-shelf .st-search-hit-ico {
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-side);
+    color: var(--sh-accent-fg);
+    font-size: var(--st-ico-md);
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-shelf .st-search-hit-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+body.st-modern #st-shelf .st-search-hit-title {
+    font-size: var(--st-fs-md);
+    font-weight: 600;
+    color: var(--sh-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-shelf .st-search-hit-path {
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-shelf .st-search-hit mark {
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+    border-radius: 3px;
+    padding: 0 2px;
+}
+
+body.st-modern #st-shelf .st-search-hit-kind {
+    flex: 0 0 auto;
+    padding: 2px 7px;
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
+    color: var(--sh-fg2);
+    font-size: var(--st-fs-sm);
+    white-space: nowrap;
+}
+
+body.st-modern #st-shelf .st-search-hit-kind.is-module,
+body.st-modern #st-shelf .st-search-hit-kind.is-outline {
+    border-color: var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
 }
 
 body.st-modern #st-shelf .st-top-search:focus-within {
@@ -1165,9 +1315,6 @@ body.st-modern #st-shelf .st-book-card {
     padding: 3px;
     margin: -3px;
     box-sizing: border-box;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 240px;
-    overflow-clip-margin: 18px;
 }
 
 body.st-modern #st-shelf .st-book {
@@ -1210,6 +1357,10 @@ body.st-modern #st-shelf .st-book-fallback {
     user-select: none;
 }
 
+body.st-modern #st-shelf .st-book-fallback.is-mini {
+    font-size: var(--st-ico-md);
+}
+
 body.st-modern #st-shelf .st-book-img {
     position: absolute;
     inset: 0;
@@ -1222,7 +1373,9 @@ body.st-modern #st-shelf .st-book-img {
     user-select: none;
 }
 
-body.st-modern #st-shelf .st-book-img.is-broken {
+body.st-modern #st-shelf .st-book-img.is-broken,
+body.st-modern #st-shelf .st-book-img:not([src]),
+body.st-modern #st-shelf .st-book-img[src=''] {
     display: none;
 }
 
@@ -1437,6 +1590,11 @@ body.st-modern #st-shelf .st-bf-world:hover {
     color: var(--sh-accent-fg);
 }
 
+body.st-modern #st-shelf .st-bf-world.is-placeholder {
+    visibility: hidden;
+    pointer-events: none;
+}
+
 /* ---------- 视图 2：详情网格 ---------- */
 
 body.st-modern #st-shelf .st-grid[data-view='grid'] {
@@ -1453,13 +1611,13 @@ body.st-modern #st-shelf .st-gcard {
     align-items: flex-start;
     gap: 12px;
     padding: 10px;
+    height: 118px;
     border: 1px solid var(--sh-line);
     border-radius: var(--st-r-md);
     background: var(--sh-bg-card);
     cursor: pointer;
     box-sizing: border-box;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 114px;
+    overflow: hidden;
 }
 
 body.st-modern #st-shelf .st-gcard:hover {
@@ -1536,9 +1694,10 @@ body.st-modern #st-shelf .st-gcard-world:hover {
 
 body.st-modern #st-shelf .st-gcard-tags {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 4px;
     margin-top: 2px;
+    overflow: hidden;
 }
 
 body.st-modern #st-shelf .st-gcard-ops {
@@ -1564,12 +1723,12 @@ body.st-modern #st-shelf .st-row {
     grid-template-columns: 44px minmax(0, 1fr) auto;
     align-items: center;
     gap: 14px;
+    height: 78px;
     padding: 8px 12px;
     border: 1px solid transparent;
     border-radius: var(--st-r-md);
+    box-sizing: border-box;
     cursor: pointer;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 76px;
 }
 
 body.st-modern #st-shelf .st-row:hover {
@@ -1602,10 +1761,13 @@ body.st-modern #st-shelf .st-row-title {
     align-items: center;
     gap: 7px;
     min-width: 0;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow: hidden;
 }
 
 body.st-modern #st-shelf .st-row-name {
+    flex: 0 1 auto;
+    min-width: 48px;
     font-size: var(--st-fs-md);
     font-weight: 500;
     overflow: hidden;
@@ -1767,6 +1929,15 @@ body.st-modern #st-shelf .st-empty-desc {
         height: var(--st-ctl-md);
         padding: 0 8px;
         gap: 5px;
+    }
+
+    body.st-modern #st-shelf .st-search-pop {
+        position: fixed;
+        top: 50px;
+        left: 8px;
+        right: 8px;
+        min-width: 0;
+        max-height: min(58dvh, 420px);
     }
 
     body.st-modern #st-shelf .st-top-search input {

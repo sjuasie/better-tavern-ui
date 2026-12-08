@@ -14,6 +14,8 @@
  *      用户可在「界面设置」随时关闭（默认开启），关闭瞬间立即恢复各扩展原始样式与位置。
  */
 
+import { rectsOverlap } from './reader-layout.js';
+
 const OWN_IDS = new Set([
     'st-rail',
     'st-rail-menu',
@@ -109,6 +111,7 @@ let rafId = 0;
 let lateTimers = [];
 
 let getReadLeftEl = () => document.getElementById('st-read-left');
+let getReadRightEl = () => document.getElementById('st-read-right');
 let isEdgeModeFn = () => document.body.classList.contains('st-read-edge-mode');
 
 function isExcludedElement(el) {
@@ -192,14 +195,36 @@ function releaseAllWidgets() {
     }
 }
 
+function getEdgeObstacles() {
+    const obstacles = [];
+    for (const host of [getReadLeftEl?.(), getReadRightEl?.()]) {
+        if (!host) continue;
+        const panel = host.querySelector('.st-rl-panel, .st-rr-panel');
+        if (!(panel instanceof HTMLElement)) continue;
+        const cs = getComputedStyle(panel);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        const r = panel.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+            obstacles.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+        }
+    }
+    return obstacles;
+}
+
 function computeAnchorGeometry() {
     const edge = isEdgeModeFn();
     const readLeft = getReadLeftEl?.();
     const panel = readLeft?.querySelector('.st-rl-panel');
+    const vw = window.innerWidth || 390;
+
+    const formSheld = document.getElementById('form_sheld');
+    const formRect = formSheld?.getBoundingClientRect();
+    const formTop = formRect && formRect.height > 0 && formRect.top > 120 ? formRect.top : window.innerHeight;
 
     let colLeft = 8;
     let colWidth = edge ? 50 : 54;
     let startY = edge ? 256 : 214;
+    let minSafeY = 14;
 
     if (!edge) {
         if (readLeft) {
@@ -211,28 +236,49 @@ function computeAnchorGeometry() {
                 if (rlRect.width > 0) colLeft = rlRect.left;
             }
         }
-    }
+        if (panel) {
+            const pRect = panel.getBoundingClientRect();
+            if (pRect.height > 40) {
+                startY = Math.round(pRect.bottom + 12);
+                if (pRect.width >= 36) colWidth = Math.round(pRect.width);
+            }
+        }
+    } else {
+        const obstacles = getEdgeObstacles();
+        const safeTopFromReadLeft = readLeft ? Number.parseFloat(getComputedStyle(readLeft).scrollMarginTop) || 0 : 0;
+        minSafeY = Math.max(14, safeTopFromReadLeft + 10);
 
-    if (panel) {
-        const pRect = panel.getBoundingClientRect();
-        if (pRect.height > 40) {
-            startY = Math.round(pRect.bottom + 12);
-            if (pRect.width >= 36) colWidth = Math.round(pRect.width);
+        // 若顶部存在横向工具栏，起始安全 Y 自动退避到其下沿之后
+        for (const ob of obstacles) {
+            if (ob.y <= minSafeY + 24 && ob.w > 100) {
+                minSafeY = Math.max(minSafeY, Math.round(ob.y + ob.h + 10));
+            }
+        }
+
+        // 若左侧导航为纵向且偏上，延续停靠在其下方；否则从左上安全区起始并逐项避让工具栏矩形
+        if (panel && readLeft?.dataset.dir !== 'horizontal') {
+            const pRect = panel.getBoundingClientRect();
+            if (pRect.height > 40 && pRect.left < vw * 0.4 && pRect.bottom + 64 < formTop) {
+                colLeft = Math.round(pRect.left);
+                colWidth = Math.max(36, Math.round(pRect.width));
+                startY = Math.round(pRect.bottom + 10);
+            } else {
+                startY = minSafeY;
+            }
+        } else {
+            startY = minSafeY;
         }
     }
 
-    const formSheld = document.getElementById('form_sheld');
-    const formRect = formSheld?.getBoundingClientRect();
-    const formTop = formRect && formRect.height > 0 && formRect.top > 120 ? formRect.top : window.innerHeight;
     const maxBottom = Math.max(startY + 60, Math.round(formTop - 14));
 
-    return { colLeft, colWidth, startY, maxBottom };
+    return { colLeft, colWidth, startY, minSafeY, maxBottom, obstacles: edge ? getEdgeObstacles() : [] };
 }
 
 function layoutManagedWidgets() {
     if (!enabled || managedSet.size === 0) return;
 
-    const { colLeft: initLeft, colWidth, startY, maxBottom } = computeAnchorGeometry();
+    const { colLeft: initLeft, colWidth, startY, minSafeY, maxBottom, obstacles } = computeAnchorGeometry();
     const gap = 10;
 
     let colLeft = initLeft;
@@ -257,15 +303,37 @@ function layoutManagedWidgets() {
 
         if (y > startY && y + h > maxBottom) {
             colLeft += Math.max(colWidth, curColMaxW) + gap;
-            y = startY;
+            y = minSafeY;
             curColMaxW = w;
         } else {
             curColMaxW = Math.max(curColMaxW, w);
         }
 
-        const x = Math.max(6, Math.round(colLeft + Math.max(0, (colWidth - w) / 2)));
-        const maxX = Math.max(6, window.innerWidth - w - 8);
-        el.style.setProperty('--btu-float-x', `${Math.min(x, maxX)}px`);
+        let x = Math.max(6, Math.round(colLeft + Math.max(0, (colWidth - w) / 2)));
+        let maxX = Math.max(6, window.innerWidth - w - 8);
+        x = Math.min(x, maxX);
+
+        // 手机/窄屏两栏自由排布后，若当前坐标与导航栏/设置栏面板重叠则向下或向右侧空列自动顺延
+        if (obstacles.length > 0) {
+            for (let guard = 0; guard < 6; guard++) {
+                const hit = obstacles.find(ob => rectsOverlap({ x, y, w, h }, ob, 8));
+                if (!hit) break;
+                const nextY = Math.round(hit.y + hit.h + 8);
+                if (nextY + h <= maxBottom) {
+                    y = nextY;
+                } else {
+                    colLeft = Math.round(hit.x + hit.w + gap);
+                    if (colLeft + w > window.innerWidth - 8) {
+                        colLeft = Math.max(6, Math.round(hit.x - w - gap));
+                    }
+                    x = Math.max(6, Math.min(maxX, colLeft));
+                    y = minSafeY;
+                    curColMaxW = w;
+                }
+            }
+        }
+
+        el.style.setProperty('--btu-float-x', `${x}px`);
         el.style.setProperty('--btu-float-y', `${Math.round(y)}px`);
         y += h + gap;
     }
@@ -336,10 +404,11 @@ export function setFloatingManagerEnabled(flag) {
     }
 }
 
-export function mountFloatingManager({ enabled: initEnabled = true, getReadLeft, isEdgeMode } = {}) {
+export function mountFloatingManager({ enabled: initEnabled = true, getReadLeft, getReadRight, isEdgeMode } = {}) {
     if (mounted) return;
     mounted = true;
     if (typeof getReadLeft === 'function') getReadLeftEl = getReadLeft;
+    if (typeof getReadRight === 'function') getReadRightEl = getReadRight;
     if (typeof isEdgeMode === 'function') isEdgeModeFn = isEdgeMode;
 
     enabled = Boolean(initEnabled);

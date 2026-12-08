@@ -873,6 +873,7 @@ body.st-modern #st-read-right .st-rr-drawers::-webkit-scrollbar {
 }
 
 body.st-modern #st-read-right .st-rr-sep {
+    flex: 0 0 auto;
     width: 22px;
     height: 1px;
     background: var(--rd-border);
@@ -1098,31 +1099,147 @@ body.st-modern #st-read-right .st-rr-btn.is-active {
 }
 
 /* ==================================================================
- * 二-B、PC 窄屏与手机端统一贴边同步隐藏与渐隐耳标（body.st-read-edge-mode）
- *   - 左侧耳标与左侧「收起」按钮同步控制左右两栏的显示与隐藏
+ * 二-B、PC 窄屏与手机端统一贴边同步隐藏、自定义排布与渐隐耳标（body.st-read-edge-mode）
+ *   - 耳标支持左/右/上/下自定义位置与偏移
+ *   - 两栏（#st-read-left / #st-read-right）支持上下左右位置与横向/纵向切换，内建防重叠坐标
+ *   - 兼容红线：严禁给 #st-read-right / .st-rr-panel / .st-rr-drawers / #top-settings-holder 加 transform/contain/filter
  * ================================================================== */
 
+body.st-modern.st-read-edge-mode {
+    --st-read-safe-top: env(safe-area-inset-top, 0px);
+    --st-read-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+body.st-modern.st-mob-fullscreen.st-read-edge-mode {
+    --st-read-safe-top: max(env(safe-area-inset-top, 0px), 36px);
+}
+
 body.st-modern.st-read-edge-mode #st-read-left {
-    left: 8px;
-    top: 14px;
+    left: var(--st-mob-rl-left, 8px);
+    right: var(--st-mob-rl-right, auto);
+    top: var(--st-mob-rl-top, 14px);
+    bottom: var(--st-mob-rl-bottom, auto);
+    scroll-margin-top: var(--st-read-safe-top);
+    scroll-margin-bottom: var(--st-read-safe-bottom);
     z-index: 3008;
 }
 
 body.st-modern.st-read-edge-mode #st-read-right {
-    left: auto !important;
-    right: 8px !important;
-    bottom: 72px !important;
+    left: var(--st-mob-rr-left, auto) !important;
+    right: var(--st-mob-rr-right, 8px) !important;
+    top: var(--st-mob-rr-top, auto) !important;
+    bottom: var(--st-mob-rr-bottom, 72px) !important;
+    max-width: var(--st-mob-rr-max-w, calc(100vw - 16px));
     z-index: 3008;
-    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+    transition: opacity 180ms ease;
 }
 
 body.st-modern.st-read-edge-mode #st-read-left .st-rl-panel {
     width: 50px;
+    max-height: var(--st-mob-rl-max-h, calc(100dvh - 100px));
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left:not([data-dir='horizontal']) .st-rl-btn {
+    padding: 7px 3px 6px;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left .st-rl-panel::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left[data-dir='horizontal'] .st-rl-panel {
+    width: auto;
+    max-width: var(--st-mob-rl-max-w, calc(100vw - 16px));
+    max-height: none;
+    flex-direction: row;
+    align-items: stretch;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left[data-dir='horizontal'] .st-rl-btn {
+    flex: 0 0 auto;
+    width: 48px;
+    min-width: 48px;
+    padding: 6px 4px;
+    border-bottom: 0;
+    border-right: 1px solid var(--rd-border);
+}
+
+body.st-modern.st-read-edge-mode #st-read-left[data-dir='horizontal'] .st-rl-btn:last-child {
+    border-right: 0;
 }
 
 body.st-modern.st-read-edge-mode #st-read-left .st-rl-collapse {
     display: flex;
     color: var(--rd-accent);
+}
+
+body.st-modern.st-read-edge-mode #st-read-right:not([data-dir='horizontal']) .st-rr-panel {
+    max-height: var(--st-mob-rr-max-h, calc(100dvh - 100px));
+}
+
+body.st-modern.st-read-edge-mode #st-read-right:not([data-dir='horizontal']) .st-rr-drawers {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+}
+
+body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal'] {
+    align-items: center;
+}
+
+body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal'] .st-rr-panel {
+    width: auto;
+    max-width: var(--st-mob-rr-max-w, calc(100vw - 16px));
+    height: 42px;
+    padding: 0 4px;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    border-radius: var(--st-r-pill);
+    background: var(--rd-surface);
+    border: 1px solid var(--rd-border);
+    box-shadow: var(--rd-shadow);
+    box-sizing: border-box;
+}
+
+body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal'] .st-rr-drawers {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    height: 36px;
+    max-height: 36px;
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+}
+
+body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal'] .st-rr-sep {
+    width: 1px;
+    height: 20px;
+    flex: 0 0 auto;
+}
+
+body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder {
+    width: max-content !important;
+    max-width: none !important;
+    height: 36px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+}
+
+body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer {
+    width: 34px !important;
+    flex-flow: row nowrap !important;
 }
 
 body.st-modern.st-read-edge-mode #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle {
@@ -1143,17 +1260,12 @@ body.st-modern.st-read-edge-mode #st-read-right .st-rr-btn {
     font-size: var(--st-ico-md, 14px) !important;
 }
 
-/* 同步收起态：左侧变为半透明贴边耳标，右侧同步平滑隐出屏幕外 */
-body.st-modern.st-read-edge-mode #st-read-left.is-collapsed {
-    left: 0;
-}
-
+/* 同步收起态：耳标停靠所选边，右侧面板同步移出布局流防第三方弹窗高度塌陷 */
 body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-rl-panel {
     display: none;
 }
 
 body.st-modern.st-read-edge-mode #st-read-right.is-collapsed {
-    transform: translateX(calc(100% + 18px));
     opacity: 0;
     pointer-events: none;
 }
@@ -1163,9 +1275,8 @@ body.st-modern.st-read-edge-mode #st-read-right.is-collapsed:not(:has(.drawer-co
     display: none;
 }
 
-/* 窄屏/手机端展开第三方原生抽屉期间禁止右侧容器发生 transform/透明隐匿，避免其内固定定位抽屉一起消失 */
+/* 窄屏/手机端展开第三方原生抽屉期间禁止右侧容器隐藏，避免其内固定定位抽屉一起消失 */
 body.st-modern.st-read-edge-mode #st-read-right.is-collapsed:has(.drawer-content.openDrawer) {
-    transform: none !important;
     opacity: 1 !important;
     pointer-events: auto !important;
 }
@@ -1190,7 +1301,47 @@ body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left {
     -webkit-tap-highlight-color: transparent;
     box-shadow: var(--rd-shadow);
     opacity: 0.56;
-    transition: opacity 500ms ease, width 150ms ease, background-color 150ms ease, border-color 150ms ease;
+    transition: opacity 500ms ease, width 150ms ease, height 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+/* 右侧贴边耳标 */
+body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='right'].is-collapsed .st-edge-tab-left {
+    flex-direction: row-reverse;
+    border: 1px solid var(--rd-border);
+    border-right: 0;
+    border-radius: 14px 0 0 14px;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='right'].is-collapsed .st-edge-tab-left i {
+    transform: rotate(180deg);
+}
+
+/* 顶部贴边耳标 */
+body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='top'].is-collapsed .st-edge-tab-left {
+    flex-direction: column-reverse;
+    width: 74px;
+    height: 26px;
+    border: 1px solid var(--rd-border);
+    border-top: 0;
+    border-radius: 0 0 14px 14px;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='top'].is-collapsed .st-edge-tab-left i {
+    transform: rotate(90deg);
+}
+
+/* 底部输入区上方贴边耳标 */
+body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='bottom'].is-collapsed .st-edge-tab-left {
+    flex-direction: column;
+    width: 74px;
+    height: 26px;
+    border: 1px solid var(--rd-border);
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='bottom'].is-collapsed .st-edge-tab-left i {
+    transform: rotate(-90deg);
 }
 
 /* 不可见扩展触控热区：视觉保持轻巧半透明，适度扩大触控范围同时避免吞掉下方独立悬浮球点击 */
@@ -1203,6 +1354,25 @@ body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left::a
     right: -12px;
 }
 
+body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='right'].is-collapsed .st-edge-tab-left::after {
+    left: -12px;
+    right: 0;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='top'].is-collapsed .st-edge-tab-left::after {
+    top: 0;
+    bottom: -12px;
+    left: -10px;
+    right: -10px;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='bottom'].is-collapsed .st-edge-tab-left::after {
+    top: -12px;
+    bottom: 0;
+    left: -10px;
+    right: -10px;
+}
+
 body.st-modern.st-read-edge-mode .st-edge-bar {
     width: 3px;
     height: 24px;
@@ -1211,10 +1381,20 @@ body.st-modern.st-read-edge-mode .st-edge-bar {
     opacity: 0.78;
 }
 
+body.st-modern.st-read-edge-mode #st-read-left:is([data-edge-side='top'], [data-edge-side='bottom']) .st-edge-bar {
+    width: 24px;
+    height: 3px;
+}
+
 /* 静置 2.5s 后进一步柔化透明，保持易点尺寸同时阅读正文零打扰 */
 body.st-modern.st-read-edge-mode #st-read-left.is-collapsed.is-idle .st-edge-tab-left {
     opacity: 0.22;
     width: 24px;
+}
+
+body.st-modern.st-read-edge-mode #st-read-left:is([data-edge-side='top'], [data-edge-side='bottom']).is-collapsed.is-idle .st-edge-tab-left {
+    width: 68px;
+    height: 22px;
 }
 
 body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left:hover,
@@ -1223,6 +1403,12 @@ body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left:ac
     width: 32px;
     background: var(--rd-hover);
     border-color: var(--rd-accent-border);
+}
+
+body.st-modern.st-read-edge-mode #st-read-left:is([data-edge-side='top'], [data-edge-side='bottom']).is-collapsed .st-edge-tab-left:hover,
+body.st-modern.st-read-edge-mode #st-read-left:is([data-edge-side='top'], [data-edge-side='bottom']).is-collapsed .st-edge-tab-left:active {
+    width: 78px;
+    height: 28px;
 }
 
 /* 首次引导期间柔和呼吸脉冲，明确指示耳标所在位置 */
@@ -1239,7 +1425,6 @@ body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left:ac
 
 body.st-modern.st-read-edge-mode #st-read-left.is-guided .st-edge-tab-left {
     opacity: 0.92 !important;
-    width: 30px !important;
     border-color: var(--rd-accent-border);
     animation: stEdgePulse 1.5s ease-in-out 3;
 }

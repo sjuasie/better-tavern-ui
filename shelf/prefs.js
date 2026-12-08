@@ -10,6 +10,7 @@
  */
 
 import { isSyncStoreReady, getSyncedPrefs, writeSyncedPrefs } from './sync-store.js';
+import { MOB_TAB_SIDES, MOB_BAR_DIRS, MOB_V_ALIGNS, MOB_H_ALIGNS } from '../ui/reader-layout.js';
 
 const STORAGE_KEY = 'better-tavern-ui:prefs:v6';
 const LEGACY_STORAGE_KEY = 'st-modern-ui:prefs:v6';
@@ -38,6 +39,16 @@ export const DEFAULTS = {
     showBadge: true,
     showTime: true,
     manageFloatingWidgets: true, // 是否自动收纳管理社区工具悬浮按钮（互不重叠，随阅读页侧栏同步显隐）
+    experimentalBatchImporter: false, // 实验性：千卡级极速大批量导入引擎（IDAT 跳过切片 + 并发导入 + 可选紧凑虚拟列表）
+    mobReadTabSide: 'left', // 手机/窄屏阅读页耳标停靠边：left | right | top | bottom
+    mobReadTabOffset: 4, // 手机/窄屏阅读页耳标沿边偏移百分比（0–100）
+    mobReadNavDir: 'vertical', // 手机/窄屏阅读页导航栏方向：vertical | horizontal
+    mobReadNavV: 'top', // 手机/窄屏阅读页导航栏垂直位置：top | middle | bottom
+    mobReadNavH: 'left', // 手机/窄屏阅读页导航栏水平位置：left | center | right
+    mobReadSetDir: 'vertical', // 手机/窄屏阅读页设置栏方向：vertical | horizontal
+    mobReadSetV: 'bottom', // 手机/窄屏阅读页设置栏垂直位置：top | middle | bottom
+    mobReadSetH: 'right', // 手机/窄屏阅读页设置栏水平位置：left | center | right
+    mobReadDoubleTap: false, // 手机/窄屏阅读页双击聊天阅读区展开设置栏
 };
 
 let cache = null;
@@ -69,6 +80,16 @@ function sanitizeOverrides(raw) {
     if (out.skinScope && out.skinScope !== 'shell') {
         out.skinScope = 'all';
     }
+    if (out.mobReadTabSide && !MOB_TAB_SIDES.has(out.mobReadTabSide)) delete out.mobReadTabSide;
+    if (out.mobReadTabOffset !== undefined) {
+        out.mobReadTabOffset = Math.min(100, Math.max(0, Math.round(out.mobReadTabOffset)));
+    }
+    if (out.mobReadNavDir && !MOB_BAR_DIRS.has(out.mobReadNavDir)) delete out.mobReadNavDir;
+    if (out.mobReadNavV && !MOB_V_ALIGNS.has(out.mobReadNavV)) delete out.mobReadNavV;
+    if (out.mobReadNavH && !MOB_H_ALIGNS.has(out.mobReadNavH)) delete out.mobReadNavH;
+    if (out.mobReadSetDir && !MOB_BAR_DIRS.has(out.mobReadSetDir)) delete out.mobReadSetDir;
+    if (out.mobReadSetV && !MOB_V_ALIGNS.has(out.mobReadSetV)) delete out.mobReadSetV;
+    if (out.mobReadSetH && !MOB_H_ALIGNS.has(out.mobReadSetH)) delete out.mobReadSetH;
     return out;
 }
 

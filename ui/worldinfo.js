@@ -15,7 +15,7 @@
  *     随酒馆原生 settings.json 落盘，自动兼容 ST 服务端多端共享与 TauriTavern 双端 data/ 同步。
  */
 
-import { esc, getCtx, coverUrl } from '../shelf/util.js';
+import { esc, getCtx, coverUrl, zhCollator } from '../shelf/util.js';
 import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
 import {
     WI_GROUP_COLORS,
@@ -40,6 +40,7 @@ const TRANSFER_MODAL_ID = 'st-wi-transfer-modal';
 const LONG_PRESS_MS = 420;
 const LONG_PRESS_MOVE_TOL = 8;
 const COLLAPSE_HEIGHT_PX = 360;
+const SEARCH_DEBOUNCE_MS = 150;
 
 const POSITIONS = [
     { value: 0, short: '定义前', label: '角色定义之前' },
@@ -178,6 +179,8 @@ const state = {
 
     // 生命周期与回调
     editorResizeObserver: null,
+    bookSearchTimer: 0,
+    entrySearchTimer: 0,
     unsubSyncStore: null,
     unsubPrefs: null,
     escHandler: null,
@@ -360,7 +363,7 @@ function matchesPosFilter(entry, filterId) {
 function sortEntries(entries, sortId) {
     const arr = [...entries];
     const byOrderAsc = (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0);
-    const byTitleAsc = (a, b) => entryDisplayName(a).localeCompare(entryDisplayName(b), 'zh');
+    const byTitleAsc = (a, b) => zhCollator.compare(entryDisplayName(a), entryDisplayName(b));
     const byUidAsc = (a, b) => (Number(a.uid) || 0) - (Number(b.uid) || 0);
     const byLen = (a, b) => String(a.content ?? '').length - String(b.content ?? '').length;
     const byDepth = (a, b) => (Number(a.depth) || 0) - (Number(b.depth) || 0);
@@ -416,39 +419,102 @@ function getEntriesArray() {
     return Object.values(raw);
 }
 
+let boundCharsCache = null;
+
+function invalidateBoundCharsCache() {
+    boundCharsCache = null;
+}
+
 function getBoundCharsMap() {
-    const map = new Map();
     const chars = getCtx()?.characters ?? [];
     const charLore = Array.isArray(wiModCache?.world_info?.charLore) ? wiModCache.world_info.charLore : [];
 
-    const push = (bookName, entry) => {
+    if (
+        boundCharsCache &&
+        boundCharsCache.charsRef === chars &&
+        boundCharsCache.charsLen === chars.length &&
+        boundCharsCache.charLoreRef === charLore &&
+        boundCharsCache.charLoreLen === charLore.length
+    ) {
+        return boundCharsCache.map;
+    }
+
+    const map = new Map();
+    const seenByBook = new Map();
+    const charLoreByBase = new Map();
+    for (let i = 0; i < charLore.length; i++) {
+        const e = charLore[i];
+        if (e?.name && Array.isArray(e.extraBooks) && e.extraBooks.length > 0) {
+            charLoreByBase.set(e.name, e.extraBooks);
+        }
+    }
+
+    const push = (bookName, info, isAux) => {
         if (!bookName) return;
-        if (!map.has(bookName)) map.set(bookName, []);
-        const list = map.get(bookName);
-        const existing = list.find(c => c.idx === entry.idx);
-        if (!existing) {
+        let list = map.get(bookName);
+        let seen = seenByBook.get(bookName);
+        if (!list) {
+            list = [];
+            seen = new Map();
+            map.set(bookName, list);
+            seenByBook.set(bookName, seen);
+        }
+        const prev = seen.get(info.idx);
+        if (!prev) {
+            const entry = { idx: info.idx, ch: info.ch, name: info.name, isAux };
+            seen.set(info.idx, entry);
             list.push(entry);
-        } else if (!entry.isAux && existing.isAux) {
-            existing.isAux = false;
+        } else if (!isAux && prev.isAux) {
+            prev.isAux = false;
         }
     };
 
     for (let i = 0; i < chars.length; i++) {
         const ch = chars[i];
         if (!ch) continue;
-        const baseInfo = {
+        const info = {
             idx: i,
+            ch,
             name: ch.name ?? '未命名',
-            thumb: coverUrl(ch),
         };
         const w = ch?.data?.extensions?.world || ch?.extensions?.world;
-        if (w) push(w, { ...baseInfo, isAux: false });
+        if (w) push(w, info, false);
 
-        const rawAvatar = String(ch.avatar ?? '');
-        const base = rawAvatar.replace(/\.[^.]+$/, '');
-        if (base) {
-            const extra = charLore.find(e => e?.name === base || e?.name === rawAvatar)?.extraBooks ?? [];
-            for (const ew of extra) push(ew, { ...baseInfo, isAux: true });
+        if (charLoreByBase.size > 0) {
+            const rawAvatar = String(ch.avatar ?? '');
+            const base = rawAvatar.replace(/\.[^.]+$/, '');
+            const extra = (base && charLoreByBase.get(base)) || (rawAvatar && charLoreByBase.get(rawAvatar));
+            if (extra) {
+                for (let j = 0; j < extra.length; j++) {
+                    push(extra[j], info, true);
+                }
+            }
+        }
+    }
+
+    boundCharsCache = {
+        charsRef: chars,
+        charsLen: chars.length,
+        charLoreRef: charLore,
+        charLoreLen: charLore.length,
+        map,
+    };
+    return map;
+}
+
+function buildBookToGroupsMap(groups = getWorldInfoGroups()) {
+    const map = new Map();
+    for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        const books = Array.isArray(g?.books) ? g.books : [];
+        for (let j = 0; j < books.length; j++) {
+            const b = books[j];
+            let list = map.get(b);
+            if (!list) {
+                list = [];
+                map.set(b, list);
+            }
+            list.push(g);
         }
     }
     return map;
@@ -560,14 +626,13 @@ function scheduleTokenCalibration(uid, text, { immediate = false } = {}) {
     }
 }
 
-function getExistingBooksInGroup(group) {
+function getExistingBooksInGroup(group, bookSet = new Set(state.books)) {
     if (!group) return [];
-    const bookSet = new Set(state.books);
     return group.books.filter(b => bookSet.has(b));
 }
 
-function getGroupActiveStats(group) {
-    const existing = getExistingBooksInGroup(group);
+function getGroupActiveStats(group, bookSet = new Set(state.books)) {
+    const existing = getExistingBooksInGroup(group, bookSet);
     let activeCount = 0;
     for (const b of existing) {
         if (state.globalActive.has(b)) activeCount += 1;
@@ -584,13 +649,12 @@ function getGroupActiveStats(group) {
     return { existing, activeCount, total, status };
 }
 
-function getVisibleHubBooks({ ignoreHideBound = false } = {}) {
-    const boundMap = getBoundCharsMap();
-    const groups = getWorldInfoGroups();
+function getVisibleHubBooks({ ignoreHideBound = false, boundMap = getBoundCharsMap(), groups = getWorldInfoGroups(), bookGroupsMap = null } = {}) {
     const groupedSet = new Set();
     for (const g of groups) {
         for (const b of g.books) groupedSet.add(b);
     }
+    const groupsLookup = bookGroupsMap || buildBookToGroupsMap(groups);
 
     const activeGroup = state.hubFilter === 'group' ? getWorldInfoGroupById(state.hubGroupId) : null;
     if (state.hubFilter === 'group' && !activeGroup) {
@@ -598,30 +662,40 @@ function getVisibleHubBooks({ ignoreHideBound = false } = {}) {
         state.hubGroupId = null;
     }
 
+    const activeGroupSet = activeGroup ? new Set(activeGroup.books) : null;
     const shouldHideBound = !ignoreHideBound && state.hideBound && state.hubFilter !== 'bound';
     const q = state.bookQuery.trim().toLowerCase();
-    let list = state.books.filter(name => {
-        if (state.hubFilter === 'active' && !state.globalActive.has(name)) return false;
-        if (state.hubFilter === 'bound' && !(boundMap.get(name)?.length > 0)) return false;
-        if (state.hubFilter === 'ungrouped' && groupedSet.has(name)) return false;
-        if (state.hubFilter === 'group' && activeGroup && !activeGroup.books.includes(name)) return false;
-        if (shouldHideBound && (boundMap.get(name)?.length ?? 0) > 0) return false;
-        if (q) {
-            const gNames = getGroupsForBook(name, groups).map(g => g.name);
-            const cNames = (boundMap.get(name) ?? []).map(c => c.name);
-            const hay = [name, ...gNames, ...cNames].join('\n').toLowerCase();
-            if (!hay.includes(q)) return false;
-        }
-        return true;
-    });
+    const list = [];
+    let hiddenBoundCount = 0;
 
-    const byNameAsc = (a, b) => a.localeCompare(b, 'zh');
+    for (let i = 0; i < state.books.length; i++) {
+        const name = state.books[i];
+        if (state.hubFilter === 'active' && !state.globalActive.has(name)) continue;
+        const boundChars = boundMap.get(name);
+        const isBound = Boolean(boundChars && boundChars.length > 0);
+        if (state.hubFilter === 'bound' && !isBound) continue;
+        if (state.hubFilter === 'ungrouped' && groupedSet.has(name)) continue;
+        if (activeGroupSet && !activeGroupSet.has(name)) continue;
+        if (q) {
+            const gNames = (groupsLookup.get(name) ?? []).map(g => g.name);
+            const cNames = (boundChars ?? []).map(c => c.name);
+            const hay = [name, ...gNames, ...cNames].join('\n').toLowerCase();
+            if (!hay.includes(q)) continue;
+        }
+        if (shouldHideBound && isBound) {
+            hiddenBoundCount += 1;
+            continue;
+        }
+        list.push(name);
+    }
+
+    const byNameAsc = (a, b) => zhCollator.compare(a, b);
     switch (state.bookSort) {
         case 'name_asc':
             list.sort(byNameAsc);
             break;
         case 'name_desc':
-            list.sort((a, b) => byNameAsc(b, a));
+            list.sort((a, b) => zhCollator.compare(b, a));
             break;
         case 'bound':
             list.sort(
@@ -641,6 +715,7 @@ function getVisibleHubBooks({ ignoreHideBound = false } = {}) {
             break;
     }
 
+    list.hiddenBoundCount = hiddenBoundCount;
     return list;
 }
 
@@ -670,6 +745,7 @@ function getVisibleSortedEntries() {
 /* ------------------------------------------------------------------ */
 
 async function syncBookList() {
+    invalidateBoundCharsCache();
     try {
         const mod = await getWiMod();
         state.books = Array.isArray(mod.world_names) ? [...mod.world_names] : [];
@@ -1610,7 +1686,7 @@ function getVisiblePickerBooks() {
             (a, b) =>
                 Number(state.groupModalPickSet.has(b)) - Number(state.groupModalPickSet.has(a)) ||
                 Number(state.globalActive.has(b)) - Number(state.globalActive.has(a)) ||
-                a.localeCompare(b, 'zh'),
+                zhCollator.compare(a, b),
         );
 }
 
@@ -1963,7 +2039,7 @@ function getTransferCandidateBooks() {
         .sort(
             (a, b) =>
                 Number(state.globalActive.has(b)) - Number(state.globalActive.has(a)) ||
-                a.localeCompare(b, 'zh'),
+                zhCollator.compare(a, b),
         );
 }
 
@@ -2280,6 +2356,7 @@ function renderGroupSidebar() {
     }
 
     const totalCount = state.books.length;
+    const bookSet = new Set(state.books);
     const activeCount = state.books.filter(b => state.globalActive.has(b)).length;
     const boundCount = state.books.filter(b => (boundMap.get(b)?.length ?? 0) > 0).length;
     const ungroupedCount = state.books.filter(b => !groupedBooks.has(b)).length;
@@ -2334,7 +2411,7 @@ function renderGroupSidebar() {
         for (const g of groups) {
             const active = state.hubFilter === 'group' && state.hubGroupId === g.id;
             const selected = state.groupSelectMode && state.selectedGroupIds.has(g.id);
-            const stats = getGroupActiveStats(g);
+            const stats = getGroupActiveStats(g, bookSet);
             const swTitle =
                 stats.status === 'all'
                     ? `分组「${g.name}」已全部开启（${stats.activeCount}/${stats.total}），点击一键全部关闭`
@@ -2411,7 +2488,7 @@ function renderPresetStrip(groups = getWorldInfoGroups()) {
             <div class="st-wi-guide-info">
                 <span class="st-wi-guide-ico"><i class="fa-solid fa-layer-group"></i></span>
                 <div class="st-wi-guide-copy">
-                    <strong>创建世界书分组预设</strong>
+                    <strong>创建世界书分组（批量开启）</strong>
                     <span>把常用的文风、世界观或玩法世界书打包成组，支持一键全开 / 全关并自动跨设备同步</span>
                 </div>
             </div>
@@ -2499,34 +2576,25 @@ function renderActiveStrip() {
     const undoList = state.lastClosedGlobalBooks.filter(b => state.books.includes(b));
     const groups = getWorldInfoGroups();
     const activeGroups = groups.filter(g => getGroupActiveStats(g).activeCount > 0);
+    const inActiveView = state.hubFilter === 'active' && !state.hubGroupId;
 
-    // 手机端单栏整合：将「分组预设一键开启」入口并入全局状态条，点击直接滑出左侧边栏统一设置
+    // 手机端单栏整合：「批量开启」按钮打开左侧分组边栏进行批量开关
     const presetBtnHtml = `
-        <button type="button" class="st-wi-preset-open-btn${activeGroups.length > 0 ? ' is-on' : ''}" data-act="toggle-gside" title="打开左侧分组预设边栏，管理分组或一键开启世界书预设">
+        <button type="button" class="st-wi-preset-open-btn${activeGroups.length > 0 ? ' is-on' : ''}" data-act="toggle-gside" title="打开左侧分组边栏，管理分组或批量开启世界书">
             <i class="fa-solid fa-layer-group"></i>
-            <span>分组预设${groups.length > 0 ? ` (${activeGroups.length}/${groups.length})` : ''}</span>
+            <span>批量开启${groups.length > 0 ? ` (${activeGroups.length}/${groups.length})` : ''}</span>
         </button>`;
-
-    const activeGroupChipsHtml = activeGroups
-        .map(g => {
-            const st = getGroupActiveStats(g);
-            return `
-                <button type="button" class="st-wi-active-grp-pill" data-act="toggle-gside" title="分组「${esc(g.name)}」已开 ${st.activeCount}/${st.total} 本（点击打开分组边栏设置）">
-                    <span class="st-wi-gdot-color"${g.color ? ` style="background:${esc(g.color)}"` : ''}></span>
-                    <span>${esc(g.name)} ${st.activeCount}/${st.total}</span>
-                </button>`;
-        })
-        .join('');
 
     if (activeBooks.length === 0) {
         strip.classList.add('is-empty');
         strip.innerHTML = `
             ${presetBtnHtml}
-            <div class="st-wi-active-meta">
+            <button type="button" class="st-wi-active-jump${inActiveView ? ' is-current' : ''}" data-hub-filter="active" title="点击查看侧边栏「已全局开启」世界书页面">
                 <span class="st-wi-nav-lamp"></span>
                 <span class="st-wi-active-label">未开启全局世界书</span>
-                <span class="st-wi-active-hint">点击下方世界书开关或左侧分组总开关即可开启</span>
-            </div>
+                <span class="st-wi-active-hint">点击查看已开启页面</span>
+                <i class="fa-solid fa-chevron-right st-wi-active-arrow" aria-hidden="true"></i>
+            </button>
             ${
                 undoList.length > 0
                     ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs st-wi-undo-btn" data-act="undo-close-global">
@@ -2540,26 +2608,12 @@ function renderActiveStrip() {
     strip.classList.remove('is-empty');
     strip.innerHTML = `
         ${presetBtnHtml}
-        <div class="st-wi-active-meta">
+        <button type="button" class="st-wi-active-jump is-on${inActiveView ? ' is-current' : ''}" data-hub-filter="active" title="点击进入「已全局开启」页面管理这 ${activeBooks.length} 本世界书">
             <span class="st-wi-nav-lamp is-on"></span>
-            <span class="st-wi-active-label">已开 <strong>${activeBooks.length}</strong> 本</span>
-        </div>
-        <div class="st-wi-active-chips">
-            ${activeGroupChipsHtml}
-            ${activeBooks
-                .map(
-                    name => `
-                <span class="st-wi-active-pill">
-                    <button type="button" class="st-wi-active-open" data-act="open-book" data-book="${esc(name)}" title="点击编辑「${esc(name)}」">
-                        ${esc(name)}
-                    </button>
-                    <button type="button" class="st-wi-active-off" data-act="toggle-global" data-book="${esc(name)}" title="关闭「${esc(name)}」全局启用">
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
-                </span>`,
-                )
-                .join('')}
-        </div>
+            <span class="st-wi-active-label">已开启 <strong>${activeBooks.length}</strong> 本<span class="st-wi-active-sub">全局世界书</span></span>
+            <span class="st-wi-active-hint">${activeGroups.length > 0 ? `含 ${activeGroups.length} 个开启分组 · ` : ''}点击查看</span>
+            <i class="fa-solid fa-chevron-right st-wi-active-arrow" aria-hidden="true"></i>
+        </button>
         <button type="button" class="st-btn st-btn-ghost st-btn-xs st-wi-clear-global-btn" data-act="close-all-global" title="一键关闭全部正在开启的全局世界书">
             <i class="fa-solid fa-power-off"></i><span>全关</span>
         </button>`;
@@ -2627,8 +2681,9 @@ function renderGroupContextBanner() {
 function buildBookBindChipsHtml(name, boundChars, special, { maxChars = 3 } = {}) {
     const parts = [];
     for (const c of boundChars.slice(0, maxChars)) {
-        const avatarHtml = c.thumb
-            ? `<img class="st-wi-bchar-av" src="${esc(c.thumb)}" alt="" loading="lazy" decoding="async" draggable="false">`
+        const thumb = c.thumb || (c.ch ? coverUrl(c.ch) : '');
+        const avatarHtml = thumb
+            ? `<img class="st-wi-bchar-av" src="${esc(thumb)}" alt="" loading="lazy" decoding="async" draggable="false">`
             : `<i class="fa-solid fa-link"></i>`;
         parts.push(
             `<button type="button" class="st-wi-bcard-char" data-char-idx="${c.idx}" title="${c.isAux ? '附加世界书 · ' : '角色主世界书 · '}点击查看角色「${esc(c.name)}」">
@@ -2691,12 +2746,12 @@ function renderHubMain() {
     const els = state.els;
     if (!els) return;
 
-    const visibleBooks = getVisibleHubBooks();
-    const unfilteredBoundBooks = getVisibleHubBooks({ ignoreHideBound: true });
-    const hiddenBoundCount = Math.max(0, unfilteredBoundBooks.length - visibleBooks.length);
     const boundMap = getBoundCharsMap();
     const special = getSpecialBookBindings();
     const allGroups = getWorldInfoGroups();
+    const bookGroupsMap = buildBookToGroupsMap(allGroups);
+    const visibleBooks = getVisibleHubBooks({ boundMap, groups: allGroups, bookGroupsMap });
+    const hiddenBoundCount = Number(visibleBooks.hiddenBoundCount) || 0;
     const activeGroup = state.hubFilter === 'group' ? getWorldInfoGroupById(state.hubGroupId) : null;
     const isList = state.bookView === 'list';
 
@@ -2786,7 +2841,7 @@ function renderHubMain() {
             .map(name => {
                 const isGlobal = state.globalActive.has(name);
                 const selected = state.bookSelectMode && state.selectedBooks.has(name);
-                const groups = getGroupsForBook(name, allGroups);
+                const groups = bookGroupsMap.get(name) ?? [];
                 const boundChars = boundMap.get(name) ?? [];
                 const groupPillsHtml = buildBookGroupPillsHtml(name, groups);
                 const bindChipsHtml = buildBookBindChipsHtml(name, boundChars, special, { maxChars: 2 });
@@ -2833,7 +2888,7 @@ function renderHubMain() {
             .map(name => {
                 const isGlobal = state.globalActive.has(name);
                 const selected = state.bookSelectMode && state.selectedBooks.has(name);
-                const groups = getGroupsForBook(name, allGroups);
+                const groups = bookGroupsMap.get(name) ?? [];
                 const boundChars = boundMap.get(name) ?? [];
                 const groupPillsHtml = buildBookGroupPillsHtml(name, groups);
                 const bindChipsHtml = buildBookBindChipsHtml(name, boundChars, special, { maxChars: 3 });
@@ -3471,27 +3526,29 @@ export async function mountWorldInfoView(
                             </button>
                         </div>
 
-                        <div class="st-wi-hub-tools">
+                        <div class="st-wi-hub-tools-wrap">
                             <input type="search" class="st-wi-book-search" placeholder="搜索世界书、分组或角色…" autocomplete="off" spellcheck="false">
-                            <button type="button" class="st-wi-filter-pill st-wi-hidebound-btn" data-act="toggle-hide-bound" title="隐藏已绑定角色卡的世界书，方便挑选独立世界书">
-                                <i class="fa-solid fa-link-slash"></i><span>隐藏角色绑定</span>
-                            </button>
-                            <div class="st-wi-view-seg" role="group" aria-label="世界书展示模式">
-                                <button type="button" data-wi-view="grid" title="卡片平铺"><i class="fa-solid fa-table-cells-large"></i></button>
-                                <button type="button" data-wi-view="list" title="紧凑列表"><i class="fa-solid fa-bars-staggered"></i></button>
+                            <div class="st-wi-hub-tools">
+                                <button type="button" class="st-wi-filter-pill st-wi-hidebound-btn" data-act="toggle-hide-bound" title="隐藏已绑定角色卡的世界书，方便挑选独立世界书">
+                                    <i class="fa-solid fa-link-slash"></i><span>隐藏角色绑定</span>
+                                </button>
+                                <div class="st-wi-view-seg" role="group" aria-label="世界书展示模式">
+                                    <button type="button" data-wi-view="grid" title="卡片平铺"><i class="fa-solid fa-table-cells-large"></i></button>
+                                    <button type="button" data-wi-view="list" title="紧凑列表"><i class="fa-solid fa-bars-staggered"></i></button>
+                                </div>
+                                <select class="st-wi-book-sort" title="世界书排序">
+                                    ${BOOK_SORT_OPTIONS.map(o => `<option value="${o.id}">${o.label}</option>`).join('')}
+                                </select>
+                                <button type="button" class="st-btn st-btn-primary st-btn-xs st-wi-new-btn" data-act="new-book" title="新建世界书">
+                                    <i class="fa-solid fa-plus"></i><span>新建</span>
+                                </button>
+                                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="import-book" title="批量导入世界书">
+                                    <i class="fa-solid fa-file-arrow-up"></i><span>导入</span>
+                                </button>
+                                <button type="button" class="st-btn st-btn-ghost st-wi-close-btn" data-act="close-studio" title="退出世界书">
+                                    <i class="fa-solid fa-xmark"></i><span>关闭</span>
+                                </button>
                             </div>
-                            <select class="st-wi-book-sort" title="世界书排序">
-                                ${BOOK_SORT_OPTIONS.map(o => `<option value="${o.id}">${o.label}</option>`).join('')}
-                            </select>
-                            <button type="button" class="st-btn st-btn-primary st-btn-xs" data-act="new-book" title="新建世界书">
-                                <i class="fa-solid fa-plus"></i><span>新建</span>
-                            </button>
-                            <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="import-book" title="批量导入世界书">
-                                <i class="fa-solid fa-file-arrow-up"></i><span>导入</span>
-                            </button>
-                            <button type="button" class="st-btn st-btn-ghost st-wi-close-btn" data-act="close-studio" title="退出世界书">
-                                <i class="fa-solid fa-xmark"></i><span>关闭</span>
-                            </button>
                         </div>
                     </header>
 
@@ -3700,7 +3757,16 @@ export async function mountWorldInfoView(
 
     state.els.bookSearch.addEventListener('input', () => {
         state.bookQuery = state.els.bookSearch.value;
-        renderHubMain();
+        window.clearTimeout(state.bookSearchTimer);
+        if (!state.bookQuery.trim()) {
+            state.bookSearchTimer = 0;
+            renderHubMain();
+            return;
+        }
+        state.bookSearchTimer = window.setTimeout(() => {
+            state.bookSearchTimer = 0;
+            renderHubMain();
+        }, SEARCH_DEBOUNCE_MS);
     });
 
     state.els.bookSortSelect.addEventListener('change', () => {
@@ -3711,7 +3777,16 @@ export async function mountWorldInfoView(
 
     state.els.entrySearch.addEventListener('input', () => {
         state.entryQuery = state.els.entrySearch.value;
-        renderEntries();
+        window.clearTimeout(state.entrySearchTimer);
+        if (!state.entryQuery.trim()) {
+            state.entrySearchTimer = 0;
+            renderEntries();
+            return;
+        }
+        state.entrySearchTimer = window.setTimeout(() => {
+            state.entrySearchTimer = 0;
+            renderEntries();
+        }, SEARCH_DEBOUNCE_MS);
     });
 
     state.els.posSelect.addEventListener('change', () => {
@@ -4618,6 +4693,11 @@ export function handleWorldInfoBack() {
 }
 
 export function unmountWorldInfoView() {
+    window.clearTimeout(state.bookSearchTimer);
+    state.bookSearchTimer = 0;
+    window.clearTimeout(state.entrySearchTimer);
+    state.entrySearchTimer = 0;
+    invalidateBoundCharsCache();
     cancelTokenCalibration();
     if (state.saveTimer) {
         void flushSave();
