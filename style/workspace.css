@@ -381,6 +381,17 @@ body.st-modern #st-workspace .st-ws-expand-btn.is-active {
     color: var(--sh-accent-fg);
 }
 
+body.st-modern #st-workspace .st-ws-mob-more-wrap {
+    display: none;
+}
+
+body.st-modern #st-workspace .st-ws-close-btn {
+    width: var(--st-ctl-md);
+    height: var(--st-ctl-md);
+    font-size: var(--st-ico-md);
+    flex: 0 0 auto;
+}
+
 /* 手机端顶栏内嵌横向分组条（桌面端隐藏，仅 <= 768px 显示于 ☰ 与右侧按钮之间） */
 body.st-modern #st-workspace .st-ws-mob-tabs-wrap {
     display: none;
@@ -1684,9 +1695,96 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
 
     body.st-modern #st-workspace .st-ws-layout-btn,
     body.st-modern #st-workspace .st-ws-expand-btn {
+        display: none !important;
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-wrap {
+        position: relative;
+        display: block;
+        flex: 0 0 auto;
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-wrap[hidden] {
+        display: none !important;
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-btn,
+    body.st-modern #st-workspace .st-ws-close-btn {
+        width: 28px;
         height: 28px;
-        padding: 0 7px;
-        font-size: var(--st-fs-sm);
+        font-size: var(--st-ico-md);
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-btn.is-open,
+    body.st-modern #st-workspace .st-ws-mob-more-btn.has-active {
+        background: var(--sh-sel-bg);
+        color: var(--sh-accent-fg);
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-menu {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        min-width: 168px;
+        padding: 5px;
+        border-radius: var(--st-r-md);
+        border: 1px solid var(--sh-line-strong);
+        background: var(--sh-bg-card);
+        box-shadow: var(--sh-shadow-md);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        z-index: 60;
+        box-sizing: border-box;
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-menu[hidden] {
+        display: none !important;
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: var(--st-ctl-md);
+        padding: 0 10px;
+        border: 0;
+        border-radius: var(--st-r-sm);
+        background: transparent;
+        color: var(--sh-fg);
+        font-family: inherit;
+        font-size: var(--st-fs-md);
+        text-align: left;
+        white-space: nowrap;
+        cursor: pointer;
+        box-sizing: border-box;
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-item[hidden] {
+        display: none !important;
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-item i {
+        width: 14px;
+        text-align: center;
+        color: var(--sh-fg2);
+        font-size: var(--st-ico-sm);
+        flex: 0 0 auto;
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-item:hover {
+        background: var(--sh-hover);
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-item.is-active {
+        background: var(--sh-sel-bg);
+        color: var(--sh-accent-fg);
+        font-weight: 500;
+    }
+
+    body.st-modern #st-workspace .st-ws-mob-more-item.is-active i {
+        color: var(--sh-accent-fg);
     }
 
     body.st-modern #st-workspace .st-ws-sub-toggle {

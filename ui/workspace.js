@@ -257,6 +257,9 @@ const state = {
     onMountWorldInfo: null,
     onUnmountWorldInfo: null,
     onSkinChange: null,
+    outsidePointerHandler: null,
+    escHandler: null,
+    unsubPrefs: null,
 };
 
 function getModuleInfo(moduleId) {
@@ -491,20 +494,50 @@ function applyPagedView(subId = state.activeSubId) {
     }
 }
 
+function setMobMoreMenuOpen(open) {
+    const els = state.els;
+    if (!els?.mobMoreMenu || !els?.mobMoreBtn) return;
+    const next = Boolean(open) && !els.mobMoreWrap?.hidden;
+    els.mobMoreMenu.hidden = !next;
+    els.mobMoreBtn.classList.toggle('is-open', next);
+    els.mobMoreBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+}
+
+function syncMobMoreWrapState() {
+    const els = state.els;
+    if (!els?.mobMoreWrap) return;
+    const show = Boolean((els.layoutToggle && !els.layoutToggle.hidden) || (els.expandToggle && !els.expandToggle.hidden));
+    els.mobMoreWrap.hidden = !show;
+    if (!show) setMobMoreMenuOpen(false);
+}
+
 function syncLayoutModeButton() {
     const btn = state.els?.layoutToggle;
     if (!btn) return;
     const show = state.subItems.length > 1 && state.activeModule !== 'worldinfo';
     btn.hidden = !show;
-    if (!show) return;
     const paged = getLayoutMode() === 'paged';
-    btn.classList.toggle('is-active', paged);
-    btn.title = paged
-        ? '当前为每页一组模式，点击切回全量平铺滚动'
-        : '当前为全量平铺滚动模式，点击切换为每页一组';
-    btn.innerHTML = paged
-        ? '<i class="fa-solid fa-bars-staggered"></i><span>平铺</span>'
-        : '<i class="fa-regular fa-clone"></i><span>分页</span>';
+    if (show) {
+        btn.classList.toggle('is-active', paged);
+        btn.title = paged
+            ? '当前为每页一组模式，点击切回全量平铺滚动'
+            : '当前为全量平铺滚动模式，点击切换为每页一组';
+        btn.innerHTML = paged
+            ? '<i class="fa-solid fa-bars-staggered"></i><span>平铺</span>'
+            : '<i class="fa-regular fa-clone"></i><span>分页</span>';
+    }
+    const mobItem = state.els?.mobMoreLayout;
+    if (mobItem) {
+        mobItem.hidden = !show;
+        if (show) {
+            mobItem.classList.toggle('is-active', paged);
+            mobItem.innerHTML = paged
+                ? '<i class="fa-solid fa-bars-staggered"></i><span>切换为全量平铺</span>'
+                : '<i class="fa-regular fa-clone"></i><span>切换为每页一组</span>';
+        }
+    }
+    state.els?.mobMoreBtn?.classList.toggle('has-active', show && paged);
+    syncMobMoreWrapState();
 }
 
 function collectWorkspaceCollapsibles() {
@@ -534,14 +567,21 @@ function collectWorkspaceCollapsibles() {
 function syncExpandAllButton() {
     const btn = state.els?.expandToggle;
     if (!btn) return;
+    const mobItem = state.els?.mobMoreExpand;
     if (state.activeModule === 'worldinfo') {
         btn.hidden = true;
+        if (mobItem) mobItem.hidden = true;
+        syncMobMoreWrapState();
         return;
     }
     const { drawers, details } = collectWorkspaceCollapsibles();
     const total = drawers.length + details.length;
     btn.hidden = total === 0;
-    if (total === 0) return;
+    if (mobItem) mobItem.hidden = total === 0;
+    if (total === 0) {
+        syncMobMoreWrapState();
+        return;
+    }
 
     let closedCount = 0;
     for (const d of drawers) {
@@ -557,6 +597,13 @@ function syncExpandAllButton() {
     btn.innerHTML = allExpanded
         ? '<i class="fa-solid fa-angles-up"></i><span>折叠</span>'
         : '<i class="fa-solid fa-angles-down"></i><span>展开</span>';
+    if (mobItem) {
+        mobItem.classList.toggle('is-active', allExpanded);
+        mobItem.innerHTML = allExpanded
+            ? '<i class="fa-solid fa-angles-up"></i><span>折叠全部设置项</span>'
+            : '<i class="fa-solid fa-angles-down"></i><span>展开全部设置项</span>';
+    }
+    syncMobMoreWrapState();
 }
 
 function toggleAllWorkspaceCollapsibles() {
@@ -1330,6 +1377,7 @@ function renderModalRail() {
 }
 
 function setSubDrawerOpen(open) {
+    if (open) setMobMoreMenuOpen(false);
     state.root?.classList.toggle('is-sub-drawer-open', !!open);
 }
 
@@ -1859,6 +1907,7 @@ export function openWorkspace(moduleId, opts = {}) {
     state.els.subTitle.textContent = info.title;
     state.els.subSearch.value = '';
     state.subQuery = '';
+    setMobMoreMenuOpen(false);
 
     document.body.classList.add('st-ws-open');
     syncPopupSkinState();
@@ -1997,6 +2046,7 @@ function hostNativeDrawer(drawerId, mode) {
 
 export function closeWorkspace() {
     if (!state.mounted || !state.activeModule) return;
+    setMobMoreMenuOpen(false);
     releaseHostedPanel();
     state.activeModule = null;
     document.body.classList.remove('st-ws-open');
@@ -2016,6 +2066,10 @@ export function isWorkspaceOpen() {
 
 export function handleWorkspaceBack() {
     if (!state.mounted || !state.activeModule) return false;
+    if (state.els?.mobMoreMenu && !state.els.mobMoreMenu.hidden) {
+        setMobMoreMenuOpen(false);
+        return true;
+    }
     if (state.root?.classList.contains('is-sub-drawer-open')) {
         setSubDrawerOpen(false);
         return true;
@@ -2116,6 +2170,24 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
                             <i class="fa-solid fa-angles-down"></i>
                             <span class="st-ws-expand-txt">展开</span>
                         </button>
+                        <div class="st-ws-mob-more-wrap" hidden>
+                            <button type="button" class="st-icon-btn st-ws-mob-more-btn" data-act="toggle-mob-more" title="分页与折叠选项" aria-label="分页与折叠选项" aria-expanded="false">
+                                <i class="fa-solid fa-ellipsis-vertical"></i>
+                            </button>
+                            <div class="st-ws-mob-more-menu" role="menu" hidden>
+                                <button type="button" class="st-ws-mob-more-item st-ws-mob-layout-item" data-act="toggle-layout" role="menuitem" hidden>
+                                    <i class="fa-regular fa-clone"></i>
+                                    <span>切换为每页一组</span>
+                                </button>
+                                <button type="button" class="st-ws-mob-more-item st-ws-mob-expand-item" data-act="toggle-expand" role="menuitem" hidden>
+                                    <i class="fa-solid fa-angles-down"></i>
+                                    <span>展开全部设置项</span>
+                                </button>
+                            </div>
+                        </div>
+                        <button type="button" class="st-icon-btn st-ws-close-btn" data-act="close" title="退出设置工作台" aria-label="退出设置工作台">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
                     </div>
                 </header>
                 <div class="st-ws-stage"></div>
@@ -2138,13 +2210,39 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
         mobTabs: root.querySelector('.st-ws-mob-tabs'),
         layoutToggle: root.querySelector('.st-ws-layout-btn'),
         expandToggle: root.querySelector('.st-ws-expand-btn'),
+        mobMoreWrap: root.querySelector('.st-ws-mob-more-wrap'),
+        mobMoreBtn: root.querySelector('.st-ws-mob-more-btn'),
+        mobMoreMenu: root.querySelector('.st-ws-mob-more-menu'),
+        mobMoreLayout: root.querySelector('.st-ws-mob-layout-item'),
+        mobMoreExpand: root.querySelector('.st-ws-mob-expand-item'),
+        closeBtn: root.querySelector('.st-ws-close-btn'),
         stage: root.querySelector('.st-ws-stage'),
     };
 
     bindSubResizer(root.querySelector('.st-ws-sub-resizer'), state.els.subCol);
 
     root.querySelector('.st-ws-backdrop').addEventListener('click', () => closeWorkspace());
+    state.els.closeBtn?.addEventListener('click', () => closeWorkspace());
     state.els.expandToggle?.addEventListener('click', () => toggleAllWorkspaceCollapsibles());
+    state.els.mobMoreBtn?.addEventListener('click', event => {
+        event.stopPropagation();
+        setMobMoreMenuOpen(Boolean(state.els.mobMoreMenu?.hidden));
+    });
+    state.els.mobMoreLayout?.addEventListener('click', () => {
+        const nextMode = getLayoutMode() === 'paged' ? 'scroll' : 'paged';
+        setMobMoreMenuOpen(false);
+        setPref('wsLayoutMode', nextMode);
+    });
+    state.els.mobMoreExpand?.addEventListener('click', () => {
+        setMobMoreMenuOpen(false);
+        toggleAllWorkspaceCollapsibles();
+    });
+    state.outsidePointerHandler = event => {
+        if (!state.els?.mobMoreMenu || state.els.mobMoreMenu.hidden) return;
+        if (event.target instanceof Node && state.els.mobMoreWrap?.contains(event.target)) return;
+        setMobMoreMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', state.outsidePointerHandler, { passive: true });
     state.els.subToggle.addEventListener('click', () => {
         setSubDrawerOpen(!state.root.classList.contains('is-sub-drawer-open'));
     });
@@ -2230,7 +2328,7 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
     });
 
     let lastWsLayoutMode = getLayoutMode();
-    onPrefsChange(prefs => {
+    state.unsubPrefs = onPrefsChange(prefs => {
         if (state.root && Number.isFinite(prefs.wsSubWidth)) {
             state.root.style.setProperty('--st-ws-sub-w', `${prefs.wsSubWidth}px`);
         }
@@ -2257,12 +2355,17 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
         }
     });
 
-    document.addEventListener('keydown', event => {
+    state.escHandler = event => {
         if (event.key === 'Escape' && isWorkspaceOpen()) {
             if (document.querySelector('dialog[open], .popup[open]')) return;
+            if (state.els?.mobMoreMenu && !state.els.mobMoreMenu.hidden) {
+                setMobMoreMenuOpen(false);
+                return;
+            }
             closeWorkspace();
         }
-    });
+    };
+    document.addEventListener('keydown', state.escHandler);
 }
 
 export function unmountWorkspace() {
@@ -2270,6 +2373,16 @@ export function unmountWorkspace() {
     window.removeEventListener('resize', syncMobileFullscreenState);
     document.removeEventListener('fullscreenchange', syncMobileFullscreenState);
     document.removeEventListener('webkitfullscreenchange', syncMobileFullscreenState);
+    if (state.outsidePointerHandler) {
+        document.removeEventListener('pointerdown', state.outsidePointerHandler);
+        state.outsidePointerHandler = null;
+    }
+    if (state.escHandler) {
+        document.removeEventListener('keydown', state.escHandler);
+        state.escHandler = null;
+    }
+    state.unsubPrefs?.();
+    state.unsubPrefs = null;
     document.body.classList.remove('st-mob-fullscreen');
     closeWorkspace();
     state.root?.remove();

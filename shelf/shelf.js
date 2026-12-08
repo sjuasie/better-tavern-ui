@@ -46,9 +46,14 @@ const BATCH_TAG_ID = 'st-batch-tag-modal';
 const BATCH_DEL_ID = 'st-batch-del-modal';
 const SEARCH_DEBOUNCE_MS = 150;
 const VIRTUAL_THRESHOLD = 48;
-const VIRTUAL_OVERSCAN_ROWS = 2;
-const FAST_SCROLL_VELOCITY_PX = 2800;
-const FAST_SCROLL_SETTLE_MS = 90;
+const VIRTUAL_OVERSCAN_BEHIND = 5;
+const VIRTUAL_OVERSCAN_AHEAD = 8;
+const FAST_SCROLL_VELOCITY_PX = 6500;
+const FAST_SCROLL_SETTLE_MS = 32;
+const COVER_WARMUP_LOOKAHEAD = 36;
+const COVER_WARMUP_BEHIND = 12;
+const COVER_WARMUP_CONCURRENCY = 4;
+const COVER_WARMUP_CACHE_MAX = 600;
 const LONG_PRESS_MS = 420;
 const LONG_PRESS_MOVE_TOL = 8;
 const TAG_COLORS = [
@@ -780,6 +785,10 @@ const vgrid = {
     lastRenderedSeq: -1,
     lastStartIdx: 0,
     lastEndIdx: 0,
+    lastFocusIdx: 0,
+    visStartIdx: 0,
+    visEndIdx: 0,
+    scrollDir: 1,
     rows: [],
     totalRows: 0,
     cols: 1,
@@ -800,6 +809,11 @@ const vgrid = {
     isFastScrolling: false,
     resizeObs: null,
     tpl: null,
+    warmedUrls: new Set(),
+    warmupQueue: [],
+    warmupActive: 0,
+    warmupIdleId: 0,
+    warmupUseRic: false,
 };
 
 function clearVirtualGridInlineStyles() {
@@ -809,35 +823,177 @@ function clearVirtualGridInlineStyles() {
     grid.style.paddingBottom = '';
 }
 
+function cancelCoverWarmup() {
+    vgrid.warmupQueue.length = 0;
+    if (vgrid.warmupIdleId) {
+        if (vgrid.warmupUseRic && typeof window.cancelIdleCallback === 'function') {
+            window.cancelIdleCallback(vgrid.warmupIdleId);
+        } else {
+            window.clearTimeout(vgrid.warmupIdleId);
+        }
+        vgrid.warmupIdleId = 0;
+    }
+}
+
+function rememberWarmedUrl(url) {
+    if (!url) return false;
+    if (vgrid.warmedUrls.has(url)) return false;
+    if (vgrid.warmedUrls.size >= COVER_WARMUP_CACHE_MAX) {
+        const first = vgrid.warmedUrls.values().next().value;
+        if (first !== undefined) vgrid.warmedUrls.delete(first);
+    }
+    vgrid.warmedUrls.add(url);
+    return true;
+}
+
+function pumpCoverWarmup() {
+    if (!state.mounted || !isShelfOpen() || !vgrid.active || vgrid.isFastScrolling) return;
+    while (vgrid.warmupActive < COVER_WARMUP_CONCURRENCY && vgrid.warmupQueue.length > 0) {
+        const job = vgrid.warmupQueue.shift();
+        if (!job || job.seq !== vgrid.renderSeq) continue;
+        if (Math.abs(job.idx - vgrid.lastFocusIdx) > 160) continue;
+        if (!rememberWarmedUrl(job.url)) continue;
+
+        vgrid.warmupActive += 1;
+        const img = new Image();
+        img.decoding = 'async';
+        let settled = false;
+        const done = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            vgrid.warmupActive = Math.max(0, vgrid.warmupActive - 1);
+            if (vgrid.warmupQueue.length > 0 && state.mounted && isShelfOpen() && !vgrid.isFastScrolling) {
+                pumpCoverWarmup();
+            }
+        };
+        const timer = window.setTimeout(done, 8000);
+        img.onload = () => {
+            if (typeof img.decode === 'function') {
+                img.decode().catch(() => {}).finally(done);
+            } else {
+                done();
+            }
+        };
+        img.onerror = done;
+        img.src = job.url;
+    }
+}
+
+function scheduleCoverWarmup(rows, startIdx, endIdx) {
+    cancelCoverWarmup();
+    if (!vgrid.active || vgrid.isFastScrolling || !isShelfOpen() || rows.length <= endIdx - startIdx) return;
+
+    const dir = vgrid.scrollDir >= 0 ? 1 : -1;
+    const seq = vgrid.renderSeq;
+    const aheadCount = COVER_WARMUP_LOOKAHEAD;
+    const behindCount = COVER_WARMUP_BEHIND;
+    const nextQueue = [];
+
+    const pushCandidate = idx => {
+        const row = rows[idx];
+        const url = row ? coverUrl(row.ch) : '';
+        if (url && !vgrid.warmedUrls.has(url)) {
+            nextQueue.push({ url, idx, seq });
+        }
+    };
+
+    if (dir >= 0) {
+        const fwdEnd = Math.min(rows.length, endIdx + aheadCount);
+        for (let i = endIdx; i < fwdEnd; i++) pushCandidate(i);
+        const backStart = Math.max(0, startIdx - behindCount);
+        for (let i = startIdx - 1; i >= backStart; i--) pushCandidate(i);
+    } else {
+        const backStart = Math.max(0, startIdx - aheadCount);
+        for (let i = startIdx - 1; i >= backStart; i--) pushCandidate(i);
+        const fwdEnd = Math.min(rows.length, endIdx + behindCount);
+        for (let i = endIdx; i < fwdEnd; i++) pushCandidate(i);
+    }
+
+    if (nextQueue.length === 0) return;
+    vgrid.warmupQueue = nextQueue;
+
+    if (typeof window.requestIdleCallback === 'function') {
+        vgrid.warmupUseRic = true;
+        vgrid.warmupIdleId = window.requestIdleCallback(
+            () => {
+                vgrid.warmupIdleId = 0;
+                pumpCoverWarmup();
+            },
+            { timeout: 60 },
+        );
+    } else {
+        vgrid.warmupUseRic = false;
+        vgrid.warmupIdleId = window.setTimeout(() => {
+            vgrid.warmupIdleId = 0;
+            pumpCoverWarmup();
+        }, 12);
+    }
+}
+
+function restoreImgSrc(img, highPrio = false) {
+    const src = img.dataset.src;
+    if (!src) return;
+    if (highPrio && 'fetchPriority' in img) {
+        img.fetchPriority = 'high';
+    }
+    img.src = src;
+    img.removeAttribute('data-src');
+    img.removeAttribute('data-prio');
+    rememberWarmedUrl(src);
+}
+
 function flushDeferredShelfImages() {
+    window.clearTimeout(vgrid.fastScrollIdleTimer);
     vgrid.fastScrollIdleTimer = 0;
     vgrid.isFastScrolling = false;
     const grid = state.els?.grid;
     if (!grid) return;
+    const prioImgs = grid.querySelectorAll('img.st-book-img[data-src][data-prio="high"]');
+    for (let i = 0; i < prioImgs.length; i++) {
+        restoreImgSrc(prioImgs[i], true);
+    }
     const imgs = grid.querySelectorAll('img.st-book-img[data-src]');
     for (let i = 0; i < imgs.length; i++) {
-        const img = imgs[i];
-        const src = img.dataset.src;
-        if (src) {
-            img.src = src;
-            img.removeAttribute('data-src');
-        }
+        restoreImgSrc(imgs[i], false);
+    }
+    if (vgrid.active && vgrid.rows.length > 0) {
+        scheduleCoverWarmup(vgrid.rows, vgrid.lastStartIdx, vgrid.lastEndIdx);
     }
 }
 
-function buildSliceHtml(rows, startIdx, endIdx, lastAvatar, prefs, { deferImg = false, hasWorldSlot = false } = {}) {
+function renderCardImageTag(src, { deferImg = false, highPriority = false } = {}) {
+    const safeSrc = esc(src);
+    if (deferImg) {
+        return `<img class="st-book-img" data-src="${safeSrc}"${highPriority ? ' data-prio="high"' : ''} alt="" decoding="async" draggable="false">`;
+    }
+    if (src) rememberWarmedUrl(src);
+    return `<img class="st-book-img" src="${safeSrc}"${highPriority ? ' fetchpriority="high"' : ''} alt="" decoding="async" draggable="false">`;
+}
+
+function buildSliceHtml(
+    rows,
+    startIdx,
+    endIdx,
+    lastAvatar,
+    prefs,
+    { deferImg = false, hasWorldSlot = false, highStart = -1, highEnd = -1 } = {},
+) {
     let html = '';
     if (prefs.view === 'list') {
         for (let i = startIdx; i < endIdx; i++) {
-            html += listRowHtml(rows[i], lastAvatar, { deferImg });
+            const highPriority = i >= highStart && i < highEnd;
+            html += listRowHtml(rows[i], lastAvatar, { deferImg, highPriority });
         }
     } else if (prefs.view === 'grid') {
         for (let i = startIdx; i < endIdx; i++) {
-            html += detailCardHtml(rows[i], lastAvatar, { deferImg });
+            const highPriority = i >= highStart && i < highEnd;
+            html += detailCardHtml(rows[i], lastAvatar, { deferImg, highPriority });
         }
     } else {
         for (let i = startIdx; i < endIdx; i++) {
-            html += coverCardHtml(rows[i], lastAvatar, prefs, { deferImg, hasWorldSlot });
+            const highPriority = i >= highStart && i < highEnd;
+            html += coverCardHtml(rows[i], lastAvatar, prefs, { deferImg, hasWorldSlot, highPriority });
         }
     }
     return html;
@@ -963,12 +1119,20 @@ function renderVirtualWindow({ forceFull = false } = {}) {
     const relTop = Math.max(0, scrollTop - geom.basePadTop);
     const firstVisRow = Math.floor(relTop / geom.rowStride);
     const visRowCount = Math.max(1, Math.ceil(geom.viewportH / geom.rowStride));
+    const visEndRow = Math.min(geom.totalRows, firstVisRow + visRowCount);
 
-    const startRow = Math.max(0, Math.min(geom.totalRows - 1, firstVisRow - VIRTUAL_OVERSCAN_ROWS));
-    const endRow = Math.max(startRow + 1, Math.min(geom.totalRows, firstVisRow + visRowCount + VIRTUAL_OVERSCAN_ROWS));
+    const behindRows = vgrid.scrollDir < 0 ? VIRTUAL_OVERSCAN_AHEAD : VIRTUAL_OVERSCAN_BEHIND;
+    const aheadRows = vgrid.scrollDir >= 0 ? VIRTUAL_OVERSCAN_AHEAD : VIRTUAL_OVERSCAN_BEHIND;
+    const startRow = Math.max(0, Math.min(geom.totalRows - 1, firstVisRow - behindRows));
+    const endRow = Math.max(startRow + 1, Math.min(geom.totalRows, visEndRow + aheadRows));
 
     const newStartIdx = startRow * geom.cols;
     const newEndIdx = Math.min(rows.length, endRow * geom.cols);
+    const visStartIdx = Math.min(rows.length, firstVisRow * geom.cols);
+    const visEndIdx = Math.min(rows.length, visEndRow * geom.cols);
+    vgrid.visStartIdx = visStartIdx;
+    vgrid.visEndIdx = visEndIdx;
+    vgrid.lastFocusIdx = Math.floor((visStartIdx + visEndIdx) / 2);
 
     const canIncremental =
         !forceFull &&
@@ -1000,6 +1164,8 @@ function renderVirtualWindow({ forceFull = false } = {}) {
             const topHtml = buildSliceHtml(rows, newStartIdx, overlapStart, vgrid.lastAvatar, prefs, {
                 deferImg: vgrid.isFastScrolling,
                 hasWorldSlot: vgrid.hasWorldSlot,
+                highStart: visStartIdx,
+                highEnd: visEndIdx,
             });
             grid.prepend(parseFragmentFromHtml(topHtml));
         }
@@ -1007,6 +1173,8 @@ function renderVirtualWindow({ forceFull = false } = {}) {
             const botHtml = buildSliceHtml(rows, overlapEnd, newEndIdx, vgrid.lastAvatar, prefs, {
                 deferImg: vgrid.isFastScrolling,
                 hasWorldSlot: vgrid.hasWorldSlot,
+                highStart: visStartIdx,
+                highEnd: visEndIdx,
             });
             grid.append(parseFragmentFromHtml(botHtml));
         }
@@ -1014,6 +1182,8 @@ function renderVirtualWindow({ forceFull = false } = {}) {
         grid.innerHTML = buildSliceHtml(rows, newStartIdx, newEndIdx, vgrid.lastAvatar, prefs, {
             deferImg: vgrid.isFastScrolling,
             hasWorldSlot: vgrid.hasWorldSlot,
+            highStart: visStartIdx,
+            highEnd: visEndIdx,
         });
     }
 
@@ -1035,30 +1205,42 @@ function renderVirtualWindow({ forceFull = false } = {}) {
             }
         }
     }
+
+    scheduleCoverWarmup(rows, newStartIdx, newEndIdx);
 }
 
 function handleMainScroll() {
     if (!vgrid.active || !state.els?.mainScroll) return;
     const now = performance.now();
     const st = state.els.mainScroll.scrollTop;
+    const delta = st - vgrid.lastScrollTop;
     const dt = Math.max(1, now - vgrid.lastScrollAt);
-    const velocity = dt < 250 ? (Math.abs(st - vgrid.lastScrollTop) / dt) * 1000 : 0;
+    const velocity = dt < 250 ? (Math.abs(delta) / dt) * 1000 : 0;
+    if (Math.abs(delta) >= 2) {
+        vgrid.scrollDir = delta > 0 ? 1 : -1;
+    }
     vgrid.lastScrollTop = st;
     vgrid.lastScrollAt = now;
 
     if (velocity > FAST_SCROLL_VELOCITY_PX) {
         vgrid.isFastScrolling = true;
+        cancelCoverWarmup();
         window.clearTimeout(vgrid.fastScrollIdleTimer);
         vgrid.fastScrollIdleTimer = window.setTimeout(flushDeferredShelfImages, FAST_SCROLL_SETTLE_MS);
     } else if (vgrid.isFastScrolling) {
-        window.clearTimeout(vgrid.fastScrollIdleTimer);
-        vgrid.fastScrollIdleTimer = window.setTimeout(flushDeferredShelfImages, 60);
+        // 速度一回落至正常阅读滑动区间即刻同步补全图像，不空等定时器
+        if (velocity <= 2400) {
+            flushDeferredShelfImages();
+        } else {
+            window.clearTimeout(vgrid.fastScrollIdleTimer);
+            vgrid.fastScrollIdleTimer = window.setTimeout(flushDeferredShelfImages, FAST_SCROLL_SETTLE_MS);
+        }
     }
 
     renderVirtualWindow({ forceFull: false });
 }
 
-function coverCardHtml({ ch, idx, tags, stats }, lastAvatar, prefs, { deferImg = false, hasWorldSlot = false } = {}) {
+function coverCardHtml({ ch, idx, tags, stats }, lastAvatar, prefs, { deferImg = false, hasWorldSlot = false, highPriority = false } = {}) {
     const name = ch.name ?? '未命名';
     const fav = isFav(ch);
     const recent = relTime(ch.date_last_chat) || '未开始';
@@ -1093,11 +1275,7 @@ function coverCardHtml({ ch, idx, tags, stats }, lastAvatar, prefs, { deferImg =
             <div class="st-book" role="button" tabindex="0" data-act="card" title="${esc(name)}">
                 <span class="st-sel-chk st-card-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
                 <span class="st-book-fallback">${esc(String(name).slice(0, 1))}</span>
-                ${
-                    deferImg
-                        ? `<img class="st-book-img" data-src="${esc(coverUrl(ch))}" alt="" decoding="async" draggable="false">`
-                        : `<img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">`
-                }
+                ${renderCardImageTag(coverUrl(ch), { deferImg, highPriority })}
                 <span class="st-book-scrim" aria-hidden="true"></span>
                 ${fav ? '<span class="st-book-fav" title="已收藏"><i class="fa-solid fa-star"></i></span>' : ''}
                 <div class="st-book-quick">
@@ -1133,7 +1311,7 @@ function coverCardHtml({ ch, idx, tags, stats }, lastAvatar, prefs, { deferImg =
         </article>`;
 }
 
-function detailCardHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false } = {}) {
+function detailCardHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false, highPriority = false } = {}) {
     const name = ch.name ?? '未命名';
     const creator = ch?.data?.creator ?? ch?.creator ?? '';
     const world = ch?.data?.extensions?.world ?? '';
@@ -1154,11 +1332,7 @@ function detailCardHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false
             <span class="st-sel-chk st-gcard-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
             <span class="st-gcard-thumb">
                 <span class="st-book-fallback is-mini">${esc(String(name).slice(0, 1))}</span>
-                ${
-                    deferImg
-                        ? `<img class="st-book-img" data-src="${esc(coverUrl(ch))}" alt="" decoding="async" draggable="false">`
-                        : `<img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">`
-                }
+                ${renderCardImageTag(coverUrl(ch), { deferImg, highPriority })}
             </span>
             <span class="st-gcard-body">
                 <span class="st-gcard-head">
@@ -1181,7 +1355,7 @@ function detailCardHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false
         </div>`;
 }
 
-function listRowHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false } = {}) {
+function listRowHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false, highPriority = false } = {}) {
     const name = ch.name ?? '未命名';
     const creator = ch?.data?.creator ?? ch?.creator ?? '';
     const world = ch?.data?.extensions?.world ?? '';
@@ -1201,11 +1375,7 @@ function listRowHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false } 
             <span class="st-sel-chk st-row-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
             <span class="st-row-cover">
                 <span class="st-book-fallback is-mini">${esc(String(name).slice(0, 1))}</span>
-                ${
-                    deferImg
-                        ? `<img class="st-book-img" data-src="${esc(coverUrl(ch))}" alt="" decoding="async" draggable="false">`
-                        : `<img class="st-book-img" src="${esc(coverUrl(ch))}" alt="" loading="lazy" decoding="async" draggable="false">`
-                }
+                ${renderCardImageTag(coverUrl(ch), { deferImg, highPriority })}
             </span>
             <span class="st-row-main">
                 <span class="st-row-title">
@@ -1333,6 +1503,7 @@ function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
         vgrid.active = false;
         vgrid.rows = [];
         vgrid.renderSeq += 1;
+        cancelCoverWarmup();
         clearVirtualGridInlineStyles();
         const emptyTitle = total === 0 ? '还没有角色卡' : '没有找到匹配的角色卡';
         const emptyDesc =
@@ -1349,10 +1520,13 @@ function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
         vgrid.active = false;
         vgrid.rows = rows;
         vgrid.renderSeq += 1;
+        cancelCoverWarmup();
         clearVirtualGridInlineStyles();
         els.grid.innerHTML = buildSliceHtml(rows, 0, rows.length, lastAvatar, prefs, {
             deferImg: false,
             hasWorldSlot: state.hasVisibleWorldSlot,
+            highStart: 0,
+            highEnd: Math.min(rows.length, 18),
         });
     } else {
         vgrid.active = true;
@@ -1362,6 +1536,7 @@ function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
         vgrid.hasWorldSlot = state.hasVisibleWorldSlot;
         vgrid.prefsSnap = { ...prefs };
         vgrid.renderSeq += 1;
+        if (resetScroll) vgrid.scrollDir = 1;
         vgrid.isFastScrolling = false;
         window.clearTimeout(vgrid.fastScrollIdleTimer);
         vgrid.fastScrollIdleTimer = 0;
@@ -3183,6 +3358,7 @@ export function closeShelf() {
     clearCardDragState();
     clearTagDragState();
     setOpenMenu(null);
+    cancelCoverWarmup();
     const residualPageZeroOverlays = dismissStaleThirdPartyOverlays() ?? new Map();
     document.body.classList.remove('st-shelf-open');
     syncPopupSkinState();
@@ -4570,6 +4746,8 @@ export function destroyShelf() {
     state.searchFilterTimer = 0;
     window.clearTimeout(vgrid.fastScrollIdleTimer);
     vgrid.fastScrollIdleTimer = 0;
+    cancelCoverWarmup();
+    vgrid.warmedUrls.clear();
     if (state.resizeRafId) {
         cancelAnimationFrame(state.resizeRafId);
         state.resizeRafId = 0;
