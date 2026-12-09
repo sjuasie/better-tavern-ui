@@ -13,9 +13,9 @@
  */
 
 import { BUILTIN_DRAWER_IDS, openWorkspace, closeWorkspace, getActiveWorkspaceModule, isWorkspaceOpen } from './workspace.js';
-import { esc, scheduleThemePalette, isTauriTavern } from '../shelf/util.js';
+import { esc, applyThemePalette, scheduleThemePalette, isTauriTavern } from '../shelf/util.js';
 import { getPrefs, onPrefsChange } from '../shelf/prefs.js';
-import { solveMobileReaderLayout } from './reader-layout.js';
+import { solveMobileReaderLayout, solveDesktopReaderLayout } from './reader-layout.js';
 import {
     mountFloatingManager,
     unmountFloatingManager,
@@ -25,6 +25,7 @@ import {
 
 const MOB_HINT_KEY = 'better-tavern-ui:mob-read-hint:v2';
 const LEGACY_MOB_HINT_KEY = 'st-modern-ui:mob-read-hint:v2';
+const PC_HINT_KEY = 'better-tavern-ui:pc-read-hint:v1';
 const RAIL_MENU_ID = 'st-rail-menu';
 
 const CORE_DRAWER_LABELS = {
@@ -68,6 +69,7 @@ const OWN_OVERLAY_IDS = new Set([
     'st-batch-del-modal',
     'st-wi-group-modal',
     'st-wi-transfer-modal',
+    'st-wi-apply-order-modal',
 ]);
 
 const NATIVE_CORE_IDS = new Set([
@@ -229,16 +231,33 @@ let formResizeObserver = null;
 let inputMenuObserver = null;
 let inputMenuSyncRaf = 0;
 let holderLabelObserver = null;
+let themeHeadObserver = null;
+let customStyleObserver = null;
+let themeAttrObserver = null;
+let observedCustomStyleEl = null;
+let themeSyncRaf = 0;
+let lastBodyThemeSig = '';
 let unsubPrefs = null;
 let rafId = 0;
 
 let edgeMode = false;
 let edgeCollapsed = false; // 窄屏/手机端左右两栏唯一同步收起态
 let justEnteredRead = false;
-let lastAnchorSnap = { leftX: null, rightX: null, compact: null, vw: null, vh: null, formTop: null, sig: '' };
+let lastAnchorSnap = {
+    leftX: null,
+    rightX: null,
+    compact: null,
+    vw: null,
+    vh: null,
+    formTop: null,
+    sheldL: null,
+    sheldR: null,
+    sig: '',
+};
 let lastMobLayout = null;
 let idleFadeTimer = 0;
 let hintAutoTimer = 0;
+let activeHintMode = null; // 'mob' | 'pc' | null
 let suppressDoubleTapUntil = 0;
 const doubleTapState = {
     count: 0,
@@ -253,6 +272,864 @@ const doubleTapState = {
 
 function log(...args) {
     console.log('%c[BetterTavern UI / Chrome]', 'color:#4f8cff', ...args);
+}
+
+/* ------------------------------------------------------------------ */
+/* 社区主题顶/边栏涂装同步 + 通用图标健康审计与自愈引擎（零主题特判）      */
+/*   - 几何与位置始终由 5-ID 规则锁定，防止被任何社区顶/底栏主题挤塌或拽走 */
+/*   - 涂装（背景/渐变/边框/磨砂）从 #top-settings-holder / ::before / #top-bar 采样，
+ *     统一同步至 #st-rail::before 与阅读页控件令牌，并根据亮度自动保证文字对比度 */
+/*   - 图标放行社区主题的远程图床 / SVG data URI / mask / FA 配色与动效，
+ *     自动自愈：空 content 漏配图、远程图床断图、仿 DS 透明隐身、0×0 宽高塌陷 */
+/* ------------------------------------------------------------------ */
+
+const FA_STYLE_CLASSES = new Set(['fa', 'fas', 'far', 'fab', 'fal', 'fat', 'fad', 'fa-solid', 'fa-regular', 'fa-brands', 'fa-light', 'fa-thin', 'fa-duotone']);
+const FA_MODIFIER_CLASSES = new Set([
+    'fa-fw',
+    'fa-ul',
+    'fa-li',
+    'fa-border',
+    'fa-pull-left',
+    'fa-pull-right',
+    'fa-spin',
+    'fa-spin-reverse',
+    'fa-spin-pulse',
+    'fa-pulse',
+    'fa-beat',
+    'fa-beat-fade',
+    'fa-bounce',
+    'fa-fade',
+    'fa-flip',
+    'fa-shake',
+    'fa-inverse',
+    'fa-stack',
+    'fa-stack-1x',
+    'fa-stack-2x',
+    'fa-sr-only',
+    'fa-swap-opacity',
+    'fa-2xs',
+    'fa-xs',
+    'fa-sm',
+    'fa-lg',
+    'fa-xl',
+    'fa-2xl',
+    'fa-1x',
+    'fa-2x',
+    'fa-3x',
+    'fa-4x',
+    'fa-5x',
+    'fa-6x',
+    'fa-7x',
+    'fa-8x',
+    'fa-9x',
+    'fa-10x',
+    'fa-rotate-90',
+    'fa-rotate-180',
+    'fa-rotate-270',
+    'fa-rotate-by',
+    'fa-flip-horizontal',
+    'fa-flip-vertical',
+    'fa-flip-both',
+]);
+
+const faGlyphCache = new Map();
+const remoteUrlHealthCache = new Map(); // url -> 'pending' | 'ok' | 'error'
+
+const RAIL_THEME_PROPS = [
+    '--st-theme-rail-bg',
+    '--st-theme-rail-bg-image',
+    '--st-theme-rail-bg-size',
+    '--st-theme-rail-bg-pos',
+    '--st-theme-rail-bg-repeat',
+    '--st-theme-rail-mob-bg-image',
+    '--st-theme-rail-mob-bg-size',
+    '--st-theme-rail-mob-bg-pos',
+    '--st-theme-rail-mob-bg-repeat',
+    '--st-theme-rail-blur',
+    '--st-theme-rail-border',
+    '--st-theme-rail-fg',
+    '--st-theme-rail-fg2',
+    '--st-theme-rail-hover',
+    '--st-theme-rail-active-bg',
+    '--st-theme-rail-active-fg',
+    '--st-theme-rail-line',
+];
+
+const RR_THEME_PROPS = [
+    '--st-theme-rr-bg',
+    '--st-theme-rr-bg-image',
+    '--st-theme-rr-bg-size',
+    '--st-theme-rr-bg-pos',
+    '--st-theme-rr-bg-repeat',
+    '--st-theme-rr-horiz-bg-image',
+    '--st-theme-rr-horiz-bg-size',
+    '--st-theme-rr-horiz-bg-pos',
+    '--st-theme-rr-horiz-bg-repeat',
+    '--st-theme-rr-blur',
+    '--st-theme-rr-border',
+    '--st-theme-rr-shadow',
+    '--st-theme-rr-line',
+    '--st-theme-rr-fg',
+    '--st-theme-rr-fg-strong',
+    '--st-theme-rr-hover',
+    '--st-theme-rr-active-bg',
+    '--st-theme-rr-active-fg',
+];
+
+function parseRgbaStr(raw) {
+    const str = String(raw || '').trim();
+    if (!str || str === 'transparent' || str === 'none') return null;
+    if (str.startsWith('#')) {
+        const hex = str.slice(1);
+        if (hex.length === 3 || hex.length === 4) {
+            const r = Number.parseInt(hex[0] + hex[0], 16);
+            const g = Number.parseInt(hex[1] + hex[1], 16);
+            const b = Number.parseInt(hex[2] + hex[2], 16);
+            const a = hex.length === 4 ? Number.parseInt(hex[3] + hex[3], 16) / 255 : 1;
+            return Number.isNaN(r) ? null : { r, g, b, a };
+        }
+        if (hex.length === 6 || hex.length === 8) {
+            const r = Number.parseInt(hex.slice(0, 2), 16);
+            const g = Number.parseInt(hex.slice(2, 4), 16);
+            const b = Number.parseInt(hex.slice(4, 6), 16);
+            const a = hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) / 255 : 1;
+            return Number.isNaN(r) ? null : { r, g, b, a };
+        }
+        return null;
+    }
+    const m = str.match(/rgba?\(\s*([^)]+)\)/i);
+    if (!m) return null;
+    const parts = m[1].split(/[,\s/]+/).filter(Boolean);
+    if (parts.length < 3) return null;
+    const toCh = p => (p.endsWith('%') ? (Number.parseFloat(p) / 100) * 255 : Number.parseFloat(p));
+    const r = Math.round(toCh(parts[0]));
+    const g = Math.round(toCh(parts[1]));
+    const b = Math.round(toCh(parts[2]));
+    if ([r, g, b].some(n => Number.isNaN(n))) return null;
+    let a = 1;
+    if (parts[3] !== undefined) {
+        a = parts[3].endsWith('%') ? Number.parseFloat(parts[3]) / 100 : Number.parseFloat(parts[3]);
+        if (!Number.isFinite(a)) a = 1;
+    }
+    return { r, g, b, a };
+}
+
+function relativeLuminance(c) {
+    if (!c) return 0;
+    const ch = [c.r, c.g, c.b].map(v => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+
+function extractGradientAvgColor(bgImage) {
+    const str = String(bgImage || '');
+    if (!/gradient\(/i.test(str)) return null;
+    const matches = str.match(/rgba?\([^)]+\)|#[0-9a-f]{3,8}\b/gi);
+    if (!matches || matches.length === 0) return null;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let maxA = 0;
+    let count = 0;
+    for (const token of matches) {
+        const c = parseRgbaStr(token);
+        if (!c || c.a <= 0.04) continue;
+        r += c.r;
+        g += c.g;
+        b += c.b;
+        maxA = Math.max(maxA, c.a);
+        count++;
+    }
+    if (count === 0) return null;
+    return { r: Math.round(r / count), g: Math.round(g / count), b: Math.round(b / count), a: maxA };
+}
+
+function extractRemoteImageUrls(cssValue) {
+    const str = String(cssValue || '');
+    if (!str || str === 'none') return [];
+    const urls = [];
+    const re = /url\(\s*(['"]?)(https?:\/\/[^'")\s]+)\1\s*\)/gi;
+    let m;
+    while ((m = re.exec(str))) {
+        if (m[2] && !urls.includes(m[2])) urls.push(m[2]);
+    }
+    return urls;
+}
+
+function probeRemoteImageUrl(url) {
+    const existing = remoteUrlHealthCache.get(url);
+    if (existing) return existing;
+    remoteUrlHealthCache.set(url, 'pending');
+    try {
+        const img = new Image();
+        let settled = false;
+        const finish = status => {
+            if (settled) return;
+            settled = true;
+            remoteUrlHealthCache.set(url, status);
+            scheduleSyncThemeChrome();
+        };
+        const timer = window.setTimeout(() => {
+            if (!settled) {
+                remoteUrlHealthCache.set(url, 'error');
+                scheduleSyncThemeChrome();
+            }
+        }, 9000);
+        img.onload = () => {
+            clearTimeout(timer);
+            settled = false; // 即使超时后才姗姗来迟也恢复为可用
+            finish('ok');
+        };
+        img.onerror = () => {
+            clearTimeout(timer);
+            finish('error');
+        };
+        img.src = url;
+    } catch {
+        remoteUrlHealthCache.set(url, 'error');
+    }
+    return 'pending';
+}
+
+function isEmptyCssContent(val) {
+    const s = String(val ?? '').trim();
+    return !s || s === 'none' || s === 'normal' || s === '""' || s === "''";
+}
+
+function hasCssGraphic(cs) {
+    if (!cs) return false;
+    const bgImg = cs.backgroundImage;
+    if (bgImg && bgImg !== 'none') return true;
+    const maskImg = cs.maskImage || cs.webkitMaskImage;
+    if (maskImg && maskImg !== 'none') return true;
+    return false;
+}
+
+function hasMaskGraphic(cs) {
+    if (!cs) return false;
+    const maskImg = cs.maskImage || cs.webkitMaskImage;
+    return Boolean(maskImg && maskImg !== 'none');
+}
+
+function resolveFontAwesomeGlyph(iconEl) {
+    const classes = [...iconEl.classList];
+    const styles = classes.filter(c => FA_STYLE_CLASSES.has(c));
+    const names = classes.filter(c => c.startsWith('fa-') && !FA_STYLE_CLASSES.has(c) && !FA_MODIFIER_CLASSES.has(c));
+    if (names.length === 0) return '"\\f12e"';
+
+    const classStr = [...(styles.length > 0 ? styles : ['fa-solid']), ...names].join(' ');
+    if (faGlyphCache.has(classStr)) return faGlyphCache.get(classStr);
+
+    let glyph = '"\\f12e"';
+    try {
+        const probe = document.createElement('i');
+        probe.className = classStr;
+        probe.setAttribute('aria-hidden', 'true');
+        probe.style.cssText =
+            'position:fixed;left:-9999px;top:-9999px;visibility:hidden;pointer-events:none;font-size:16px;line-height:1;';
+        document.body.appendChild(probe);
+        const raw = getComputedStyle(probe, '::before').content;
+        probe.remove();
+        if (!isEmptyCssContent(raw)) glyph = raw;
+    } catch {
+        /* 兜底使用拼图字形 */
+    }
+    faGlyphCache.set(classStr, glyph);
+    return glyph;
+}
+
+function clearRailThemeSurface() {
+    if (!rail) return;
+    rail.classList.remove('has-theme-surface');
+    for (const prop of RAIL_THEME_PROPS) rail.style.removeProperty(prop);
+}
+
+function clearReadRightThemeSurface() {
+    for (const host of [readLeft, readRight]) {
+        if (!host) continue;
+        for (const prop of RR_THEME_PROPS) host.style.removeProperty(prop);
+    }
+}
+
+function pickValidBorderColor(cs) {
+    if (!cs) return null;
+    for (const [wProp, sProp, cProp] of [
+        ['borderBottomWidth', 'borderBottomStyle', 'borderBottomColor'],
+        ['borderTopWidth', 'borderTopStyle', 'borderTopColor'],
+        ['borderRightWidth', 'borderRightStyle', 'borderRightColor'],
+        ['borderLeftWidth', 'borderLeftStyle', 'borderLeftColor'],
+    ]) {
+        const w = Number.parseFloat(cs[wProp]) || 0;
+        if (w <= 0 || cs[sProp] === 'none') continue;
+        const c = parseRgbaStr(cs[cProp]);
+        if (c && c.a > 0.08) return cs[cProp];
+    }
+    return null;
+}
+
+function readTopChromeSurfaceSample() {
+    const holder = document.getElementById('top-settings-holder');
+    const topBar = document.getElementById('top-bar');
+    const samples = [];
+
+    const readCandidate = (cs, sourceName) => {
+        if (!cs) return null;
+        if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+        const opacity = Number.parseFloat(cs.opacity);
+        if (Number.isFinite(opacity) && opacity < 0.05) return null;
+        if (sourceName === 'topBar') {
+            const h = Number.parseFloat(cs.height);
+            if (Number.isFinite(h) && h <= 1) return null;
+        }
+        const bgColor = parseRgbaStr(cs.backgroundColor);
+        const hasBgColor = Boolean(bgColor && bgColor.a > 0.05);
+        const bgImage = cs.backgroundImage && cs.backgroundImage !== 'none' ? cs.backgroundImage : '';
+        const blur =
+            (cs.backdropFilter && cs.backdropFilter !== 'none' ? cs.backdropFilter : '') ||
+            (cs.webkitBackdropFilter && cs.webkitBackdropFilter !== 'none' ? cs.webkitBackdropFilter : '');
+        if (!hasBgColor && !bgImage && !blur) return null;
+        return {
+            sourceName,
+            bgColorStr: hasBgColor ? cs.backgroundColor : '',
+            bgColor,
+            bgImage,
+            bgSize: cs.backgroundSize || '',
+            bgPos: cs.backgroundPosition || '',
+            bgRepeat: cs.backgroundRepeat || '',
+            blur,
+            borderColor: pickValidBorderColor(cs),
+        };
+    };
+
+    if (holder instanceof HTMLElement && holder.isConnected) {
+        holder.dataset.btuSampling = '1';
+        try {
+            const hCs = getComputedStyle(holder);
+            const hSample = readCandidate(hCs, 'holder');
+            if (hSample) samples.push(hSample);
+
+            const hbCs = getComputedStyle(holder, '::before');
+            if (!isEmptyCssContent(hbCs.content) || hbCs.content === '""' || hbCs.content === "''") {
+                if (hbCs.content !== 'none' && hbCs.content !== 'normal') {
+                    const hbSample = readCandidate(hbCs, 'holderBefore');
+                    if (hbSample) {
+                        if (!hbSample.borderColor) hbSample.borderColor = pickValidBorderColor(hCs);
+                        samples.push(hbSample);
+                    }
+                }
+            }
+        } catch {
+            /* 忽略 */
+        } finally {
+            delete holder.dataset.btuSampling;
+        }
+    }
+
+    if (topBar instanceof HTMLElement && topBar.isConnected) {
+        topBar.dataset.btuSampling = '1';
+        try {
+            const tbCs = getComputedStyle(topBar);
+            const tbSample = readCandidate(tbCs, 'topBar');
+            if (tbSample) {
+                // 排除 ST 原生默认半透明 #top-bar（无自定义背景图、无边框、仅半透明默认底色时，交由 applyThemePalette 三层色阶处理）
+                const isCustomTopBar =
+                    Boolean(tbSample.bgImage) ||
+                    Boolean(tbSample.borderColor) ||
+                    Boolean(tbSample.bgColor && tbSample.bgColor.a >= 0.88);
+                if (isCustomTopBar) samples.push(tbSample);
+            }
+        } catch {
+            /* 忽略 */
+        } finally {
+            delete topBar.dataset.btuSampling;
+        }
+    }
+
+    // 优先级：#top-settings-holder > #top-settings-holder::before > #top-bar
+    return samples[0] || null;
+}
+
+function isCustomVisualLockActive() {
+    if (getPrefs().syncThemeChrome === false) return true;
+    return false;
+}
+
+function isRailVisualLocked() {
+    if (isCustomVisualLockActive()) return true;
+    return Boolean(document.body.dataset.shSkin);
+}
+
+function isReadRightVisualLocked() {
+    if (isCustomVisualLockActive()) return true;
+    return Boolean(document.body.dataset.rdSkin);
+}
+
+function syncThemeChromeSurface() {
+    const lockAll = isCustomVisualLockActive();
+    document.body.classList.toggle('st-chrome-lock-visual', lockAll);
+
+    const railLocked = isRailVisualLocked();
+    const rrLocked = isReadRightVisualLocked();
+    if (railLocked) clearRailThemeSurface();
+    if (rrLocked) clearReadRightThemeSurface();
+    if (railLocked && rrLocked) return null;
+
+    const sample = readTopChromeSurfaceSample();
+    if (!sample) {
+        clearRailThemeSurface();
+        clearReadRightThemeSurface();
+        return null;
+    }
+
+    // 代表底色（用于亮度与对比度判定，以及阅读页柔和圆球底色）
+    const gradColor = sample.bgImage ? extractGradientAvgColor(sample.bgImage) : null;
+    const repColor = sample.bgColor && sample.bgColor.a >= 0.35 ? sample.bgColor : gradColor || sample.bgColor;
+    const isLightSurface = repColor ? relativeLuminance(repColor) > 0.44 : null;
+
+    // 区分：远程 url 横向 repeat-x 贴图（如奇伊木框） vs 渐变/封面图
+    const hasUrlImg = /url\(/i.test(sample.bgImage);
+    const isHorizontalStrip = hasUrlImg && /repeat-x/i.test(sample.bgRepeat);
+
+    if (!railLocked && rail) {
+        rail.classList.add('has-theme-surface');
+        if (sample.bgColorStr) {
+            rail.style.setProperty('--st-theme-rail-bg', sample.bgColorStr);
+        } else {
+            // 若社区主题仅写了半透明渐变（如富士山下），以 --sh-bg-rail 托底，防止透出杂乱壁纸
+            rail.style.removeProperty('--st-theme-rail-bg');
+        }
+
+        if (sample.bgImage && !isHorizontalStrip) {
+            rail.style.setProperty('--st-theme-rail-bg-image', sample.bgImage);
+            rail.style.setProperty('--st-theme-rail-bg-size', sample.bgSize || 'cover');
+            rail.style.setProperty('--st-theme-rail-bg-pos', sample.bgPos || 'center');
+            rail.style.setProperty('--st-theme-rail-bg-repeat', sample.bgRepeat || 'no-repeat');
+        } else {
+            // 桌面竖栏不硬塞横向 repeat-x 贴图，保留主题木色/实底，手机横向底栏则 1:1 复刻贴图
+            rail.style.setProperty('--st-theme-rail-bg-image', 'none');
+            rail.style.removeProperty('--st-theme-rail-bg-size');
+            rail.style.removeProperty('--st-theme-rail-bg-pos');
+            rail.style.removeProperty('--st-theme-rail-bg-repeat');
+        }
+
+        if (isHorizontalStrip && sample.bgImage) {
+            rail.style.setProperty('--st-theme-rail-mob-bg-image', sample.bgImage);
+            rail.style.setProperty('--st-theme-rail-mob-bg-size', sample.bgSize || 'auto 100%');
+            rail.style.setProperty('--st-theme-rail-mob-bg-pos', sample.bgPos || 'left center');
+            rail.style.setProperty('--st-theme-rail-mob-bg-repeat', sample.bgRepeat || 'repeat-x');
+        } else {
+            rail.style.removeProperty('--st-theme-rail-mob-bg-image');
+            rail.style.removeProperty('--st-theme-rail-mob-bg-size');
+            rail.style.removeProperty('--st-theme-rail-mob-bg-pos');
+            rail.style.removeProperty('--st-theme-rail-mob-bg-repeat');
+        }
+
+        if (sample.blur) rail.style.setProperty('--st-theme-rail-blur', sample.blur);
+        else rail.style.removeProperty('--st-theme-rail-blur');
+
+        if (sample.borderColor) rail.style.setProperty('--st-theme-rail-border', sample.borderColor);
+        else rail.style.removeProperty('--st-theme-rail-border');
+
+        // 根据同步出的底板亮度自动保证侧栏文字、分隔线与悬停高对比度（例如深棕木底配暖白字、浅粉蓝渐变底配深灰蓝字）
+        if (isLightSurface === true) {
+            rail.style.setProperty('--st-theme-rail-fg', 'rgba(28, 36, 48, 0.94)');
+            rail.style.setProperty('--st-theme-rail-fg2', 'rgba(46, 56, 72, 0.78)');
+            rail.style.setProperty('--st-theme-rail-hover', 'rgba(20, 32, 48, 0.08)');
+            rail.style.setProperty('--st-theme-rail-active-bg', 'rgba(255, 255, 255, 0.68)');
+            rail.style.setProperty('--st-theme-rail-active-fg', 'var(--sh-accent-fg)');
+            rail.style.setProperty('--st-theme-rail-line', 'rgba(28, 36, 48, 0.14)');
+        } else if (isLightSurface === false) {
+            rail.style.setProperty('--st-theme-rail-fg', 'rgba(248, 246, 242, 0.95)');
+            rail.style.setProperty('--st-theme-rail-fg2', 'rgba(242, 238, 230, 0.80)');
+            rail.style.setProperty('--st-theme-rail-hover', 'rgba(255, 255, 255, 0.12)');
+            rail.style.setProperty('--st-theme-rail-active-bg', 'rgba(255, 255, 255, 0.18)');
+            rail.style.setProperty('--st-theme-rail-active-fg', '#ffffff');
+            rail.style.setProperty('--st-theme-rail-line', 'rgba(255, 255, 255, 0.16)');
+        } else {
+            for (const p of [
+                '--st-theme-rail-fg',
+                '--st-theme-rail-fg2',
+                '--st-theme-rail-hover',
+                '--st-theme-rail-active-bg',
+                '--st-theme-rail-active-fg',
+                '--st-theme-rail-line',
+            ]) {
+                rail.style.removeProperty(p);
+            }
+        }
+    }
+
+    if (!rrLocked && (readLeft || readRight)) {
+        const readHosts = [readLeft, readRight].filter(Boolean);
+        const setReadProp = (prop, val) => {
+            for (const h of readHosts) {
+                if (val === null || val === undefined || val === '') h.style.removeProperty(prop);
+                else h.style.setProperty(prop, val);
+            }
+        };
+
+        // 底色不透明度保底，防止极淡半透明在花哨壁纸上吞掉按钮文字
+        let safeRrBg = null;
+        if (sample.bgColor) {
+            const minA = sample.bgImage ? sample.bgColor.a : Math.max(0.84, sample.bgColor.a);
+            safeRrBg =
+                minA >= 0.995
+                    ? `rgb(${sample.bgColor.r}, ${sample.bgColor.g}, ${sample.bgColor.b})`
+                    : `rgba(${sample.bgColor.r}, ${sample.bgColor.g}, ${sample.bgColor.b}, ${minA.toFixed(2)})`;
+        }
+        setReadProp('--st-theme-rr-bg', safeRrBg);
+
+        if (sample.bgImage && !isHorizontalStrip) {
+            setReadProp('--st-theme-rr-bg-image', sample.bgImage);
+            setReadProp('--st-theme-rr-bg-size', sample.bgSize || 'cover');
+            setReadProp('--st-theme-rr-bg-pos', sample.bgPos || 'center');
+            setReadProp('--st-theme-rr-bg-repeat', sample.bgRepeat || 'no-repeat');
+        } else {
+            setReadProp('--st-theme-rr-bg-image', 'none');
+            setReadProp('--st-theme-rr-bg-size', null);
+            setReadProp('--st-theme-rr-bg-pos', null);
+            setReadProp('--st-theme-rr-bg-repeat', null);
+        }
+
+        if (isHorizontalStrip && sample.bgImage) {
+            setReadProp('--st-theme-rr-horiz-bg-image', sample.bgImage);
+            setReadProp('--st-theme-rr-horiz-bg-size', sample.bgSize || 'auto 100%');
+            setReadProp('--st-theme-rr-horiz-bg-pos', sample.bgPos || 'left center');
+            setReadProp('--st-theme-rr-horiz-bg-repeat', sample.bgRepeat || 'repeat-x');
+        } else {
+            setReadProp('--st-theme-rr-horiz-bg-image', null);
+            setReadProp('--st-theme-rr-horiz-bg-size', null);
+            setReadProp('--st-theme-rr-horiz-bg-pos', null);
+            setReadProp('--st-theme-rr-horiz-bg-repeat', null);
+        }
+
+        setReadProp('--st-theme-rr-blur', sample.blur || null);
+
+        // 明暗轮廓防隐身：若主题未给边框或边框与底色亮度差 < 0.12（例如黑底黑边/白底白边），自动补高对比描边与投影
+        let finalBorder = sample.borderColor || null;
+        if (finalBorder && repColor) {
+            const bc = parseRgbaStr(finalBorder);
+            if (!bc || bc.a < 0.18 || Math.abs(relativeLuminance(bc) - relativeLuminance(repColor)) < 0.12) {
+                finalBorder = null;
+            }
+        }
+        if (!finalBorder) {
+            if (isLightSurface === true) finalBorder = 'rgba(28, 36, 48, 0.22)';
+            else if (isLightSurface === false) finalBorder = 'rgba(255, 255, 255, 0.24)';
+        }
+        setReadProp('--st-theme-rr-border', finalBorder);
+
+        if (isLightSurface === true) {
+            setReadProp('--st-theme-rr-shadow', '0 4px 16px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.65)');
+            setReadProp('--st-theme-rr-fg', 'rgba(34, 44, 60, 0.84)');
+            setReadProp('--st-theme-rr-fg-strong', 'rgba(20, 28, 40, 0.96)');
+            setReadProp('--st-theme-rr-hover', 'rgba(20, 32, 48, 0.09)');
+            setReadProp('--st-theme-rr-active-bg', 'rgba(255, 255, 255, 0.68)');
+            setReadProp('--st-theme-rr-active-fg', 'var(--rd-accent)');
+            setReadProp('--st-theme-rr-line', 'rgba(28, 36, 48, 0.16)');
+        } else if (isLightSurface === false) {
+            setReadProp('--st-theme-rr-shadow', '0 4px 18px rgba(0, 0, 0, 0.52), inset 0 0 0 1px rgba(255, 255, 255, 0.10)');
+            setReadProp('--st-theme-rr-fg', 'rgba(244, 240, 234, 0.88)');
+            setReadProp('--st-theme-rr-fg-strong', 'rgba(255, 253, 250, 0.98)');
+            setReadProp('--st-theme-rr-hover', 'rgba(255, 255, 255, 0.14)');
+            setReadProp('--st-theme-rr-active-bg', 'rgba(255, 255, 255, 0.20)');
+            setReadProp('--st-theme-rr-active-fg', '#ffffff');
+            setReadProp('--st-theme-rr-line', 'rgba(255, 255, 255, 0.18)');
+        } else {
+            for (const p of [
+                '--st-theme-rr-shadow',
+                '--st-theme-rr-fg',
+                '--st-theme-rr-fg-strong',
+                '--st-theme-rr-hover',
+                '--st-theme-rr-active-bg',
+                '--st-theme-rr-active-fg',
+                '--st-theme-rr-line',
+            ]) {
+                setReadProp(p, null);
+            }
+        }
+    }
+
+    return { repColor, isLightSurface };
+}
+
+function clearIconAuditAttrs(icon) {
+    delete icon.dataset.btuIconKind;
+    delete icon.dataset.btuIconFix;
+    delete icon.dataset.btuIconSize;
+    delete icon.dataset.btuIconMaskBg;
+    icon.style.removeProperty('--btu-fallback-glyph');
+}
+
+function auditDrawerIcons(surfaceInfo = null) {
+    const holder = document.getElementById('top-settings-holder');
+    if (!holder || !holder.isConnected) return;
+
+    const inRail = Boolean(rail && rail.contains(holder));
+    const inReadRight = Boolean(readRight && readRight.contains(holder));
+    if (!inRail && !inReadRight) return;
+
+    const visualLocked = inRail ? isRailVisualLocked() : isReadRightVisualLocked();
+    const icons = holder.querySelectorAll(':scope > .drawer > .drawer-toggle > .drawer-icon');
+
+    for (const icon of icons) {
+        if (!(icon instanceof HTMLElement)) continue;
+
+        // 1. 先清除历史修复标记，让浏览器原始层叠干净重算
+        delete icon.dataset.btuIconFix;
+        delete icon.dataset.btuIconSize;
+        delete icon.dataset.btuIconMaskBg;
+
+        const hasChildVisual =
+            icon.children.length > 0 || String(icon.textContent || '').trim().length > 0;
+
+        // 2. 视觉锁定模式（手动关闭同步或启用内置皮肤）：统一还原精确 FA 字形（彻底消除旧版只剩首尾 2 个图标的缺口）
+        if (visualLocked) {
+            if (hasChildVisual) {
+                icon.dataset.btuIconKind = 'child';
+                icon.style.removeProperty('--btu-fallback-glyph');
+            } else {
+                icon.dataset.btuIconKind = 'glyph';
+                icon.style.setProperty('--btu-fallback-glyph', resolveFontAwesomeGlyph(icon));
+                icon.dataset.btuIconFix = 'restore-glyph';
+            }
+            continue;
+        }
+
+        // 3. 同步社区主题样式模式：检查每个图标是否健康可见，按需精准自愈
+        if (hasChildVisual) {
+            icon.dataset.btuIconKind = 'child';
+            icon.style.removeProperty('--btu-fallback-glyph');
+            continue;
+        }
+
+        let elCs;
+        let beforeCs;
+        let afterCs;
+        try {
+            elCs = getComputedStyle(icon);
+            beforeCs = getComputedStyle(icon, '::before');
+            afterCs = getComputedStyle(icon, '::after');
+        } catch {
+            continue;
+        }
+
+        const beforeHasGraphic = hasCssGraphic(beforeCs);
+        const afterHasGraphic = hasCssGraphic(afterCs);
+        const elHasGraphic = hasCssGraphic(elCs);
+        const anyGraphic = beforeHasGraphic || afterHasGraphic || elHasGraphic;
+
+        if (anyGraphic) {
+            // 检查是否依赖远程图床且全部断图（如 catbox.moe 离线/被墙）
+            const remoteUrls = [
+                ...extractRemoteImageUrls(beforeCs.backgroundImage),
+                ...extractRemoteImageUrls(beforeCs.maskImage || beforeCs.webkitMaskImage),
+                ...extractRemoteImageUrls(afterCs.backgroundImage),
+                ...extractRemoteImageUrls(afterCs.maskImage || afterCs.webkitMaskImage),
+                ...extractRemoteImageUrls(elCs.backgroundImage),
+                ...extractRemoteImageUrls(elCs.maskImage || elCs.webkitMaskImage),
+            ];
+            const hasLocalGraphic =
+                /data:|gradient\(/i.test(beforeCs.backgroundImage || '') ||
+                /data:|gradient\(/i.test(beforeCs.maskImage || beforeCs.webkitMaskImage || '') ||
+                /data:|gradient\(/i.test(afterCs.backgroundImage || '') ||
+                /data:|gradient\(/i.test(elCs.backgroundImage || '');
+
+            if (remoteUrls.length > 0 && !hasLocalGraphic) {
+                const statuses = remoteUrls.map(u => probeRemoteImageUrl(u));
+                if (statuses.every(s => s === 'error')) {
+                    // 远程图床全部加载失败：自动优雅降级为清晰 FA 字形，防止侧栏变盲区
+                    icon.dataset.btuIconKind = 'glyph';
+                    icon.style.setProperty('--btu-fallback-glyph', resolveFontAwesomeGlyph(icon));
+                    icon.dataset.btuIconFix = 'restore-glyph';
+                    continue;
+                }
+            }
+
+            icon.dataset.btuIconKind = 'graphic';
+            icon.style.removeProperty('--btu-fallback-glyph');
+
+            // 检查有图但 ::before 宽高塌成 0px 的边界情况（仅在图标当前渲染可见时测）
+            if (beforeHasGraphic && icon.getClientRects().length > 0) {
+                const bw = Number.parseFloat(beforeCs.width);
+                const bh = Number.parseFloat(beforeCs.height);
+                if (
+                    beforeCs.display === 'inline' ||
+                    (Number.isFinite(bw) && bw < 4) ||
+                    (Number.isFinite(bh) && bh < 4)
+                ) {
+                    icon.dataset.btuIconSize = 'fix';
+                }
+                if (hasMaskGraphic(beforeCs)) {
+                    const mBg = parseRgbaStr(beforeCs.backgroundColor);
+                    if (!mBg || mBg.a < 0.08) {
+                        icon.dataset.btuIconMaskBg = 'fix';
+                    }
+                }
+            }
+            continue;
+        }
+
+        // 4. 非图形图标（FontAwesome 或主题自定义 Unicode/Emoji 字形）
+        icon.dataset.btuIconKind = 'glyph';
+        const beforeEmpty = isEmptyCssContent(beforeCs.content);
+        const afterEmpty = isEmptyCssContent(afterCs.content);
+
+        if (beforeEmpty && afterEmpty) {
+            // 典型命中：奇伊/P5 写了全局 .drawer-icon::before { content: "" } 却漏配某内置或第三方图标
+            icon.style.setProperty('--btu-fallback-glyph', resolveFontAwesomeGlyph(icon));
+            icon.dataset.btuIconFix = 'restore-glyph';
+            continue;
+        }
+
+        icon.style.removeProperty('--btu-fallback-glyph');
+        const activeCs = !beforeEmpty ? beforeCs : afterCs;
+        const fgColor = parseRgbaStr(activeCs.color);
+        const fontSize = Number.parseFloat(activeCs.fontSize);
+        const isTransparentFg = !fgColor || fgColor.a < 0.08;
+        const isTinyFont = Number.isFinite(fontSize) && fontSize < 6;
+        let isLowContrast = false;
+        if (!isTransparentFg && surfaceInfo?.repColor && fgColor) {
+            const lumDiff = Math.abs(relativeLuminance(fgColor) - relativeLuminance(surfaceInfo.repColor));
+            if (lumDiff < 0.14) isLowContrast = true;
+        }
+
+        if (isTransparentFg || isTinyFont || isLowContrast) {
+            // 典型命中：仿 DS 把中间 7 个图标刷成 color: transparent !important，或深底黑字/浅底白字
+            icon.dataset.btuIconFix = 'restore-color';
+        }
+    }
+}
+
+export function syncThemeChromeVisuals({ refreshPalette = false } = {}) {
+    if (!rail && !readRight) return;
+    if (refreshPalette) applyThemePalette();
+    const surfaceInfo = syncThemeChromeSurface();
+    auditDrawerIcons(surfaceInfo);
+}
+
+let themeSyncNeedsPalette = false;
+
+export function scheduleSyncThemeChrome({ refreshPalette = false } = {}) {
+    if (refreshPalette) themeSyncNeedsPalette = true;
+    if (themeSyncRaf) return;
+    themeSyncRaf = requestAnimationFrame(() => {
+        themeSyncRaf = 0;
+        const needPal = themeSyncNeedsPalette;
+        themeSyncNeedsPalette = false;
+        syncThemeChromeVisuals({ refreshPalette: needPal });
+    });
+}
+
+function attachCustomStyleObserver() {
+    const styleEl = document.getElementById('custom-style');
+    if (styleEl === observedCustomStyleEl) return;
+    customStyleObserver?.disconnect();
+    customStyleObserver = null;
+    observedCustomStyleEl = styleEl instanceof HTMLElement ? styleEl : null;
+    if (observedCustomStyleEl && typeof MutationObserver === 'function') {
+        customStyleObserver = new MutationObserver(() => scheduleSyncThemeChrome({ refreshPalette: true }));
+        customStyleObserver.observe(observedCustomStyleEl, {
+            childList: true,
+            characterData: true,
+            subtree: true,
+        });
+    }
+}
+
+function handleThemeSelectChange(event) {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.id === 'themes' || target.id === 'customCSS') {
+        scheduleSyncThemeChrome({ refreshPalette: true });
+        window.setTimeout(() => scheduleSyncThemeChrome({ refreshPalette: true }), 140);
+    }
+}
+
+function bindThemeChromeObservers() {
+    unbindThemeChromeObservers();
+    document.addEventListener('change', handleThemeSelectChange, true);
+    if (typeof MutationObserver !== 'function') return;
+
+    attachCustomStyleObserver();
+
+    if (document.head) {
+        themeHeadObserver = new MutationObserver(records => {
+            let relevant = false;
+            for (const rec of records) {
+                for (const node of [...rec.addedNodes, ...rec.removedNodes]) {
+                    if (!(node instanceof Element)) continue;
+                    if (node.id === 'custom-style' || node.tagName === 'STYLE' || node.tagName === 'LINK') {
+                        relevant = true;
+                        break;
+                    }
+                }
+                if (relevant) break;
+            }
+            if (relevant) {
+                attachCustomStyleObserver();
+                scheduleSyncThemeChrome({ refreshPalette: true });
+            }
+        });
+        themeHeadObserver.observe(document.head, { childList: true });
+    }
+
+    const computeBodySig = () => {
+        const b = document.body;
+        return [
+            b.dataset.shSkin || '',
+            b.dataset.rdSkin || '',
+            b.classList.contains('no-blur') ? '1' : '0',
+            b.classList.contains('st-shelf-open') ? '1' : '0',
+            b.classList.contains('st-chrome-lock-visual') ? '1' : '0',
+        ].join('|');
+    };
+    lastBodyThemeSig = computeBodySig();
+
+    themeAttrObserver = new MutationObserver(records => {
+        let shouldSync = false;
+        let needPal = false;
+        for (const rec of records) {
+            if (rec.target === document.documentElement) {
+                shouldSync = true;
+                needPal = true;
+                break;
+            }
+            if (rec.target === document.body) {
+                const sig = computeBodySig();
+                if (sig !== lastBodyThemeSig) {
+                    lastBodyThemeSig = sig;
+                    shouldSync = true;
+                    needPal = true;
+                    break;
+                }
+            }
+        }
+        if (shouldSync) scheduleSyncThemeChrome({ refreshPalette: needPal });
+    });
+    themeAttrObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
+    themeAttrObserver.observe(document.body, {
+        attributes: true,
+        attributeFilter: ['class', 'data-sh-skin', 'data-rd-skin'],
+    });
+}
+
+function unbindThemeChromeObservers() {
+    document.removeEventListener('change', handleThemeSelectChange, true);
+    themeHeadObserver?.disconnect();
+    themeHeadObserver = null;
+    customStyleObserver?.disconnect();
+    customStyleObserver = null;
+    observedCustomStyleEl = null;
+    themeAttrObserver?.disconnect();
+    themeAttrObserver = null;
+    themeSyncNeedsPalette = false;
+    if (themeSyncRaf) {
+        cancelAnimationFrame(themeSyncRaf);
+        themeSyncRaf = 0;
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -481,6 +1358,7 @@ function setMobileHubOpen(open) {
     }
     rail.classList.toggle('is-mob-hub-open', next);
     railMobHubBtn?.classList.toggle('is-active', next);
+    if (next) scheduleSyncThemeChrome();
 }
 
 function renderRailPopupMenu(kind) {
@@ -634,6 +1512,7 @@ export function syncRailHighlight(activeModule = getActiveWorkspaceModule()) {
         icon.classList.toggle('openIcon', isTarget);
         icon.classList.toggle('closedIcon', !isTarget);
     }
+    scheduleSyncThemeChrome();
 }
 
 export function closeThirdPartyNativeDrawers() {
@@ -995,8 +1874,33 @@ export function handleChromeBack() {
 /* PC 窄屏与手机端阅读页：左右两栏同步贴边折叠 + 静置渐隐 + 首次引导      */
 /* ------------------------------------------------------------------ */
 
-function getMobLayoutSignature(prefs = getPrefs()) {
+function getReaderLayoutSignature(prefs = getPrefs(), { compact = false, isPcViewport = false } = {}) {
+    if (!compact) {
+        return [
+            'pc',
+            prefs.pcReadNavDir,
+            prefs.pcReadNavV,
+            prefs.pcReadNavH,
+            prefs.pcReadSetDir,
+            prefs.pcReadSetV,
+            prefs.pcReadSetH,
+        ].join('|');
+    }
+    if (isPcViewport) {
+        return [
+            'pc-edge',
+            prefs.mobReadTabSide,
+            prefs.mobReadTabOffset,
+            prefs.pcReadNavDir,
+            prefs.pcReadNavV,
+            prefs.pcReadNavH,
+            prefs.pcReadSetDir,
+            prefs.pcReadSetV,
+            prefs.pcReadSetH,
+        ].join('|');
+    }
     return [
+        'mob',
         prefs.mobReadTabSide,
         prefs.mobReadTabOffset,
         prefs.mobReadNavDir,
@@ -1008,7 +1912,7 @@ function getMobLayoutSignature(prefs = getPrefs()) {
     ].join('|');
 }
 
-function measureMobileEdgeViewport() {
+function measureReaderViewport() {
     const vw = Math.max(260, window.innerWidth || document.documentElement.clientWidth || 390);
     const vh = Math.max(320, window.innerHeight || document.documentElement.clientHeight || 780);
     let topInset = 0;
@@ -1028,28 +1932,34 @@ function measureMobileEdgeViewport() {
     const formRect = formSheld?.getBoundingClientRect();
     const formTop = formRect && formRect.height > 0 && formRect.top > 120 ? formRect.top : vh - bottomInset;
 
+    const sheld = document.getElementById('sheld');
+    const sheldRect = sheld?.getBoundingClientRect();
+    const sheldLeft = sheldRect && sheldRect.width >= 120 ? sheldRect.left : Math.round(vw * 0.2);
+    const sheldRight = sheldRect && sheldRect.width >= 120 ? sheldRect.right : Math.round(vw * 0.8);
+
     const holder = document.getElementById('top-settings-holder');
     const drawerCount = holder ? holder.querySelectorAll(':scope > .drawer').length : 9;
     const setCount = Math.max(4, drawerCount + 1);
-    const navBtns = readLeft?.querySelectorAll('.st-rl-btn').length || 5;
+    const allNavBtns = readLeft?.querySelectorAll('.st-rl-btn').length || 5;
+    const navCount = edgeMode ? allNavBtns : Math.max(3, allNavBtns - 1);
 
     return {
-        viewport: { width: vw, height: vh, topInset, bottomInset, formTop },
-        measures: { navCount: navBtns, setCount },
+        viewport: { width: vw, height: vh, topInset, bottomInset, formTop, sheldLeft, sheldRight },
+        measures: { navCount, setCount, usePcBars: vw > 768 },
     };
 }
 
-function clearEdgeLayoutStyles() {
+function clearReaderLayoutStyles() {
     if (readLeft) {
         delete readLeft.dataset.dir;
         delete readLeft.dataset.edgeSide;
         for (const prop of [
-            '--st-mob-rl-left',
-            '--st-mob-rl-right',
-            '--st-mob-rl-top',
-            '--st-mob-rl-bottom',
-            '--st-mob-rl-max-w',
-            '--st-mob-rl-max-h',
+            '--st-rl-left',
+            '--st-rl-right',
+            '--st-rl-top',
+            '--st-rl-bottom',
+            '--st-rl-max-w',
+            '--st-rl-max-h',
         ]) {
             readLeft.style.removeProperty(prop);
         }
@@ -1057,19 +1967,24 @@ function clearEdgeLayoutStyles() {
     if (readRight) {
         delete readRight.dataset.dir;
         for (const prop of [
-            '--st-mob-rr-left',
-            '--st-mob-rr-right',
-            '--st-mob-rr-top',
-            '--st-mob-rr-bottom',
-            '--st-mob-rr-max-w',
-            '--st-mob-rr-max-h',
+            '--st-rr-left',
+            '--st-rr-right',
+            '--st-rr-top',
+            '--st-rr-bottom',
+            '--st-rr-max-w',
+            '--st-rr-max-h',
         ]) {
             readRight.style.removeProperty(prop);
         }
     }
 }
 
-function applyEdgeBarCoords(el, prefix, rect, { isEar = false, vw = window.innerWidth, vh = window.innerHeight } = {}) {
+function applyReaderBarCoords(
+    el,
+    prefix,
+    rect,
+    { isEar = false, vw = window.innerWidth, vh = window.innerHeight, anchorRightVertical = true } = {},
+) {
     if (!el || !rect) return;
     if (isEar) {
         const isRight = rect.side === 'right';
@@ -1081,7 +1996,9 @@ function applyEdgeBarCoords(el, prefix, rect, { isEar = false, vw = window.inner
         el.style.setProperty(`--${prefix}-bottom`, isBottom ? `${bottomPx}px` : 'auto');
         return;
     }
-    const useRight = rect.dir === 'vertical' && rect.hAlign === 'right';
+    const useRight =
+        (rect.dir === 'horizontal' && rect.hAlign === 'right') ||
+        (anchorRightVertical && rect.dir === 'vertical' && rect.hAlign === 'right');
     const useBottom = rect.v === 'bottom';
     const rightPx = Math.max(8, Math.round(vw - (rect.x + rect.w)));
     const bottomPx = Math.max(10, Math.round(vh - (rect.y + rect.h)));
@@ -1093,39 +2010,66 @@ function applyEdgeBarCoords(el, prefix, rect, { isEar = false, vw = window.inner
     el.style.setProperty(`--${prefix}-max-h`, `${rect.maxH}px`);
 }
 
-function updateMobileEdgeLayout(prefs = getPrefs()) {
-    if (!edgeMode || !readLeft || !readRight) {
+function updateReaderLayout(prefs = getPrefs()) {
+    if (!readLeft || !readRight) {
         lastMobLayout = null;
-        clearEdgeLayoutStyles();
+        clearReaderLayoutStyles();
         return;
     }
 
-    const { viewport, measures } = measureMobileEdgeViewport();
+    const { viewport, measures } = measureReaderViewport();
+
+    if (!edgeMode) {
+        const layout = solveDesktopReaderLayout(prefs, viewport, measures);
+        lastMobLayout = layout;
+        delete readLeft.dataset.edgeSide;
+        readLeft.dataset.dir = layout.nav.dir;
+        readRight.dataset.dir = layout.set.dir;
+
+        applyReaderBarCoords(readLeft, 'st-rl', layout.nav, {
+            isEar: false,
+            vw: viewport.width,
+            vh: viewport.height,
+            anchorRightVertical: false,
+        });
+        applyReaderBarCoords(readRight, 'st-rr', layout.set, {
+            isEar: false,
+            vw: viewport.width,
+            vh: viewport.height,
+            anchorRightVertical: false,
+        });
+        readLeft.style.setProperty('--st-read-left-x', `${layout.nav.x}px`);
+        readRight.style.setProperty('--st-read-right-x', `${layout.set.x}px`);
+        return;
+    }
+
     const layout = solveMobileReaderLayout(prefs, viewport, measures);
     lastMobLayout = layout;
 
     readLeft.dataset.edgeSide = layout.ear.side;
     if (edgeCollapsed) {
         delete readLeft.dataset.dir;
-        applyEdgeBarCoords(readLeft, 'st-mob-rl', layout.ear, {
+        applyReaderBarCoords(readLeft, 'st-rl', layout.ear, {
             isEar: true,
             vw: viewport.width,
             vh: viewport.height,
         });
     } else {
         readLeft.dataset.dir = layout.nav.dir;
-        applyEdgeBarCoords(readLeft, 'st-mob-rl', layout.nav, {
+        applyReaderBarCoords(readLeft, 'st-rl', layout.nav, {
             isEar: false,
             vw: viewport.width,
             vh: viewport.height,
+            anchorRightVertical: true,
         });
     }
 
     readRight.dataset.dir = layout.set.dir;
-    applyEdgeBarCoords(readRight, 'st-mob-rr', layout.set, {
+    applyReaderBarCoords(readRight, 'st-rr', layout.set, {
         isEar: false,
         vw: viewport.width,
         vh: viewport.height,
+        anchorRightVertical: true,
     });
 }
 
@@ -1148,8 +2092,8 @@ function applyEdgeCollapseState() {
         document.body.classList.remove('st-read-edge-collapsed');
         readLeft.classList.remove('is-collapsed', 'is-idle', 'is-guided');
         readRight.classList.remove('is-collapsed');
-        clearEdgeLayoutStyles();
-        hideReadHint(false);
+        updateReaderLayout();
+        if (activeHintMode === 'mob') hideReadHint(false);
         refreshFloatingWidgets();
         return;
     }
@@ -1157,9 +2101,12 @@ function applyEdgeCollapseState() {
     document.body.classList.toggle('st-read-edge-collapsed', edgeCollapsed);
     readLeft.classList.toggle('is-collapsed', edgeCollapsed);
     readRight.classList.toggle('is-collapsed', edgeCollapsed);
-    updateMobileEdgeLayout();
+    updateReaderLayout();
     scheduleIdleFade();
-    if (!edgeCollapsed) refreshFloatingWidgets();
+    if (!edgeCollapsed) {
+        refreshFloatingWidgets();
+        scheduleSyncThemeChrome();
+    }
 }
 
 function setEdgeCollapsed(collapsed) {
@@ -1170,33 +2117,45 @@ function setEdgeCollapsed(collapsed) {
 
 function hideReadHint(remember = true) {
     clearTimeout(hintAutoTimer);
+    const modeToRemember = activeHintMode || (edgeMode ? 'mob' : 'pc');
+    activeHintMode = null;
     if (readHint) readHint.classList.remove('is-show');
     readLeft?.classList.remove('is-guided');
     if (remember) {
         try {
-            localStorage.setItem(MOB_HINT_KEY, '1');
+            localStorage.setItem(modeToRemember === 'mob' ? MOB_HINT_KEY : PC_HINT_KEY, '1');
         } catch {
             /* 忽略 */
         }
     }
 }
 
-function maybeShowMobileReadHint() {
-    if (!edgeMode || !readHint || document.body.classList.contains('st-shelf-open')) return;
+function maybeShowReadHint() {
+    if (!readHint || document.body.classList.contains('st-shelf-open')) return;
+    const mode = edgeMode ? 'mob' : 'pc';
     let seen = false;
     try {
         seen =
-            localStorage.getItem(MOB_HINT_KEY) === '1' ||
-            localStorage.getItem(LEGACY_MOB_HINT_KEY) === '1';
+            mode === 'mob'
+                ? localStorage.getItem(MOB_HINT_KEY) === '1' || localStorage.getItem(LEGACY_MOB_HINT_KEY) === '1'
+                : localStorage.getItem(PC_HINT_KEY) === '1';
     } catch {
         seen = false;
     }
     if (seen) return;
 
+    const textEl = readHint.querySelector('.st-read-hint-text');
+    if (textEl) {
+        textEl.textContent =
+            mode === 'mob'
+                ? '点边缘半透明耳标可展开导航与设置栏，点「收起」或空白处隐藏；支持在「界面设置」自定义位置与横纵布局'
+                : '两侧分别为阅读导航栏与酒馆设置栏，支持在「界面设置」自由调整位置与横纵排布';
+    }
+    activeHintMode = mode;
     readHint.classList.add('is-show');
-    readLeft?.classList.add('is-guided');
+    readLeft?.classList.toggle('is-guided', mode === 'mob');
     clearTimeout(hintAutoTimer);
-    hintAutoTimer = window.setTimeout(() => hideReadHint(true), 7500);
+    hintAutoTimer = window.setTimeout(() => hideReadHint(true), 8500);
 }
 
 function isDoubleTapEligibleTarget(target) {
@@ -1204,7 +2163,7 @@ function isDoubleTapEligibleTarget(target) {
     if (!target.closest('#sheld')) return false;
     if (
         target.closest(
-            '#form_sheld, #st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
+            '#form_sheld, #st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
         )
     ) {
         return false;
@@ -1388,8 +2347,8 @@ export function syncReadingAnchors(arg) {
         const vw = window.innerWidth;
         const vh = window.innerHeight;
         const gap = 12;
-        const leftW = 54;
-        const rightW = 42;
+        const leftW = 46;
+        const rightW = 46;
 
         const compact = vw <= 768 || rect.left < leftW + gap + 6 || vw - rect.right < rightW + gap + 6;
         const leftX = Math.max(8, Math.round(rect.left - leftW - gap));
@@ -1397,7 +2356,9 @@ export function syncReadingAnchors(arg) {
 
         const formEl = document.getElementById('form_sheld');
         const formTop = formEl ? Math.round(formEl.getBoundingClientRect().top) : vh;
-        const sig = compact ? getMobLayoutSignature() : '';
+        const sheldL = Math.round(rect.left);
+        const sheldR = Math.round(rect.right);
+        const sig = getReaderLayoutSignature(getPrefs(), { compact, isPcViewport: vw > 768 });
 
         const wasEdge = edgeMode;
         edgeMode = compact;
@@ -1412,21 +2373,22 @@ export function syncReadingAnchors(arg) {
             lastAnchorSnap.leftX !== leftX ||
             lastAnchorSnap.rightX !== rightX ||
             lastAnchorSnap.compact !== compact ||
-            (compact &&
-                (lastAnchorSnap.vw !== vw ||
-                    lastAnchorSnap.vh !== vh ||
-                    lastAnchorSnap.formTop !== formTop ||
-                    lastAnchorSnap.sig !== sig));
+            lastAnchorSnap.vw !== vw ||
+            lastAnchorSnap.vh !== vh ||
+            lastAnchorSnap.formTop !== formTop ||
+            lastAnchorSnap.sheldL !== sheldL ||
+            lastAnchorSnap.sheldR !== sheldR ||
+            lastAnchorSnap.sig !== sig;
         if (!force && !geometryChanged && !enteredRead && !needCollapseInit) return;
 
-        lastAnchorSnap = { leftX, rightX, compact, vw, vh, formTop, sig };
+        lastAnchorSnap = { leftX, rightX, compact, vw, vh, formTop, sheldL, sheldR, sig };
         document.body.classList.toggle('st-read-compact', compact);
         readLeft.style.setProperty('--st-read-left-x', `${leftX}px`);
         readRight.style.setProperty('--st-read-right-x', `${rightX}px`);
 
         applyEdgeCollapseState();
         if (!edgeMode || !edgeCollapsed) refreshFloatingWidgets();
-        if (edgeMode) maybeShowMobileReadHint();
+        maybeShowReadHint();
     });
 }
 
@@ -1584,14 +2546,17 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         </div>`;
     document.body.appendChild(readRight);
 
-    /* 4. 窄屏/手机端阅读页首次清晰操作引导条 */
+    /* 4. 首次进入阅读页清晰操作与布局自定义引导条 */
     readHint = document.createElement('div');
     readHint.id = 'st-read-hint';
     readHint.setAttribute('role', 'status');
     readHint.innerHTML = `
-        <i class="fa-solid fa-hand-pointer"></i>
-        <span>点边缘半透明耳标可同步展开导航与设置栏（可在界面设置自定义位置），点「收起」或正文空白处同步隐藏</span>
-        <button type="button" class="st-read-hint-ok" data-act="dismiss-hint">知道了</button>`;
+        <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+        <span class="st-read-hint-text">点边缘半透明耳标可展开导航与设置栏，点「收起」或空白处隐藏；支持在「界面设置」自定义位置与横纵布局</span>
+        <div class="st-read-hint-acts">
+            <button type="button" class="st-read-hint-btn" data-act="open-layout-settings">去调整</button>
+            <button type="button" class="st-read-hint-btn st-read-hint-ok" data-act="dismiss-hint">知道了</button>
+        </div>`;
     document.body.appendChild(readHint);
 
     railDrawers = rail.querySelector('.st-rail-drawers');
@@ -1677,6 +2642,19 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     readHint.addEventListener('click', event => {
         if (event.target.closest('[data-act="dismiss-hint"]')) {
             hideReadHint(true);
+            return;
+        }
+        if (event.target.closest('[data-act="open-layout-settings"]')) {
+            hideReadHint(true);
+            closeThirdPartyNativeDrawers();
+            if (edgeMode) setEdgeCollapsed(true);
+            openWorkspace('st-ui-settings');
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    const card = document.querySelector('#st-workspace .st-set-reader-layout-card');
+                    card?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                });
+            });
         }
     });
 
@@ -1695,7 +2673,8 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     unsubPrefs = onPrefsChange(p => {
         setFloatingManagerEnabled(p.manageFloatingWidgets !== false);
         syncMobileHubLayoutPref(p);
-        if (edgeMode && !document.body.classList.contains('st-shelf-open')) {
+        scheduleSyncThemeChrome();
+        if (!document.body.classList.contains('st-shelf-open')) {
             syncReadingAnchors(true);
         }
     });
@@ -1709,7 +2688,8 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         if (typeof MutationObserver === 'function') {
             holderLabelObserver = new MutationObserver(() => {
                 syncDrawerShortLabels();
-                if (edgeMode && !document.body.classList.contains('st-shelf-open')) {
+                scheduleSyncThemeChrome();
+                if (!document.body.classList.contains('st-shelf-open')) {
                     syncReadingAnchors(true);
                 }
             });
@@ -1720,6 +2700,9 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     }
 
     bindInputMenuObserver();
+    bindThemeChromeObservers();
+    syncThemeChromeVisuals();
+    scheduleSyncThemeChrome();
 
     const sheld = document.getElementById('sheld');
     if (sheld && typeof ResizeObserver === 'function') {
@@ -1729,7 +2712,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     const formSheld = document.getElementById('form_sheld');
     if (formSheld && typeof ResizeObserver === 'function') {
         formResizeObserver = new ResizeObserver(() => {
-            if (edgeMode) syncReadingAnchors();
+            if (!document.body.classList.contains('st-shelf-open')) syncReadingAnchors();
         });
         formResizeObserver.observe(formSheld);
     }
@@ -1746,10 +2729,21 @@ export function setChromeMode(mode) {
         target.append(holder);
     }
     syncRailHighlight();
+    scheduleSyncThemeChrome();
     if (mode === 'read') {
         scheduleThemePalette();
         justEnteredRead = true;
-        lastAnchorSnap = { leftX: null, rightX: null, compact: null, vw: null, vh: null, formTop: null, sig: '' };
+        lastAnchorSnap = {
+            leftX: null,
+            rightX: null,
+            compact: null,
+            vw: null,
+            vh: null,
+            formTop: null,
+            sheldL: null,
+            sheldR: null,
+            sig: '',
+        };
         syncReadingAnchors(true);
         refreshFloatingWidgets();
     } else {
@@ -1768,6 +2762,7 @@ export function unmountChrome() {
     inputMenuObserver = null;
     holderLabelObserver?.disconnect();
     holderLabelObserver = null;
+    unbindThemeChromeObservers();
     if (inputMenuSyncRaf) {
         cancelAnimationFrame(inputMenuSyncRaf);
         inputMenuSyncRaf = 0;
@@ -1787,6 +2782,14 @@ export function unmountChrome() {
     clearTimeout(hintAutoTimer);
 
     const holder = document.getElementById('top-settings-holder');
+    if (holder) {
+        delete holder.dataset.btuSampling;
+        for (const icon of holder.querySelectorAll(':scope > .drawer > .drawer-toggle > .drawer-icon')) {
+            if (icon instanceof HTMLElement) clearIconAuditAttrs(icon);
+        }
+    }
+    const topBar = document.getElementById('top-bar');
+    if (topBar instanceof HTMLElement) delete topBar.dataset.btuSampling;
     if (holder && holderHomeParent) {
         if (holderNextSibling && holderNextSibling.parentElement === holderHomeParent) {
             holderHomeParent.insertBefore(holder, holderNextSibling);
@@ -1816,5 +2819,5 @@ export function unmountChrome() {
     readRightDrawers = null;
     readSettingsBtn = null;
     readHint = null;
-    document.body.classList.remove('st-read-compact', 'st-read-edge-mode', 'st-read-edge-collapsed');
+    document.body.classList.remove('st-read-compact', 'st-read-edge-mode', 'st-read-edge-collapsed', 'st-chrome-lock-visual');
 }

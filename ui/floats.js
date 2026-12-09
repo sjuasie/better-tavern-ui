@@ -33,6 +33,7 @@ const OWN_IDS = new Set([
     'st-batch-del-modal',
     'st-wi-group-modal',
     'st-wi-transfer-modal',
+    'st-wi-apply-order-modal',
 ]);
 
 const NATIVE_ST_IDS = new Set([
@@ -222,29 +223,43 @@ function computeAnchorGeometry() {
     const formTop = formRect && formRect.height > 0 && formRect.top > 120 ? formRect.top : window.innerHeight;
 
     let colLeft = 8;
-    let colWidth = edge ? 50 : 54;
+    let colWidth = 46;
     let startY = edge ? 256 : 214;
     let minSafeY = 14;
 
+    const obstacles = getEdgeObstacles();
+
     if (!edge) {
-        if (readLeft) {
-            const cssLeftX = Number.parseFloat(readLeft.style.getPropertyValue('--st-read-left-x'));
-            if (Number.isFinite(cssLeftX) && cssLeftX >= 0) {
-                colLeft = cssLeftX;
-            } else {
-                const rlRect = readLeft.getBoundingClientRect();
-                if (rlRect.width > 0) colLeft = rlRect.left;
-            }
-        }
-        if (panel) {
+        const sheld = document.getElementById('sheld');
+        const sheldRect = sheld?.getBoundingClientRect();
+        const defaultLeftCol =
+            sheldRect && sheldRect.width >= 120
+                ? Math.max(8, Math.round(sheldRect.left - colWidth - 12))
+                : 12;
+
+        // 若左侧导航为纵向且位于左侧偏上，延续停靠在其正下方；否则回退到 #sheld 左侧外沿并自动避让所有工具栏
+        if (panel && readLeft?.dataset.dir !== 'horizontal') {
             const pRect = panel.getBoundingClientRect();
-            if (pRect.height > 40) {
+            if (pRect.height > 40 && pRect.left < vw * 0.45 && pRect.bottom + 64 < formTop) {
+                colLeft = Math.round(pRect.left);
+                colWidth = Math.max(36, Math.round(pRect.width));
                 startY = Math.round(pRect.bottom + 12);
-                if (pRect.width >= 36) colWidth = Math.round(pRect.width);
+            } else {
+                colLeft = defaultLeftCol;
+                startY = minSafeY;
+            }
+        } else {
+            colLeft = defaultLeftCol;
+            startY = minSafeY;
+        }
+        // 若顶部存在横向工具栏且与起始列水平相交，自动退避到其下方
+        for (const ob of obstacles) {
+            if (ob.y <= minSafeY + 24 && ob.w > 100 && colLeft < ob.x + ob.w + 8 && colLeft + colWidth > ob.x - 8) {
+                minSafeY = Math.max(minSafeY, Math.round(ob.y + ob.h + 10));
+                startY = Math.max(startY, minSafeY);
             }
         }
     } else {
-        const obstacles = getEdgeObstacles();
         const safeTopFromReadLeft = readLeft ? Number.parseFloat(getComputedStyle(readLeft).scrollMarginTop) || 0 : 0;
         minSafeY = Math.max(14, safeTopFromReadLeft + 10);
 
@@ -272,7 +287,7 @@ function computeAnchorGeometry() {
 
     const maxBottom = Math.max(startY + 60, Math.round(formTop - 14));
 
-    return { colLeft, colWidth, startY, minSafeY, maxBottom, obstacles: edge ? getEdgeObstacles() : [] };
+    return { colLeft, colWidth, startY, minSafeY, maxBottom, obstacles };
 }
 
 function layoutManagedWidgets() {

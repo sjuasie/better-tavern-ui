@@ -414,7 +414,12 @@ export function applyThemePalette() {
         const rootCs = getComputedStyle(document.documentElement);
         const bodyCs = getComputedStyle(body);
 
-        const bodyBg = toRgba(bodyCs.backgroundColor) ?? { r: 24, g: 24, b: 28, a: 1 };
+        const rawBodyBg = toRgba(bodyCs.backgroundColor);
+        const rawHtmlBg = toRgba(rootCs.backgroundColor);
+        const bodyBg =
+            (rawBodyBg && rawBodyBg.a > 0.04 ? { r: rawBodyBg.r, g: rawBodyBg.g, b: rawBodyBg.b, a: 1 } : null) ||
+            (rawHtmlBg && rawHtmlBg.a > 0.04 ? { r: rawHtmlBg.r, g: rawHtmlBg.g, b: rawHtmlBg.b, a: 1 } : null) ||
+            { r: 24, g: 24, b: 28, a: 1 };
         let base = { r: bodyBg.r, g: bodyBg.g, b: bodyBg.b, a: 1 };
         base = over(base, readVarColor('--SmartThemeChatTintColor', bodyCs, rootCs));
         base = over(base, readVarColor('--SmartThemeBlurTintColor', bodyCs, rootCs));

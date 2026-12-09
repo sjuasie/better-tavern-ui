@@ -9,12 +9,18 @@ import { DEFAULTS, getPrefs, setPref, resetPrefs } from '../shelf/prefs.js';
 import { esc, syncPopupSkinState } from '../shelf/util.js';
 import { getUpdateState, onUpdateStateChange, checkForUpdate, openUpdateModal } from './updater.js';
 import { syncNativeBuiltinTheme } from './builtin-themes.js';
-import { solveMobileReaderLayout, normalizeBarPlacement, MOBILE_SIM_VIEWPORT } from './reader-layout.js';
+import {
+    solveMobileReaderLayout,
+    solveDesktopReaderLayout,
+    normalizeBarPlacement,
+    MOBILE_SIM_VIEWPORT,
+    DESKTOP_SIM_VIEWPORT,
+} from './reader-layout.js';
 
 const BUILTIN_READ_SKINS = new Set(['paper', 'dusk']);
 
 const SKIN_DESCRIPTIONS = {
-    theme: '跟随酒馆当前主题与社区自定义 CSS 配色；已自动锁定插件侧栏结构，防止社区顶栏规则破坏布局',
+    theme: '跟随酒馆当前主题与社区自定义 CSS；自动锁定侧栏位置与盒模型，同时同步社区顶栏涂装与自定义图标并兜底修复断图/隐身图标',
     light: '仅作用于非阅读页（书架、工作台与酒馆原生弹窗），阅读页保持酒馆主题及自定义 CSS',
     paper: '内置「文库纸 / 日轻风格-日间」燕麦再生纸主题，可选「仅书架」或「全开启」（全开启直接切换酒馆原生主题，不叠盖旧主题）',
     dusk: '内置「暮色纸 / 日轻风格-深色」夜色纸面主题，可选「仅书架」或「全开启」（全开启直接切换酒馆原生主题，不叠盖旧主题）',
@@ -68,11 +74,27 @@ const MOB_LAYOUT_PREF_KEYS = [
     'mobReadDoubleTap',
 ];
 
+const PC_LAYOUT_PREF_KEYS = [
+    'pcReadNavDir',
+    'pcReadNavV',
+    'pcReadNavH',
+    'pcReadSetDir',
+    'pcReadSetV',
+    'pcReadSetH',
+];
+
+const TAB_SIDE_LABELS = {
+    left: '左侧',
+    right: '右侧',
+    top: '顶部',
+    bottom: '底部',
+};
+
 function pct(val, total) {
     return `${((val / total) * 100).toFixed(2)}%`;
 }
 
-function buildPlaceSegHtml(role, place) {
+function buildPlaceSegHtml(device, role, place) {
     const vOpts =
         place.dir === 'horizontal'
             ? [
@@ -100,8 +122,8 @@ function buildPlaceSegHtml(role, place) {
         <div class="st-phone-ctrl-row">
             <span class="st-phone-ctrl-label">排列方向</span>
             <div class="st-seg">
-                <button type="button" data-mob-bar="${role}" data-mob-dir="vertical"${place.dir === 'vertical' ? ' class="is-active"' : ''}>纵向</button>
-                <button type="button" data-mob-bar="${role}" data-mob-dir="horizontal"${place.dir === 'horizontal' ? ' class="is-active"' : ''}>横向</button>
+                <button type="button" data-rl-dev="${device}" data-rl-bar="${role}" data-rl-dir="vertical"${place.dir === 'vertical' ? ' class="is-active"' : ''}>纵向</button>
+                <button type="button" data-rl-dev="${device}" data-rl-bar="${role}" data-rl-dir="horizontal"${place.dir === 'horizontal' ? ' class="is-active"' : ''}>横向</button>
             </div>
         </div>
         <div class="st-phone-ctrl-row">
@@ -110,7 +132,7 @@ function buildPlaceSegHtml(role, place) {
                 ${vOpts
                     .map(
                         ([val, label]) =>
-                            `<button type="button" data-mob-bar="${role}" data-mob-v="${val}"${place.v === val ? ' class="is-active"' : ''}>${label}</button>`,
+                            `<button type="button" data-rl-dev="${device}" data-rl-bar="${role}" data-rl-v="${val}"${place.v === val ? ' class="is-active"' : ''}>${label}</button>`,
                     )
                     .join('')}
             </div>
@@ -121,7 +143,7 @@ function buildPlaceSegHtml(role, place) {
                 ${hOpts
                     .map(
                         ([val, label]) =>
-                            `<button type="button" data-mob-bar="${role}" data-mob-h="${val}"${place.hAlign === val ? ' class="is-active"' : ''}>${label}</button>`,
+                            `<button type="button" data-rl-dev="${device}" data-rl-bar="${role}" data-rl-h="${val}"${place.hAlign === val ? ' class="is-active"' : ''}>${label}</button>`,
                     )
                     .join('')}
             </div>
@@ -181,225 +203,401 @@ function buildTabOffsetSectionHtml(p) {
         </div>`;
 }
 
-function initMobileReaderLayoutCard(card) {
+function initReaderLayoutCard(card, isMobDevice) {
     if (!card) return;
-    let simMode = 'expanded'; // expanded | collapsed
+    let activeDev = isMobDevice ? 'mob' : 'pc'; // pc | mob
+    let simMode = 'expanded'; // expanded | collapsed (mobile preview)
 
     const liveDrawerCount = document.querySelectorAll('#top-settings-holder > .drawer').length;
     const setCount = Math.max(8, liveDrawerCount > 0 ? liveDrawerCount + 1 : 10);
+
+    const pcSheldLeftPct = pct(DESKTOP_SIM_VIEWPORT.sheldLeft, DESKTOP_SIM_VIEWPORT.width);
+    const pcSheldWidthPct = pct(
+        DESKTOP_SIM_VIEWPORT.sheldRight - DESKTOP_SIM_VIEWPORT.sheldLeft,
+        DESKTOP_SIM_VIEWPORT.width,
+    );
 
     card.innerHTML = `
         <header class="st-set-card-head">
             <div class="st-phone-card-head-row">
                 <div class="st-set-card-title-row">
-                    <i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i>
-                    <h3 class="st-set-card-h">手机端阅读页布局与快捷操作</h3>
+                    <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+                    <h3 class="st-set-card-h">阅读页工具栏布局与快捷操作</h3>
                 </div>
                 <button type="button" class="st-btn st-btn-ghost st-phone-reset-btn">
-                    <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认布局
+                    <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复当前端默认
                 </button>
             </div>
-            <p class="st-set-card-desc">自定义手机/窄屏阅读页的耳标、导航栏与设置栏位置及横纵排布，内建自动防重叠避让并支持可选双击唤醒</p>
+            <p class="st-set-card-desc">分别自定义电脑端与手机/窄屏阅读页的导航栏、设置栏位置与横纵排布，内建实时预览与防重叠避让</p>
         </header>
 
-        <div class="st-set-group-list">
-            <label class="st-set-row st-set-check-row">
-                <div class="st-set-row-info">
-                    <span class="st-set-row-t">双击阅读区展开设置</span>
-                    <span class="st-set-row-s">收起状态下快速双击聊天阅读区即可展开工具栏（已自动避开按钮、输入框与文本选区）</span>
-                </div>
-                <input type="checkbox" class="st-set-mob-dbltap">
-            </label>
+        <div class="st-rl-dev-bar">
+            <div class="st-seg st-rl-dev-tabs" role="tablist" aria-label="选择配置设备端">
+                <button type="button" role="tab" data-rl-tab="pc">
+                    <i class="fa-solid fa-desktop" aria-hidden="true"></i>
+                    <span>电脑端</span>
+                    ${!isMobDevice ? '<span class="st-set-badge-now">当前</span>' : ''}
+                </button>
+                <button type="button" role="tab" data-rl-tab="mob">
+                    <i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i>
+                    <span>手机 / 窄屏端</span>
+                    ${isMobDevice ? '<span class="st-set-badge-now">当前</span>' : ''}
+                </button>
+            </div>
+            <span class="st-rl-dev-hint"></span>
         </div>
 
-        <div class="st-phone-editor">
-            <div class="st-phone-sim-col">
-                <div class="st-seg st-phone-sim-tabs">
-                    <button type="button" data-sim-mode="expanded">展开态（两栏）</button>
-                    <button type="button" data-sim-mode="collapsed">收起态（耳标）</button>
+        <div class="st-rl-pane st-rl-pane-pc">
+            <div class="st-pc-editor">
+                <div class="st-pc-sim-col">
+                    <div class="st-pc-frame" aria-label="电脑端阅读页布局模拟器">
+                        <div class="st-pc-topbar" aria-hidden="true">
+                            <span class="st-pc-dot"></span>
+                            <span class="st-pc-dot"></span>
+                            <span class="st-pc-dot"></span>
+                            <span class="st-pc-bar-title">桌面阅读页实时预览</span>
+                        </div>
+                        <div class="st-pc-screen">
+                            <div class="st-pc-sheld" style="left:${pcSheldLeftPct};width:${pcSheldWidthPct}" aria-hidden="true">
+                                <div class="st-phone-chat is-desktop">
+                                    <div class="st-phone-bubble is-user">
+                                        <span class="st-phone-line"></span>
+                                        <span class="st-phone-line is-short"></span>
+                                    </div>
+                                    <div class="st-phone-bubble is-char">
+                                        <span class="st-phone-line"></span>
+                                        <span class="st-phone-line"></span>
+                                        <span class="st-phone-line is-short"></span>
+                                    </div>
+                                    <div class="st-phone-bubble is-char">
+                                        <span class="st-phone-line"></span>
+                                        <span class="st-phone-line is-short"></span>
+                                    </div>
+                                </div>
+                                <div class="st-phone-input is-desktop">
+                                    <span class="st-phone-input-field">输入避让区…</span>
+                                    <span class="st-phone-input-btn"><i class="fa-solid fa-paper-plane"></i></span>
+                                </div>
+                            </div>
+                            <div class="st-phone-nav st-pc-nav" title="导航栏（角色卡 / 详情 / 消息顶 / 底部）">
+                                <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-left"></i></span>
+                                <span class="st-phone-nav-chip"><i class="fa-regular fa-id-card"></i></span>
+                                <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-up"></i></span>
+                                <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-down"></i></span>
+                            </div>
+                            <div class="st-phone-set st-pc-set" title="酒馆设置与工具栏"></div>
+                        </div>
+                    </div>
+                    <div class="st-phone-legend">
+                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-nav"></span>导航栏</span>
+                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch"></span>设置栏</span>
+                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-sheld"></span>阅读正文区</span>
+                    </div>
+                    <div class="st-phone-sim-status st-pc-sim-status"></div>
                 </div>
-                <div class="st-phone-frame" aria-label="手机阅读页布局模拟器">
-                    <div class="st-phone-notch" aria-hidden="true"></div>
-                    <div class="st-phone-screen">
-                        <div class="st-phone-safe-top" aria-hidden="true"></div>
-                        <div class="st-phone-chat" aria-hidden="true">
-                            <div class="st-phone-bubble is-user">
-                                <span class="st-phone-line"></span>
-                                <span class="st-phone-line is-short"></span>
-                            </div>
-                            <div class="st-phone-bubble is-char">
-                                <span class="st-phone-line"></span>
-                                <span class="st-phone-line"></span>
-                                <span class="st-phone-line is-short"></span>
-                            </div>
-                            <div class="st-phone-bubble is-char">
-                                <span class="st-phone-line"></span>
-                                <span class="st-phone-line is-short"></span>
-                            </div>
+
+                <div class="st-phone-ctrl-col">
+                    <div class="st-phone-sec" data-sec="pc-nav">
+                        <div class="st-phone-sec-head">
+                            <span class="st-phone-sec-title">导航栏（返回 / 详情 / 跳顶 / 底部）</span>
                         </div>
-                        <div class="st-phone-input" aria-hidden="true">
-                            <span class="st-phone-input-field">输入避让区…</span>
-                            <span class="st-phone-input-btn"><i class="fa-solid fa-paper-plane"></i></span>
+                        <div class="st-phone-sec-body st-pc-nav-body"></div>
+                    </div>
+                    <div class="st-phone-sec" data-sec="pc-set">
+                        <div class="st-phone-sec-head">
+                            <span class="st-phone-sec-title">设置栏（预设 / API / 世界书 / 扩展等）</span>
                         </div>
-                        <button type="button" class="st-phone-ear" title="点击模拟展开工具栏" aria-label="模拟耳标">
-                            <span class="st-phone-ear-bar"></span>
-                        </button>
-                        <div class="st-phone-nav" title="导航栏（角色卡/详情/消息顶/底部/收起）">
-                            <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-left"></i></span>
-                            <span class="st-phone-nav-chip"><i class="fa-regular fa-id-card"></i></span>
-                            <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-up"></i></span>
-                            <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-down"></i></span>
-                            <span class="st-phone-nav-chip is-collapse" title="点击模拟收起"><i class="fa-solid fa-angles-left"></i></span>
-                        </div>
-                        <div class="st-phone-set" title="酒馆设置与工具栏"></div>
+                        <div class="st-phone-sec-body st-pc-set-body"></div>
                     </div>
                 </div>
-                <div class="st-phone-legend">
-                    <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-nav"></span>耳标 / 导航栏</span>
-                    <span class="st-phone-legend-item"><span class="st-phone-legend-swatch"></span>设置栏</span>
-                </div>
-                <div class="st-phone-sim-status"></div>
-                <div class="st-phone-sim-tip">可点耳标或屏幕测试收起/展开效果</div>
+            </div>
+        </div>
+
+        <div class="st-rl-pane st-rl-pane-mob">
+            <div class="st-set-group-list st-rl-mob-opts">
+                <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">双击阅读区展开设置</span>
+                        <span class="st-set-row-s">收起状态下快速双击聊天阅读区即可展开工具栏（已自动避开按钮、输入框与文本选区）</span>
+                    </div>
+                    <input type="checkbox" class="st-set-mob-dbltap">
+                </label>
             </div>
 
-            <div class="st-phone-ctrl-col">
-                <div class="st-phone-sec" data-sec="ear">
-                    <div class="st-phone-sec-head">
-                        <span class="st-phone-sec-title">耳标位置（收起态触发条）</span>
+            <div class="st-phone-editor">
+                <div class="st-phone-sim-col">
+                    <div class="st-seg st-phone-sim-tabs">
+                        <button type="button" data-sim-mode="expanded">展开态（两栏）</button>
+                        <button type="button" data-sim-mode="collapsed">收起态（耳标）</button>
                     </div>
-                    <div class="st-phone-sec-body st-phone-ear-body"></div>
+                    <div class="st-phone-frame" aria-label="手机阅读页布局模拟器">
+                        <div class="st-phone-notch" aria-hidden="true"></div>
+                        <div class="st-phone-screen">
+                            <div class="st-phone-safe-top" aria-hidden="true"></div>
+                            <div class="st-phone-chat" aria-hidden="true">
+                                <div class="st-phone-bubble is-user">
+                                    <span class="st-phone-line"></span>
+                                    <span class="st-phone-line is-short"></span>
+                                </div>
+                                <div class="st-phone-bubble is-char">
+                                    <span class="st-phone-line"></span>
+                                    <span class="st-phone-line"></span>
+                                    <span class="st-phone-line is-short"></span>
+                                </div>
+                                <div class="st-phone-bubble is-char">
+                                    <span class="st-phone-line"></span>
+                                    <span class="st-phone-line is-short"></span>
+                                </div>
+                            </div>
+                            <div class="st-phone-input" aria-hidden="true">
+                                <span class="st-phone-input-field">输入避让区…</span>
+                                <span class="st-phone-input-btn"><i class="fa-solid fa-paper-plane"></i></span>
+                            </div>
+                            <button type="button" class="st-phone-ear" title="点击模拟展开工具栏" aria-label="模拟耳标">
+                                <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                                <span class="st-phone-ear-bar"></span>
+                            </button>
+                            <div class="st-phone-nav st-mob-nav" title="导航栏（角色卡 / 详情 / 消息顶 / 底部 / 收起）">
+                                <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-left"></i></span>
+                                <span class="st-phone-nav-chip"><i class="fa-regular fa-id-card"></i></span>
+                                <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-up"></i></span>
+                                <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-down"></i></span>
+                                <span class="st-phone-nav-chip is-collapse" title="点击模拟收起"><i class="fa-solid fa-angles-left"></i></span>
+                            </div>
+                            <div class="st-phone-set st-mob-set" title="酒馆设置与工具栏"></div>
+                        </div>
+                    </div>
+                    <div class="st-phone-legend">
+                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-nav"></span>耳标 / 导航栏</span>
+                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch"></span>设置栏</span>
+                    </div>
+                    <div class="st-phone-sim-status st-mob-sim-status"></div>
+                    <div class="st-phone-sim-tip">可点耳标或屏幕测试收起/展开效果</div>
                 </div>
-                <div class="st-phone-sec" data-sec="nav">
-                    <div class="st-phone-sec-head">
-                        <span class="st-phone-sec-title">导航栏（返回 / 详情 / 跳顶 / 底部）</span>
+
+                <div class="st-phone-ctrl-col">
+                    <div class="st-phone-sec" data-sec="ear">
+                        <div class="st-phone-sec-head">
+                            <span class="st-phone-sec-title">耳标位置（收起态触发条）</span>
+                        </div>
+                        <div class="st-phone-sec-body st-phone-ear-body"></div>
                     </div>
-                    <div class="st-phone-sec-body st-phone-nav-body"></div>
-                </div>
-                <div class="st-phone-sec" data-sec="set">
-                    <div class="st-phone-sec-head">
-                        <span class="st-phone-sec-title">设置栏（预设 / API / 世界书 / 扩展等）</span>
+                    <div class="st-phone-sec" data-sec="mob-nav">
+                        <div class="st-phone-sec-head">
+                            <span class="st-phone-sec-title">导航栏（返回 / 详情 / 跳顶 / 底部）</span>
+                        </div>
+                        <div class="st-phone-sec-body st-phone-nav-body"></div>
                     </div>
-                    <div class="st-phone-sec-body st-phone-set-body"></div>
+                    <div class="st-phone-sec" data-sec="mob-set">
+                        <div class="st-phone-sec-head">
+                            <span class="st-phone-sec-title">设置栏（预设 / API / 世界书 / 扩展等）</span>
+                        </div>
+                        <div class="st-phone-sec-body st-phone-set-body"></div>
+                    </div>
                 </div>
             </div>
         </div>`;
 
+    const devHintEl = card.querySelector('.st-rl-dev-hint');
+    const pcPane = card.querySelector('.st-rl-pane-pc');
+    const mobPane = card.querySelector('.st-rl-pane-mob');
+
+    const pcNavBody = card.querySelector('.st-pc-nav-body');
+    const pcSetBody = card.querySelector('.st-pc-set-body');
+    const pcNavEl = card.querySelector('.st-pc-nav');
+    const pcSetEl = card.querySelector('.st-pc-set');
+    const pcStatusEl = card.querySelector('.st-pc-sim-status');
+
     const dblTapInput = card.querySelector('.st-set-mob-dbltap');
     const earBody = card.querySelector('.st-phone-ear-body');
-    const navBody = card.querySelector('.st-phone-nav-body');
-    const setBody = card.querySelector('.st-phone-set-body');
+    const mobNavBody = card.querySelector('.st-phone-nav-body');
+    const mobSetBody = card.querySelector('.st-phone-set-body');
     const earEl = card.querySelector('.st-phone-ear');
-    const navEl = card.querySelector('.st-phone-nav');
-    const setEl = card.querySelector('.st-phone-set');
-    const statusEl = card.querySelector('.st-phone-sim-status');
+    const mobNavEl = card.querySelector('.st-mob-nav');
+    const mobSetEl = card.querySelector('.st-mob-set');
+    const mobStatusEl = card.querySelector('.st-mob-sim-status');
     const tipEl = card.querySelector('.st-phone-sim-tip');
     const screenEl = card.querySelector('.st-phone-screen');
 
     const dotsHtml = Array.from({ length: setCount }, (_, i) =>
         `<span class="st-phone-set-dot${i === setCount - 1 ? ' is-gear' : ''}"></span>`,
     ).join('');
-    if (setEl) setEl.innerHTML = dotsHtml;
+    if (pcSetEl) pcSetEl.innerHTML = dotsHtml;
+    if (mobSetEl) mobSetEl.innerHTML = dotsHtml;
 
-    const updateSimulatorOnly = () => {
+    const updateSimulatorsOnly = () => {
         const p = getPrefs();
-        const layout = solveMobileReaderLayout(p, MOBILE_SIM_VIEWPORT, { navCount: 5, setCount });
-        const { width: vw, height: vh } = layout.viewport;
+
+        for (const tabBtn of card.querySelectorAll('[data-rl-tab]')) {
+            const isActive = tabBtn.dataset.rlTab === activeDev;
+            tabBtn.classList.toggle('is-active', isActive);
+            tabBtn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        }
+        if (pcPane) pcPane.hidden = activeDev !== 'pc';
+        if (mobPane) mobPane.hidden = activeDev !== 'mob';
+        if (devHintEl) {
+            devHintEl.textContent =
+                activeDev === 'pc'
+                    ? '桌面宽屏常驻显示两栏；若窗口过窄或全屏主题无留白，自动启用窄屏耳标折叠'
+                    : '手机或窄屏默认收起为边缘耳标，点击耳标同步展开导航栏与设置栏';
+        }
+
+        // 1. 电脑端模拟器
+        const pcLayout = solveDesktopReaderLayout(p, DESKTOP_SIM_VIEWPORT, { navCount: 4, setCount });
+        const { width: pvw, height: pvh } = pcLayout.viewport;
+        if (pcNavEl) {
+            pcNavEl.dataset.dir = pcLayout.nav.dir;
+            pcNavEl.style.left = pct(pcLayout.nav.x, pvw);
+            pcNavEl.style.top = pct(pcLayout.nav.y, pvh);
+            pcNavEl.style.width = pct(pcLayout.nav.w, pvw);
+            pcNavEl.style.height = pct(pcLayout.nav.h, pvh);
+        }
+        if (pcSetEl) {
+            pcSetEl.dataset.dir = pcLayout.set.dir;
+            pcSetEl.style.left = pct(pcLayout.set.x, pvw);
+            pcSetEl.style.top = pct(pcLayout.set.y, pvh);
+            pcSetEl.style.width = pct(pcLayout.set.w, pvw);
+            pcSetEl.style.height = pct(pcLayout.set.h, pvh);
+        }
+        if (pcStatusEl) {
+            pcStatusEl.classList.toggle('is-adjusted', pcLayout.adjusted);
+            pcStatusEl.innerHTML = pcLayout.adjusted
+                ? `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(pcLayout.conflictNote)}`
+                : '<i class="fa-solid fa-check" aria-hidden="true"></i> 无重叠冲突 · 纵向磁吸贴靠正文外沿，横向底部自动避让输入区';
+        }
+
+        // 2. 手机端模拟器
+        const mobLayout = solveMobileReaderLayout(p, MOBILE_SIM_VIEWPORT, { navCount: 5, setCount });
+        const { width: mvw, height: mvh } = mobLayout.viewport;
+        const isCollapsed = simMode === 'collapsed';
 
         for (const btn of card.querySelectorAll('[data-sim-mode]')) {
             btn.classList.toggle('is-active', btn.dataset.simMode === simMode);
         }
+        screenEl?.classList.toggle('is-sim-collapsed', isCollapsed);
 
         if (earEl) {
-            earEl.hidden = simMode !== 'collapsed';
-            earEl.dataset.edgeSide = layout.ear.side;
-            earEl.style.left = pct(layout.ear.x, vw);
-            earEl.style.top = pct(layout.ear.y, vh);
-            earEl.style.width = pct(layout.ear.w, vw);
-            earEl.style.height = pct(layout.ear.h, vh);
+            earEl.hidden = !isCollapsed;
+            earEl.dataset.edgeSide = mobLayout.ear.side;
+            earEl.style.left = pct(mobLayout.ear.x, mvw);
+            earEl.style.top = pct(mobLayout.ear.y, mvh);
+            earEl.style.width = pct(mobLayout.ear.w, mvw);
+            earEl.style.height = pct(mobLayout.ear.h, mvh);
+        }
+        if (mobNavEl) {
+            mobNavEl.hidden = isCollapsed;
+            mobNavEl.dataset.dir = mobLayout.nav.dir;
+            mobNavEl.style.left = pct(mobLayout.nav.x, mvw);
+            mobNavEl.style.top = pct(mobLayout.nav.y, mvh);
+            mobNavEl.style.width = pct(mobLayout.nav.w, mvw);
+            mobNavEl.style.height = pct(mobLayout.nav.h, mvh);
+        }
+        if (mobSetEl) {
+            mobSetEl.hidden = isCollapsed;
+            mobSetEl.dataset.dir = mobLayout.set.dir;
+            mobSetEl.style.left = pct(mobLayout.set.x, mvw);
+            mobSetEl.style.top = pct(mobLayout.set.y, mvh);
+            mobSetEl.style.width = pct(mobLayout.set.w, mvw);
+            mobSetEl.style.height = pct(mobLayout.set.h, mvh);
         }
 
-        if (navEl) {
-            navEl.hidden = simMode !== 'expanded';
-            navEl.dataset.dir = layout.nav.dir;
-            navEl.style.left = pct(layout.nav.x, vw);
-            navEl.style.top = pct(layout.nav.y, vh);
-            navEl.style.width = pct(layout.nav.w, vw);
-            navEl.style.height = pct(layout.nav.h, vh);
-        }
-
-        if (setEl) {
-            setEl.hidden = simMode !== 'expanded';
-            setEl.dataset.dir = layout.set.dir;
-            setEl.style.left = pct(layout.set.x, vw);
-            setEl.style.top = pct(layout.set.y, vh);
-            setEl.style.width = pct(layout.set.w, vw);
-            setEl.style.height = pct(layout.set.h, vh);
-        }
-
-        if (statusEl) {
-            statusEl.classList.toggle('is-adjusted', layout.adjusted);
-            statusEl.innerHTML = layout.adjusted
-                ? `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(layout.conflictNote)}`
-                : '<i class="fa-solid fa-check" aria-hidden="true"></i> 无重叠冲突 · 已自动避让底部输入区';
+        if (mobStatusEl) {
+            if (isCollapsed) {
+                mobStatusEl.classList.remove('is-adjusted');
+                const sideName = TAB_SIDE_LABELS[mobLayout.ear.side] || '左侧';
+                mobStatusEl.innerHTML = `<i class="fa-solid fa-eye-slash" aria-hidden="true"></i> 收起态预览：耳标停靠「${sideName} · ${mobLayout.ear.offset}%」，点击耳标可展开两栏`;
+            } else {
+                mobStatusEl.classList.toggle('is-adjusted', mobLayout.adjusted);
+                mobStatusEl.innerHTML = mobLayout.adjusted
+                    ? `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(mobLayout.conflictNote)}`
+                    : '<i class="fa-solid fa-check" aria-hidden="true"></i> 无重叠冲突 · 已自动避让底部输入区';
+            }
         }
         if (tipEl) {
-            tipEl.textContent = p.mobReadDoubleTap
-                ? '预览支持点耳标切换，收起态可双击模拟屏幕展开'
-                : '可点击预览区切换「展开态 / 收起态」核对排布效果';
+            tipEl.textContent = isCollapsed
+                ? p.mobReadDoubleTap
+                    ? '当前为收起态：点击边缘耳标或双击屏幕可预览展开'
+                    : '当前为收起态：点击边缘耳标可预览展开两栏'
+                : '当前为展开态：点击空白处或导航栏末尾收起键可切换收起态';
         }
     };
 
     const syncControlsDom = () => {
         const p = getPrefs();
+        if (pcNavBody) {
+            pcNavBody.innerHTML = buildPlaceSegHtml(
+                'pc',
+                'nav',
+                normalizeBarPlacement(p.pcReadNavDir, p.pcReadNavV, p.pcReadNavH, 'left'),
+            );
+        }
+        if (pcSetBody) {
+            pcSetBody.innerHTML = buildPlaceSegHtml(
+                'pc',
+                'set',
+                normalizeBarPlacement(p.pcReadSetDir, p.pcReadSetV, p.pcReadSetH, 'right'),
+            );
+        }
+
         if (dblTapInput) dblTapInput.checked = Boolean(p.mobReadDoubleTap);
         if (earBody) earBody.innerHTML = buildTabOffsetSectionHtml(p);
-        if (navBody) {
-            navBody.innerHTML = buildPlaceSegHtml(
+        if (mobNavBody) {
+            mobNavBody.innerHTML = buildPlaceSegHtml(
+                'mob',
                 'nav',
                 normalizeBarPlacement(p.mobReadNavDir, p.mobReadNavV, p.mobReadNavH, 'left'),
             );
         }
-        if (setBody) {
-            setBody.innerHTML = buildPlaceSegHtml(
+        if (mobSetBody) {
+            mobSetBody.innerHTML = buildPlaceSegHtml(
+                'mob',
                 'set',
                 normalizeBarPlacement(p.mobReadSetDir, p.mobReadSetV, p.mobReadSetH, 'right'),
             );
         }
-        updateSimulatorOnly();
+        updateSimulatorsOnly();
     };
 
     syncControlsDom();
 
     dblTapInput?.addEventListener('change', () => {
         setPref('mobReadDoubleTap', dblTapInput.checked);
-        updateSimulatorOnly();
+        updateSimulatorsOnly();
     });
 
     card.addEventListener('click', event => {
         const target = event.target instanceof HTMLElement ? event.target : null;
         if (!target) return;
 
+        const devTab = target.closest('[data-rl-tab]');
+        if (devTab) {
+            activeDev = devTab.dataset.rlTab === 'mob' ? 'mob' : 'pc';
+            updateSimulatorsOnly();
+            return;
+        }
+
         const simBtn = target.closest('[data-sim-mode]');
         if (simBtn) {
             simMode = simBtn.dataset.simMode === 'collapsed' ? 'collapsed' : 'expanded';
-            updateSimulatorOnly();
+            updateSimulatorsOnly();
             return;
         }
 
         if (target.closest('.st-phone-ear')) {
             simMode = 'expanded';
-            updateSimulatorOnly();
+            updateSimulatorsOnly();
             return;
         }
 
         if (target.closest('.st-phone-nav-chip.is-collapse')) {
             simMode = 'collapsed';
-            updateSimulatorOnly();
+            updateSimulatorsOnly();
             return;
         }
 
         if (target.closest('.st-phone-reset-btn')) {
-            for (const key of MOB_LAYOUT_PREF_KEYS) {
+            const keys = activeDev === 'pc' ? PC_LAYOUT_PREF_KEYS : MOB_LAYOUT_PREF_KEYS;
+            for (const key of keys) {
                 setPref(key, DEFAULTS[key]);
             }
             syncControlsDom();
@@ -423,36 +621,40 @@ function initMobileReaderLayoutCard(card) {
             return;
         }
 
-        const barBtn = target.closest('[data-mob-bar]');
+        const barBtn = target.closest('[data-rl-bar]');
         if (barBtn) {
-            const role = barBtn.dataset.mobBar;
+            const dev = barBtn.dataset.rlDev === 'pc' ? 'pc' : 'mob';
+            const role = barBtn.dataset.rlBar;
             const isNav = role === 'nav';
-            const kDir = isNav ? 'mobReadNavDir' : 'mobReadSetDir';
-            const kV = isNav ? 'mobReadNavV' : 'mobReadSetV';
-            const kH = isNav ? 'mobReadNavH' : 'mobReadSetH';
+            const prefix = dev === 'pc' ? 'pcRead' : 'mobRead';
+            const part = isNav ? 'Nav' : 'Set';
+            const kDir = `${prefix}${part}Dir`;
+            const kV = `${prefix}${part}V`;
+            const kH = `${prefix}${part}H`;
             const defH = isNav ? 'left' : 'right';
 
-            if (barBtn.dataset.mobDir) {
-                const nextDir = barBtn.dataset.mobDir;
+            if (barBtn.dataset.rlDir) {
+                const nextDir = barBtn.dataset.rlDir;
                 const p = getPrefs();
                 const norm = normalizeBarPlacement(nextDir, p[kV], p[kH], defH);
                 setPref(kDir, norm.dir);
                 setPref(kV, norm.v);
                 setPref(kH, norm.hAlign);
-            } else if (barBtn.dataset.mobV) {
-                setPref(kV, barBtn.dataset.mobV);
-            } else if (barBtn.dataset.mobH) {
-                setPref(kH, barBtn.dataset.mobH);
+            } else if (barBtn.dataset.rlV) {
+                setPref(kV, barBtn.dataset.rlV);
+            } else if (barBtn.dataset.rlH) {
+                setPref(kH, barBtn.dataset.rlH);
             }
-            simMode = 'expanded';
+            if (dev === 'mob') simMode = 'expanded';
             syncControlsDom();
         }
     });
 
     card.addEventListener('input', event => {
-        const range = event.target instanceof HTMLInputElement && event.target.classList.contains('st-mob-tab-offset')
-            ? event.target
-            : null;
+        const range =
+            event.target instanceof HTMLInputElement && event.target.classList.contains('st-mob-tab-offset')
+                ? event.target
+                : null;
         if (!range) return;
         const val = Number(range.value);
         setPref('mobReadTabOffset', val);
@@ -462,14 +664,14 @@ function initMobileReaderLayoutCard(card) {
             pBtn.classList.toggle('is-active', Math.abs(val - Number(pBtn.dataset.mobTabPreset)) <= 2);
         }
         simMode = 'collapsed';
-        updateSimulatorOnly();
+        updateSimulatorsOnly();
     });
 
     screenEl?.addEventListener('click', event => {
         if (event.target.closest('.st-phone-ear, .st-phone-nav, .st-phone-set')) return;
         if (simMode === 'expanded') {
             simMode = 'collapsed';
-            updateSimulatorOnly();
+            updateSimulatorsOnly();
         }
     });
 
@@ -477,7 +679,7 @@ function initMobileReaderLayoutCard(card) {
         if (event.target.closest('.st-phone-ear, .st-phone-nav, .st-phone-set')) return;
         if (getPrefs().mobReadDoubleTap && simMode === 'collapsed') {
             simMode = 'expanded';
-            updateSimulatorOnly();
+            updateSimulatorsOnly();
         }
     });
 }
@@ -530,6 +732,13 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                     </div>`
                             : ''
                     }
+                    <label class="st-set-row st-set-check-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">同步社区主题边栏样式与图标</span>
+                            <span class="st-set-row-s">开启时仅锁定侧栏位置与尺寸，放行社区主题的顶栏涂装与自定义图标（断图或漏配时自动回退原生图标）；关闭后完全退回插件统一原生图标</span>
+                        </div>
+                        <input type="checkbox" class="st-set-sync-theme-chrome"${p.syncThemeChrome !== false ? ' checked' : ''}>
+                    </label>
                 </div>
             </section>
 
@@ -678,8 +887,8 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
 
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">条目目录按注入位置与深度分组</span>
-                            <span class="st-set-row-s">按角色定义前/后、@D 深度等注入槽位清晰归类条目</span>
+                            <span class="st-set-row-t">条目总览按注入位置分组显示</span>
+                            <span class="st-set-row-s">默认关闭以与酒馆原版条目顺序 1:1 对齐；开启后按角色定义前/后、@D 指定深度等注入槽位分组浏览</span>
                         </div>
                         <input type="checkbox" class="st-set-wi-group-pos"${p.wiGroupByPos ? ' checked' : ''}>
                     </label>
@@ -713,7 +922,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                 </div>
             </section>
 
-            <section class="st-set-card st-set-mob-layout-card"></section>
+            <section class="st-set-card st-set-reader-layout-card st-set-mob-layout-card"></section>
 
             <section class="st-set-card">
                 <header class="st-set-card-head">
@@ -740,8 +949,8 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
             <section class="st-set-card st-set-upd-card"></section>
         </div>`;
 
-    const mobLayoutCard = host.querySelector('.st-set-mob-layout-card');
-    initMobileReaderLayoutCard(mobLayoutCard);
+    const layoutCard = host.querySelector('.st-set-reader-layout-card');
+    initReaderLayoutCard(layoutCard, isMob);
 
     const updCard = host.querySelector('.st-set-upd-card');
     const renderUpdateCard = snap => {
@@ -899,6 +1108,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
         setPref('cardWidthMobile', v);
     });
 
+    host.querySelector('.st-set-sync-theme-chrome')?.addEventListener('change', e => setPref('syncThemeChrome', e.target.checked));
     host.querySelector('.st-set-badge')?.addEventListener('change', e => setPref('showBadge', e.target.checked));
     host.querySelector('.st-set-time')?.addEventListener('change', e => setPref('showTime', e.target.checked));
     host.querySelector('.st-set-wi-hide-bound')?.addEventListener('change', e => setPref('wiHideBound', e.target.checked));

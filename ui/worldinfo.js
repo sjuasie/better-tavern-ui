@@ -30,6 +30,7 @@ import {
     removeBooksFromWorldInfoGroup,
     setBooksInWorldInfoGroup,
     batchUpdateBookGroups,
+    renameBookInWorldInfoGroups,
     pruneDeletedBooksFromGroups,
     reorderWorldInfoGroups,
     onSyncStoreChange,
@@ -37,6 +38,8 @@ import {
 
 const GROUP_MODAL_ID = 'st-wi-group-modal';
 const TRANSFER_MODAL_ID = 'st-wi-transfer-modal';
+const APPLY_ORDER_MODAL_ID = 'st-wi-apply-order-modal';
+const MAX_BACKFILL_COMMENT_LEN = 100;
 const LONG_PRESS_MS = 420;
 const LONG_PRESS_MOVE_TOL = 8;
 const COLLAPSE_HEIGHT_PX = 360;
@@ -66,25 +69,34 @@ const SELECTIVE_LOGICS = [
     { value: 3, label: '与全部' },
 ];
 
+const TRI_BOOL_OPTIONS = [
+    { value: 'null', label: '跟随全局' },
+    { value: 'true', label: '是' },
+    { value: 'false', label: '否' },
+];
+
 const BOOK_SORT_OPTIONS = [
-    { id: 'active', label: '已开启优先' },
     { id: 'name_asc', label: '名称 A → Z' },
     { id: 'name_desc', label: '名称 Z → A' },
+    { id: 'active', label: '已开启优先' },
     { id: 'bound', label: '绑定角色优先' },
 ];
 
 const SORT_OPTIONS = [
-    { id: 'priority', label: '按注入优先级' },
-    { id: 'order_asc', label: '按顺序 ↗' },
-    { id: 'order_desc', label: '按顺序 ↘' },
-    { id: 'title_asc', label: '按标题 A→Z' },
-    { id: 'title_desc', label: '按标题 Z→A' },
-    { id: 'length_desc', label: '按长度 ↘' },
-    { id: 'length_asc', label: '按长度 ↗' },
-    { id: 'depth_asc', label: '按深度 ↗' },
-    { id: 'depth_desc', label: '按深度 ↘' },
-    { id: 'uid_asc', label: '按 UID ↗' },
-    { id: 'prob_desc', label: '按概率 ↘' },
+    { id: 'priority', label: '按优先级' },
+    { id: 'custom', label: '自定义（拖拽）' },
+    { id: 'title_asc', label: '标题 A → Z' },
+    { id: 'title_desc', label: '标题 Z → A' },
+    { id: 'length_asc', label: 'Token ↗' },
+    { id: 'length_desc', label: 'Token ↘' },
+    { id: 'depth_asc', label: '深度 ↗' },
+    { id: 'depth_desc', label: '深度 ↘' },
+    { id: 'order_asc', label: '顺序 ↗' },
+    { id: 'order_desc', label: '顺序 ↘' },
+    { id: 'uid_asc', label: 'UID ↗' },
+    { id: 'uid_desc', label: 'UID ↘' },
+    { id: 'prob_asc', label: '触发概率 ↗' },
+    { id: 'prob_desc', label: '触发概率 ↘' },
 ];
 
 const POS_FILTERS = [
@@ -95,6 +107,7 @@ const POS_FILTERS = [
     { id: 'pos_4', label: '@D 全部深度' },
     { id: 'an', label: '作者注释前/后' },
     { id: 'em', label: '示例消息前/后' },
+    { id: 'pos_7', label: 'Outlet 出口' },
 ];
 
 let wiModCache = null;
@@ -121,7 +134,7 @@ const state = {
     bookQuery: '',
     bookView: getPrefs().wiBookView === 'list' ? 'list' : 'grid',
     hideBound: Boolean(getPrefs().wiHideBound),
-    bookSort: getPrefs().wiBookSort || 'active',
+    bookSort: getPrefs().wiBookSort || 'name_asc',
     bookSelectMode: false,
     selectedBooks: new Set(),
     lastSelectedBook: null,
@@ -156,13 +169,20 @@ const state = {
     transferTargetBook: '',
     transferBusy: false,
 
+    // 应用当前排序为 Order 弹窗状态
+    applyOrderModalEl: null,
+    applyOrderModalOpen: false,
+    applyOrderStart: 100,
+    applyOrderStep: 1,
+    applyOrderAsc: false,
+
     // 第二层状态
     selectedBook: '',
     bookData: null,
     loadingBook: false,
     savingSelfBook: '',
     entryQuery: '',
-    entryFilter: 'all', // all | enabled | constant | keyword | disabled
+    entryFilter: 'all', // all | enabled | constant | keyword | vectorized | disabled
     posFilter: 'all',
     collapsedGroups: new Set(),
     selectedUid: null,
@@ -175,6 +195,7 @@ const state = {
     selectedEntryUids: new Set(),
     lastSelectedEntryUid: null,
     entryBatchPosOpen: false,
+    entryDragCleanup: null,
     suppressEntryClickUntil: 0,
 
     // 生命周期与回调
@@ -323,8 +344,131 @@ function roleShort(role) {
 
 function posShortLabel(entry) {
     const pos = Number(entry?.position ?? 0);
-    if (pos === 4) return `@D${Number(entry?.depth ?? 4)}·${roleShort(entry?.role)}`;
+    if (pos === 4) return `@D${entryNum(entry?.depth, 4)}·${roleShort(entry?.role)}`;
+    if (pos === 7) {
+        const outlet = String(entry?.outletName ?? '').trim();
+        return outlet ? `Outlet·${outlet.slice(0, 12)}` : 'Outlet';
+    }
     return POSITIONS.find(p => p.value === pos)?.short ?? '定义前';
+}
+
+function entryNum(val, fallback) {
+    if (val === null || val === undefined || val === '') return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : fallback;
+}
+
+function entryDisplayIndex(entry) {
+    return entryNum(entry?.displayIndex, entryNum(entry?.uid, 0));
+}
+
+function getMaxDisplayIndex(entriesObj) {
+    let max = -1;
+    for (const e of Object.values(entriesObj ?? {})) {
+        if (!e || typeof e !== 'object') continue;
+        const idx = entryDisplayIndex(e);
+        if (idx > max) max = idx;
+    }
+    return max;
+}
+
+function entryStrategy(entry) {
+    if (entry?.constant) return 'constant';
+    if (entry?.vectorized) return 'vectorized';
+    return 'normal';
+}
+
+function entryStrategyMeta(entry) {
+    const st = entryStrategy(entry);
+    if (st === 'constant') return { id: 'constant', lampClass: 'is-blue', label: '蓝灯 · 常驻' };
+    if (st === 'vectorized') return { id: 'vectorized', lampClass: 'is-purple', label: '紫灯 · 向量化' };
+    return { id: 'normal', lampClass: 'is-green', label: '绿灯 · 关键词' };
+}
+
+function syncOriginalEntryField(data, uid, field, value) {
+    if (!data?.originalData || !Array.isArray(data.originalData.entries)) return;
+    const setKey = (k, v) => {
+        if (typeof wiModCache?.setWIOriginalDataValue === 'function') {
+            wiModCache.setWIOriginalDataValue(data, uid, k, v);
+            return;
+        }
+        const orig = data.originalData.entries.find(x => x && x.uid == uid);
+        if (!orig) return;
+        const parts = String(k).split('.');
+        let cur = orig;
+        for (let i = 0; i < parts.length - 1; i++) {
+            if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+            cur = cur[parts[i]];
+        }
+        cur[parts[parts.length - 1]] = v;
+    };
+    if (field === 'disable') {
+        setKey('enabled', !Boolean(value));
+        return;
+    }
+    if (field === 'position') {
+        setKey('position', Number(value) === 0 ? 'before_char' : 'after_char');
+        setKey('extensions.position', Number(value));
+        return;
+    }
+    const map = {
+        displayIndex: 'extensions.display_index',
+        order: 'insertion_order',
+        comment: 'comment',
+        content: 'content',
+        constant: 'constant',
+        vectorized: 'extensions.vectorized',
+        role: 'extensions.role',
+        depth: 'extensions.depth',
+        probability: 'extensions.probability',
+        key: 'keys',
+        keysecondary: 'secondary_keys',
+        selective: 'selective',
+        selectiveLogic: 'selectiveLogic',
+        group: 'extensions.group',
+        groupOverride: 'extensions.group_override',
+        groupWeight: 'extensions.group_weight',
+        outletName: 'extensions.outlet_name',
+        sticky: 'extensions.sticky',
+        cooldown: 'extensions.cooldown',
+        delay: 'extensions.delay',
+        scanDepth: 'extensions.scan_depth',
+        caseSensitive: 'extensions.case_sensitive',
+        matchWholeWords: 'extensions.match_whole_words',
+        useGroupScoring: 'extensions.use_group_scoring',
+        excludeRecursion: 'extensions.exclude_recursion',
+        preventRecursion: 'extensions.prevent_recursion',
+        delayUntilRecursion: 'extensions.delay_until_recursion',
+        ignoreBudget: 'extensions.ignore_budget',
+    };
+    const mapped = map[field] ?? wiModCache?.originalWIDataKeyMap?.[field];
+    if (mapped) setKey(mapped, value);
+}
+
+function deleteOriginalEntry(data, uid) {
+    if (!data?.originalData || !Array.isArray(data.originalData.entries)) return;
+    if (typeof wiModCache?.deleteWIOriginalDataValue === 'function') {
+        wiModCache.deleteWIOriginalDataValue(data, uid);
+        return;
+    }
+    const idx = data.originalData.entries.findIndex(x => x && x.uid == uid);
+    if (idx >= 0) data.originalData.entries.splice(idx, 1);
+}
+
+function setEntryStrategy(data, entry, strategy) {
+    if (!entry) return;
+    if (strategy === 'constant') {
+        entry.constant = true;
+        entry.vectorized = false;
+    } else if (strategy === 'vectorized') {
+        entry.constant = false;
+        entry.vectorized = true;
+    } else {
+        entry.constant = false;
+        entry.vectorized = false;
+    }
+    syncOriginalEntryField(data, entry.uid, 'constant', entry.constant);
+    syncOriginalEntryField(data, entry.uid, 'vectorized', entry.vectorized);
 }
 
 function entryGroupInfo(entry) {
@@ -335,15 +479,7 @@ function entryGroupInfo(entry) {
     if (pos === 6) return { key: 'pos_6', label: '示例消息后', rank: 35 };
     if (pos === 2) return { key: 'pos_2', label: '作者注释前', rank: 40 };
     if (pos === 3) return { key: 'pos_3', label: '作者注释后', rank: 45 };
-    if (pos === 4) {
-        const d = Number(entry?.depth ?? 4);
-        const r = Number(entry?.role ?? 0);
-        return {
-            key: `d_${d}_r_${r}`,
-            label: `深度 ${d} · ${roleShort(r)}`,
-            rank: 100 + d * 10 + r,
-        };
-    }
+    if (pos === 4) return { key: 'pos_4', label: '@D 指定深度', rank: 500 };
     if (pos === 7) return { key: 'pos_7', label: 'Outlet 出口', rank: 900 };
     return { key: `pos_${pos}`, label: `位置 ${pos}`, rank: 950 };
 }
@@ -354,63 +490,95 @@ function matchesPosFilter(entry, filterId) {
     if (filterId === 'pos_0') return pos === 0;
     if (filterId === 'pos_1') return pos === 1;
     if (filterId === 'pos_4') return pos === 4;
-    if (filterId === 'depth_0') return pos === 4 && Number(entry?.depth ?? 4) === 0;
+    if (filterId === 'pos_7') return pos === 7;
+    if (filterId === 'depth_0') return pos === 4 && entryNum(entry?.depth, 4) === 0;
     if (filterId === 'an') return pos === 2 || pos === 3;
     if (filterId === 'em') return pos === 5 || pos === 6;
     return true;
 }
 
-function sortEntries(entries, sortId) {
+/**
+ * 与 SillyTavern 原生 sortWorldInfoEntries 保持 1:1 语义一致：
+ *   - 排序本身绝不混入位置分组 rank（分组与排序完全解耦）；
+ *   - 除 UID 排序外，所有排序均以 Order 降序 → UID 升序作为次级/三级兜底；
+ *   - 任何排序操作均不改写 entry.order。
+ */
+function sortEntries(entries, sortId = 'priority') {
     const arr = [...entries];
-    const byOrderAsc = (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0);
-    const byTitleAsc = (a, b) => zhCollator.compare(entryDisplayName(a), entryDisplayName(b));
-    const byUidAsc = (a, b) => (Number(a.uid) || 0) - (Number(b.uid) || 0);
-    const byLen = (a, b) => String(a.content ?? '').length - String(b.content ?? '').length;
-    const byDepth = (a, b) => (Number(a.depth) || 0) - (Number(b.depth) || 0);
+    const byOrderDesc = (a, b) => entryNum(b.order, 100) - entryNum(a.order, 100);
+    const byOrderAsc = (a, b) => entryNum(a.order, 100) - entryNum(b.order, 100);
+    const byUidAsc = (a, b) => entryNum(a.uid, 0) - entryNum(b.uid, 0);
+    const tieBreak = (a, b) => byOrderDesc(a, b) || byUidAsc(a, b);
+    const byTitleAsc = (a, b) => zhCollator.compare(String(a.comment ?? ''), String(b.comment ?? ''));
+    const byLenAsc = (a, b) => String(a.content ?? '').length - String(b.content ?? '').length;
+    const byDepthAsc = (a, b) => entryNum(a.depth, 4) - entryNum(b.depth, 4);
+    const byProbAsc = (a, b) => entryNum(a.probability, 100) - entryNum(b.probability, 100);
+    const byDisplayIdxAsc = (a, b) => entryDisplayIndex(a) - entryDisplayIndex(b);
+    const priorityRank = e => (e.disable ? 2 : e.constant ? 0 : 1);
 
     switch (sortId) {
+        case 'custom':
+            arr.sort((a, b) => byDisplayIdxAsc(a, b) || tieBreak(a, b));
+            break;
+        case 'title_asc':
+            arr.sort((a, b) => byTitleAsc(a, b) || tieBreak(a, b));
+            break;
+        case 'title_desc':
+            arr.sort((a, b) => -byTitleAsc(a, b) || tieBreak(a, b));
+            break;
+        case 'length_asc':
+            arr.sort((a, b) => byLenAsc(a, b) || tieBreak(a, b));
+            break;
+        case 'length_desc':
+            arr.sort((a, b) => -byLenAsc(a, b) || tieBreak(a, b));
+            break;
+        case 'depth_asc':
+            arr.sort((a, b) => byDepthAsc(a, b) || tieBreak(a, b));
+            break;
+        case 'depth_desc':
+            arr.sort((a, b) => -byDepthAsc(a, b) || tieBreak(a, b));
+            break;
         case 'order_asc':
             arr.sort((a, b) => byOrderAsc(a, b) || byUidAsc(a, b));
             break;
         case 'order_desc':
             arr.sort((a, b) => -byOrderAsc(a, b) || byUidAsc(a, b));
             break;
-        case 'title_asc':
-            arr.sort((a, b) => byTitleAsc(a, b) || byUidAsc(a, b));
-            break;
-        case 'title_desc':
-            arr.sort((a, b) => -byTitleAsc(a, b) || byUidAsc(a, b));
-            break;
-        case 'length_desc':
-            arr.sort((a, b) => -byLen(a, b) || byTitleAsc(a, b));
-            break;
-        case 'length_asc':
-            arr.sort((a, b) => byLen(a, b) || byTitleAsc(a, b));
-            break;
-        case 'depth_asc':
-            arr.sort((a, b) => byDepth(a, b) || byOrderAsc(a, b));
-            break;
-        case 'depth_desc':
-            arr.sort((a, b) => -byDepth(a, b) || byOrderAsc(a, b));
-            break;
         case 'uid_asc':
             arr.sort(byUidAsc);
             break;
+        case 'uid_desc':
+            arr.sort((a, b) => -byUidAsc(a, b));
+            break;
+        case 'prob_asc':
+            arr.sort((a, b) => byProbAsc(a, b) || tieBreak(a, b));
+            break;
         case 'prob_desc':
-            arr.sort((a, b) => (Number(b.probability ?? 100) - Number(a.probability ?? 100)) || byOrderAsc(a, b));
+            arr.sort((a, b) => -byProbAsc(a, b) || tieBreak(a, b));
             break;
         case 'priority':
         default:
-            arr.sort(
-                (a, b) =>
-                    Number(Boolean(a.disable)) - Number(Boolean(b.disable)) ||
-                    entryGroupInfo(a).rank - entryGroupInfo(b).rank ||
-                    -byOrderAsc(a, b) ||
-                    byUidAsc(a, b),
-            );
+            arr.sort((a, b) => (priorityRank(a) - priorityRank(b)) || tieBreak(a, b));
             break;
     }
     return arr;
+}
+
+function getAllEntriesInViewOrder(sortId = getPrefs().wiSort, grouped = Boolean(getPrefs().wiGroupByPos)) {
+    const sorted = sortEntries(getEntriesArray(), sortId);
+    if (!grouped) return sorted;
+    const groupMap = new Map();
+    for (const entry of sorted) {
+        const g = entryGroupInfo(entry);
+        if (!groupMap.has(g.key)) groupMap.set(g.key, { ...g, items: [] });
+        groupMap.get(g.key).items.push(entry);
+    }
+    const groups = [...groupMap.values()].sort((a, b) => a.rank - b.rank);
+    const out = [];
+    for (const g of groups) {
+        for (const item of g.items) out.push(item);
+    }
+    return out;
 }
 
 function getEntriesArray() {
@@ -691,8 +859,12 @@ function getVisibleHubBooks({ ignoreHideBound = false, boundMap = getBoundCharsM
 
     const byNameAsc = (a, b) => zhCollator.compare(a, b);
     switch (state.bookSort) {
-        case 'name_asc':
-            list.sort(byNameAsc);
+        case 'active':
+            list.sort(
+                (a, b) =>
+                    Number(state.globalActive.has(b)) - Number(state.globalActive.has(a)) ||
+                    byNameAsc(a, b),
+            );
             break;
         case 'name_desc':
             list.sort((a, b) => zhCollator.compare(b, a));
@@ -705,13 +877,9 @@ function getVisibleHubBooks({ ignoreHideBound = false, boundMap = getBoundCharsM
                     byNameAsc(a, b),
             );
             break;
-        case 'active':
+        case 'name_asc':
         default:
-            list.sort(
-                (a, b) =>
-                    Number(state.globalActive.has(b)) - Number(state.globalActive.has(a)) ||
-                    byNameAsc(a, b),
-            );
+            list.sort(byNameAsc);
             break;
     }
 
@@ -725,11 +893,20 @@ function getVisibleSortedEntries() {
     const filtered = all.filter(e => {
         if (state.entryFilter === 'enabled' && e.disable) return false;
         if (state.entryFilter === 'disabled' && !e.disable) return false;
-        if (state.entryFilter === 'constant' && (e.disable || !e.constant)) return false;
-        if (state.entryFilter === 'keyword' && (e.disable || e.constant)) return false;
+        if (state.entryFilter === 'constant' && (e.disable || entryStrategy(e) !== 'constant')) return false;
+        if (state.entryFilter === 'keyword' && (e.disable || entryStrategy(e) !== 'normal')) return false;
+        if (state.entryFilter === 'vectorized' && (e.disable || entryStrategy(e) !== 'vectorized')) return false;
         if (!matchesPosFilter(e, state.posFilter)) return false;
         if (q) {
-            const hay = [e.comment, ...(e.key ?? []), ...(e.keysecondary ?? []), e.content]
+            const hay = [
+                e.comment,
+                ...(e.key ?? []),
+                ...(e.keysecondary ?? []),
+                e.content,
+                e.group,
+                e.outletName,
+                String(e.uid ?? ''),
+            ]
                 .filter(Boolean)
                 .join('\n')
                 .toLowerCase();
@@ -1001,6 +1178,8 @@ function setMobileGroupDrawerOpen(open) {
 async function returnToHub() {
     cancelTokenCalibration();
     closeTransferModal();
+    closeApplyOrderModal();
+    cancelActiveEntryDrag();
     if (state.saveTimer) await flushSave();
     exitEntrySelectMode(false);
     state.layer = 'hub';
@@ -1013,6 +1192,8 @@ async function openBookEditor(name) {
     if (!name) return;
     cancelTokenCalibration();
     closeTransferModal();
+    closeApplyOrderModal();
+    cancelActiveEntryDrag();
     if (state.saveTimer) await flushSave();
 
     state.layer = 'editor';
@@ -1116,6 +1297,7 @@ export function handleExternalWorldInfoUpdated(bookName, data) {
     renderEditorBanner();
     renderEntries();
     renderEditor();
+    if (state.applyOrderModalOpen) renderApplyOrderModal();
 }
 
 function updateSaveIndicator() {
@@ -1308,14 +1490,265 @@ async function deleteGroupsWithConfirm(groupIds) {
     renderAll();
 }
 
+/* 第二层书本级原生动作（重命名 / 复制整书 / 刷新重载） */
+
+async function renameCurrentBook() {
+    const oldName = state.selectedBook;
+    if (!oldName || !state.bookData) return;
+    if (state.saveTimer) await flushSave();
+
+    const newName = await askPrompt(`重命名世界书「${oldName}」：`, oldName, '重命名');
+    if (!newName || newName === oldName) return;
+    if (newName.toLowerCase() === oldName.toLowerCase()) {
+        toast('warning', '新名称与原名称仅大小写不同，请换一个名称');
+        return;
+    }
+    if (state.books.includes(newName)) {
+        toast('warning', `已存在同名世界书「${newName}」`);
+        return;
+    }
+
+    try {
+        const mod = await getWiMod();
+        const ctx = getCtx();
+        const wasGlobal = state.globalActive.has(oldName);
+        const clonedData = structuredClone(state.bookData);
+
+        await mod.saveWorldInfo(newName, clonedData, true);
+        await mod.deleteWorldInfo(oldName);
+        await mod.updateWorldInfoList?.();
+        await syncBookList();
+
+        // 同步更新自定义分组引用
+        renameBookInWorldInfoGroups(oldName, newName);
+
+        // 同步更新角色附加世界书 (charLore) 与 Persona / 当前聊天绑定
+        let settingsDirty = false;
+        const charLore = mod.world_info?.charLore;
+        if (Array.isArray(charLore)) {
+            for (const item of charLore) {
+                if (Array.isArray(item?.extraBooks) && item.extraBooks.includes(oldName)) {
+                    item.extraBooks = [...new Set(item.extraBooks.map(b => (b === oldName ? newName : b)))];
+                    settingsDirty = true;
+                }
+            }
+        }
+        if (ctx?.powerUserSettings?.persona_description_lorebook === oldName) {
+            ctx.powerUserSettings.persona_description_lorebook = newName;
+            settingsDirty = true;
+        }
+        const personaDescs = ctx?.powerUserSettings?.persona_descriptions;
+        if (personaDescs && typeof personaDescs === 'object') {
+            for (const desc of Object.values(personaDescs)) {
+                if (desc && desc.lorebook === oldName) {
+                    desc.lorebook = newName;
+                    settingsDirty = true;
+                }
+            }
+        }
+        if (settingsDirty) ctx?.saveSettingsDebounced?.();
+        if (ctx?.chatMetadata?.world_info === oldName) {
+            ctx.chatMetadata.world_info = newName;
+            await ctx.saveMetadata?.();
+        }
+
+        // 若原书已全局开启，自动切换到新书名开启
+        if (wasGlobal) {
+            await setGlobalBooks([newName], true, { silentToast: true });
+        }
+
+        // 检查是否有角色将其作为主绑定世界书，询问是否同步更新（对齐原生 renameWorldInfo）
+        const chars = ctx?.characters ?? [];
+        const linkedChars = chars.filter(ch => ch?.data?.extensions?.world === oldName && ch?.avatar);
+        if (linkedChars.length > 0) {
+            const okRelink = await askConfirm(
+                `世界书已重命名为「${newName}」。\n有 ${linkedChars.length} 张角色卡将原书作为主世界书绑定，是否同步更新这些角色卡的主世界书绑定？`,
+                '同步更新绑定',
+            );
+            if (okRelink) {
+                const headers = typeof ctx?.getRequestHeaders === 'function' ? ctx.getRequestHeaders() : { 'Content-Type': 'application/json' };
+                let updatedChars = 0;
+                for (const ch of linkedChars) {
+                    try {
+                        const resp = await fetch('/api/characters/merge-attributes', {
+                            method: 'POST',
+                            headers,
+                            body: JSON.stringify({
+                                avatar: ch.avatar,
+                                data: { extensions: { world: newName } },
+                            }),
+                        });
+                        if (resp.ok) {
+                            if (ch.data?.extensions) ch.data.extensions.world = newName;
+                            updatedChars += 1;
+                        }
+                    } catch (e) {
+                        log('更新角色主世界书绑定失败:', ch.name, e);
+                    }
+                }
+                if (updatedChars > 0) {
+                    invalidateBoundCharsCache();
+                    toast('success', `已同步更新 ${updatedChars} 张角色卡的主世界书绑定`);
+                }
+            }
+        }
+
+        state.selectedBook = newName;
+        invalidateBoundCharsCache();
+        renderEditorBanner();
+        renderEntries();
+        toast('success', `已重命名为「${newName}」`);
+    } catch (err) {
+        log('重命名世界书失败:', err);
+        toast('error', `重命名失败：${err.message}`);
+    }
+}
+
+async function duplicateCurrentBook() {
+    const srcName = state.selectedBook;
+    if (!srcName || !state.bookData) return;
+    if (state.saveTimer) await flushSave();
+
+    let defaultName = `${srcName} (副本)`;
+    try {
+        const mod = await getWiMod();
+        if (typeof mod.getFreeWorldName === 'function') {
+            defaultName = mod.getFreeWorldName(srcName);
+        }
+    } catch {
+        /* 保留默认副本名 */
+    }
+
+    const finalName = await askPrompt(`复制世界书「${srcName}」为新文件：`, defaultName, '创建副本');
+    if (!finalName) return;
+    if (state.books.includes(finalName)) {
+        toast('warning', `已存在同名世界书「${finalName}」`);
+        return;
+    }
+
+    try {
+        const mod = await getWiMod();
+        await mod.saveWorldInfo(finalName, structuredClone(state.bookData), true);
+        await mod.updateWorldInfoList?.();
+        await syncBookList();
+        toast('success', `已复制世界书「${finalName}」`);
+        await openBookEditor(finalName);
+    } catch (err) {
+        log('复制世界书失败:', err);
+        toast('error', `复制世界书失败：${err.message}`);
+    }
+}
+
+async function refreshCurrentBook() {
+    const book = state.selectedBook;
+    if (!book) return;
+    if (state.saveTimer) await flushSave();
+
+    const prevUid = state.selectedUid;
+    state.loadingBook = true;
+    renderEntries();
+    try {
+        const mod = await getWiMod();
+        mod.worldInfoCache?.delete?.(book);
+        const fresh = await mod.loadWorldInfo(book);
+        state.bookData = fresh ? structuredClone(fresh) : { entries: {} };
+        if (!state.bookData.entries || typeof state.bookData.entries !== 'object') {
+            state.bookData.entries = {};
+        }
+        if (prevUid !== null && state.bookData.entries[prevUid]) {
+            state.selectedUid = prevUid;
+        } else {
+            const sorted = sortEntries(getEntriesArray(), getPrefs().wiSort);
+            state.selectedUid = sorted[0]?.uid ?? null;
+        }
+        toast('info', '已重新加载当前世界书');
+    } catch (err) {
+        log('刷新世界书失败:', err);
+        toast('error', `刷新失败：${err.message}`);
+    } finally {
+        state.loadingBook = false;
+        renderEditorBanner();
+        renderEntries();
+        renderEditor();
+    }
+}
+
+/* 第二层条目原生工具（补全空标题 / 拖拽重排 / 应用当前排序为 Order） */
+
+async function backfillEmptyMemos() {
+    if (!state.selectedBook || !state.bookData?.entries) return;
+    let count = 0;
+    for (const entry of Object.values(state.bookData.entries)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const hasComment = String(entry.comment ?? '').trim().length > 0;
+        const keys = Array.isArray(entry.key) ? entry.key.filter(Boolean) : [];
+        if (!hasComment && keys.length > 0) {
+            entry.comment = keys.join(', ').slice(0, MAX_BACKFILL_COMMENT_LEN);
+            syncOriginalEntryField(state.bookData, entry.uid, 'comment', entry.comment);
+            count += 1;
+        }
+    }
+    if (count === 0) {
+        toast('info', '所有含主关键词的条目均已有标题，无需补全');
+        return;
+    }
+    renderEntries();
+    renderEditor();
+    await flushSave();
+    toast('success', `已用主关键词补全 ${count} 条条目的标题`);
+}
+
+async function applyEntryDragReorder(draggedUids, targetUid, position = 'before') {
+    if (!state.selectedBook || !state.bookData?.entries) return;
+    const dragSet = new Set((draggedUids ?? []).map(Number).filter(u => Number.isFinite(u) && Boolean(state.bookData.entries[u])));
+    const targetNum = Number(targetUid);
+    if (dragSet.size === 0 || !Number.isFinite(targetNum) || dragSet.has(targetNum)) return;
+
+    const prefs = getPrefs();
+    const curSort = prefs.wiSort || 'priority';
+    const grouped = Boolean(prefs.wiGroupByPos);
+
+    // 基于当前完整视图顺序移动，既兼容非 custom 自动切换，也兼容搜索/筛选隐藏了部分条目的场景
+    const baseList = getAllEntriesInViewOrder(curSort, grouped);
+    const moving = baseList.filter(e => dragSet.has(Number(e.uid)));
+    const rest = baseList.filter(e => !dragSet.has(Number(e.uid)));
+    const targetIdx = rest.findIndex(e => Number(e.uid) === targetNum);
+    if (moving.length === 0 || targetIdx < 0) return;
+
+    const insertAt = position === 'after' ? targetIdx + 1 : targetIdx;
+    rest.splice(insertAt, 0, ...moving);
+
+    // 全量连续重编号 0..n-1，彻底规避上游仅遍历当前页 DOM 的跨页跳号缺陷；绝不触碰 order
+    rest.forEach((entry, idx) => {
+        entry.displayIndex = idx;
+        syncOriginalEntryField(state.bookData, entry.uid, 'displayIndex', idx);
+    });
+
+    const switchedToCustom = curSort !== 'custom';
+    if (switchedToCustom) {
+        setPref('wiSort', 'custom');
+    }
+
+    renderEntries();
+    await flushSave();
+
+    if (switchedToCustom) {
+        toast('info', '已切换为「自定义（拖拽）」排序并保存顺序');
+    }
+}
+
 /* 第二层条目 CRUD（单条 & 批量） */
 
 async function createEntry() {
     if (!state.selectedBook || !state.bookData) return;
     const mod = await getWiMod();
+    const nextDisplayIdx = getMaxDisplayIndex(state.bookData.entries) + 1;
     const entry = mod.createWorldInfoEntry(state.selectedBook, state.bookData);
     if (!entry) return;
     entry.comment = '新条目';
+    entry.displayIndex = nextDisplayIdx;
+    syncOriginalEntryField(state.bookData, entry.uid, 'comment', entry.comment);
+    syncOriginalEntryField(state.bookData, entry.uid, 'displayIndex', entry.displayIndex);
     state.selectedUid = entry.uid;
     state.contentExpanded = true;
     renderEditorBanner();
@@ -1330,8 +1763,11 @@ async function createEntry() {
 async function duplicateSelectedEntry() {
     if (!state.selectedBook || !state.bookData || state.selectedUid === null) return;
     const mod = await getWiMod();
+    const nextDisplayIdx = getMaxDisplayIndex(state.bookData.entries) + 1;
     const copy = mod.duplicateWorldInfoEntry(state.bookData, state.selectedUid);
     if (copy) {
+        copy.displayIndex = nextDisplayIdx;
+        syncOriginalEntryField(state.bookData, copy.uid, 'displayIndex', copy.displayIndex);
         state.selectedUid = copy.uid;
         state.contentExpanded = defaultContentExpanded();
         renderEditorBanner();
@@ -1350,6 +1786,7 @@ async function deleteSelectedEntry() {
     const uid = state.selectedUid;
     const mod = await getWiMod();
     await mod.deleteWorldInfoEntry(state.bookData, uid, { silent: true });
+    deleteOriginalEntry(state.bookData, uid);
     state.selectedEntryUids.delete(uid);
     const remaining = sortEntries(getEntriesArray(), getPrefs().wiSort);
     state.selectedUid = remaining[0]?.uid ?? null;
@@ -1368,14 +1805,24 @@ async function batchSetEntriesMode(mode) {
     for (const uid of uids) {
         const entry = state.bookData.entries[uid];
         if (!entry) continue;
-        if (mode === 'enable') entry.disable = false;
-        else if (mode === 'disable') entry.disable = true;
-        else if (mode === 'constant') {
+        if (mode === 'enable') {
             entry.disable = false;
-            entry.constant = true;
+            syncOriginalEntryField(state.bookData, entry.uid, 'disable', false);
+        } else if (mode === 'disable') {
+            entry.disable = true;
+            syncOriginalEntryField(state.bookData, entry.uid, 'disable', true);
+        } else if (mode === 'constant') {
+            entry.disable = false;
+            syncOriginalEntryField(state.bookData, entry.uid, 'disable', false);
+            setEntryStrategy(state.bookData, entry, 'constant');
         } else if (mode === 'keyword') {
             entry.disable = false;
-            entry.constant = false;
+            syncOriginalEntryField(state.bookData, entry.uid, 'disable', false);
+            setEntryStrategy(state.bookData, entry, 'normal');
+        } else if (mode === 'vectorized') {
+            entry.disable = false;
+            syncOriginalEntryField(state.bookData, entry.uid, 'disable', false);
+            setEntryStrategy(state.bookData, entry, 'vectorized');
         }
         changed += 1;
     }
@@ -1388,6 +1835,7 @@ async function batchSetEntriesMode(mode) {
             disable: '设为未开启',
             constant: '设为蓝灯常驻',
             keyword: '设为绿灯关键词',
+            vectorized: '设为紫灯向量化',
         };
         toast('success', `已将 ${changed} 条条目${labelMap[mode] || '更新'}`);
     }
@@ -1401,12 +1849,28 @@ async function batchApplyEntriesPlacement({ position, depth, role, order }) {
     for (const uid of uids) {
         const entry = state.bookData.entries[uid];
         if (!entry) continue;
-        if (position !== null) entry.position = position;
-        if (entry.position === 4) {
-            if (depth !== null) entry.depth = depth;
-            if (role !== null) entry.role = role;
+        if (position !== null) {
+            entry.position = position;
+            syncOriginalEntryField(state.bookData, entry.uid, 'position', position);
+            if (position !== 4) {
+                entry.role = null;
+                syncOriginalEntryField(state.bookData, entry.uid, 'role', null);
+            }
         }
-        if (order !== null) entry.order = order;
+        if (entry.position === 4) {
+            if (depth !== null) {
+                entry.depth = depth;
+                syncOriginalEntryField(state.bookData, entry.uid, 'depth', depth);
+            }
+            if (role !== null) {
+                entry.role = role;
+                syncOriginalEntryField(state.bookData, entry.uid, 'role', role);
+            }
+        }
+        if (order !== null) {
+            entry.order = order;
+            syncOriginalEntryField(state.bookData, entry.uid, 'order', order);
+        }
         changed += 1;
     }
     if (changed > 0) {
@@ -1423,11 +1887,16 @@ async function batchDuplicateEntries() {
     const uids = [...state.selectedEntryUids];
     if (uids.length === 0) return;
     const mod = await getWiMod();
+    let nextDisplayIdx = getMaxDisplayIndex(state.bookData.entries) + 1;
     let created = 0;
     for (const uid of uids) {
         if (!state.bookData.entries[uid]) continue;
         const copy = mod.duplicateWorldInfoEntry(state.bookData, uid);
-        if (copy) created += 1;
+        if (copy) {
+            copy.displayIndex = nextDisplayIdx++;
+            syncOriginalEntryField(state.bookData, copy.uid, 'displayIndex', copy.displayIndex);
+            created += 1;
+        }
     }
     if (created > 0) {
         renderEditorBanner();
@@ -1447,6 +1916,7 @@ async function batchDeleteEntries() {
     const mod = await getWiMod();
     for (const uid of uids) {
         await mod.deleteWorldInfoEntry(state.bookData, uid, { silent: true });
+        deleteOriginalEntry(state.bookData, uid);
         state.selectedEntryUids.delete(uid);
     }
     if (state.selectedUid !== null && !state.bookData.entries[state.selectedUid]) {
@@ -2153,10 +2623,12 @@ async function executeEntryTransfer() {
             targetData.entries = {};
         }
 
+        let nextTargetDisplayIdx = getMaxDisplayIndex(targetData.entries) + 1;
         let transferred = 0;
         for (const item of sourceEntries) {
             const cloned = structuredClone(item.data);
             delete cloned.uid;
+            cloned.displayIndex = nextTargetDisplayIdx++;
             let destEntry = null;
             if (typeof mod.createWorldInfoEntry === 'function') {
                 destEntry = mod.createWorldInfoEntry(targetBook, targetData);
@@ -2186,6 +2658,7 @@ async function executeEntryTransfer() {
                 } else {
                     delete state.bookData.entries[item.uid];
                 }
+                deleteOriginalEntry(state.bookData, item.uid);
                 state.selectedEntryUids.delete(item.uid);
             }
             if (state.selectedUid !== null && !state.bookData.entries[state.selectedUid]) {
@@ -2269,6 +2742,450 @@ function buildTransferModalDom() {
                 renderTransferModal();
             }
         }
+    });
+}
+
+/* ------------------------------------------------------------------ */
+/* 应用当前排序为 Order 弹窗（#st-wi-apply-order-modal，1:1 对齐原生）    */
+/*   - 唯一允许批量写 order 的显式操作，含首尾预览与归零碰撞警告           */
+/* ------------------------------------------------------------------ */
+
+function openApplyOrderModal() {
+    if (!state.selectedBook || !state.bookData?.entries) return;
+    const total = getEntriesArray().length;
+    if (total === 0) {
+        toast('info', '当前世界书没有条目可设置顺序');
+        return;
+    }
+    if (!state.applyOrderModalEl) buildApplyOrderModalDom();
+    state.applyOrderModalOpen = true;
+    state.applyOrderStart = 100;
+    state.applyOrderStep = 1;
+    state.applyOrderAsc = false;
+
+    const root = state.applyOrderModalEl;
+    const startIn = root.querySelector('.st-wiao-start');
+    const stepIn = root.querySelector('.st-wiao-step');
+    const ascIn = root.querySelector('.st-wiao-asc');
+    if (startIn) startIn.value = String(state.applyOrderStart);
+    if (stepIn) stepIn.value = String(state.applyOrderStep);
+    if (ascIn) ascIn.checked = state.applyOrderAsc;
+
+    root.classList.add('is-open');
+    root.setAttribute('aria-hidden', 'false');
+    renderApplyOrderModal();
+    startIn?.focus();
+    startIn?.select?.();
+}
+
+function closeApplyOrderModal() {
+    if (!state.applyOrderModalEl) return;
+    state.applyOrderModalOpen = false;
+    state.applyOrderModalEl.classList.remove('is-open');
+    state.applyOrderModalEl.setAttribute('aria-hidden', 'true');
+}
+
+function renderApplyOrderModal() {
+    const root = state.applyOrderModalEl;
+    if (!root || !state.applyOrderModalOpen) return;
+
+    const prefs = getPrefs();
+    const sortOpt = SORT_OPTIONS.find(o => o.id === prefs.wiSort) ?? SORT_OPTIONS[0];
+    const grouped = Boolean(prefs.wiGroupByPos);
+    const ordered = getAllEntriesInViewOrder(prefs.wiSort, grouped);
+    const n = ordered.length;
+
+    const start = Number(state.applyOrderStart);
+    const step = Number(state.applyOrderStep);
+    const asc = Boolean(state.applyOrderAsc);
+    const valid = Number.isFinite(start) && start >= 0 && Number.isFinite(step) && step >= 1;
+
+    const subEl = root.querySelector('.st-wiao-sub');
+    const modeEl = root.querySelector('.st-wiao-mode');
+    const warnEl = root.querySelector('.st-wiao-warn');
+    const previewEl = root.querySelector('.st-wiao-preview');
+    const applyBtn = root.querySelector('[data-wiao="apply"]');
+
+    if (subEl) subEl.textContent = `共 ${n} 条`;
+    if (modeEl) {
+        modeEl.textContent = `当前排序：${sortOpt.label}${grouped ? '（按位置分组顺序）' : ''}`;
+    }
+    if (applyBtn) {
+        applyBtn.disabled = !valid || n === 0;
+    }
+
+    if (!valid || n === 0) {
+        if (warnEl) {
+            warnEl.hidden = false;
+            warnEl.textContent = '请输入有效的起始值（≥ 0）与步长（≥ 1）。';
+        }
+        if (previewEl) previewEl.innerHTML = '';
+        return;
+    }
+
+    const rawLast = asc ? start + (n - 1) * step : start - (n - 1) * step;
+    if (warnEl) {
+        if (!asc && rawLast < 0) {
+            const minStart = (n - 1) * step;
+            warnEl.hidden = false;
+            warnEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i><span>部分末尾条目将被钳制为 <strong>0</strong> 并导致顺序碰撞（理论末值 ${rawLast}，共 ${n} 条，步长 ${step}）。建议将起始值调至至少 <strong>${minStart}</strong>。</span>`;
+        } else {
+            warnEl.hidden = true;
+            warnEl.innerHTML = '';
+        }
+    }
+
+    if (previewEl) {
+        const calcOrder = idx => (asc ? start + idx * step : Math.max(start - idx * step, 0));
+        const indices = [];
+        if (n <= 4) {
+            for (let i = 0; i < n; i++) indices.push(i);
+        } else {
+            indices.push(0, 1, -1, n - 2, n - 1);
+        }
+        previewEl.innerHTML = indices
+            .map(idx => {
+                if (idx === -1) {
+                    return `<div class="st-wiao-prev-ellipsis">… 中间省略 ${n - 4} 条 …</div>`;
+                }
+                const e = ordered[idx];
+                const oldVal = entryNum(e.order, 100);
+                const nextVal = calcOrder(idx);
+                return `
+                    <div class="st-wiao-prev-row">
+                        <span class="st-wiao-prev-idx">#${idx + 1}</span>
+                        <span class="st-wiao-prev-name">${esc(entryDisplayName(e))}</span>
+                        <span class="st-wiao-prev-val">${oldVal} → <strong>${nextVal}</strong></span>
+                    </div>`;
+            })
+            .join('');
+    }
+}
+
+async function executeApplyCurrentOrder() {
+    if (!state.selectedBook || !state.bookData?.entries) return;
+    const start = Number(state.applyOrderStart);
+    const step = Number(state.applyOrderStep);
+    const asc = Boolean(state.applyOrderAsc);
+
+    if (!Number.isFinite(start) || start < 0) {
+        toast('error', '起始值必须是大于或等于 0 的数字');
+        return;
+    }
+    if (!Number.isFinite(step) || step < 1) {
+        toast('error', '步长必须是大于或等于 1 的数字');
+        return;
+    }
+
+    const prefs = getPrefs();
+    const ordered = getAllEntriesInViewOrder(prefs.wiSort, Boolean(prefs.wiGroupByPos));
+    let updated = 0;
+
+    ordered.forEach((entry, index) => {
+        const nextOrder = asc ? start + index * step : Math.max(start - index * step, 0);
+        if (entry.order === nextOrder) return;
+        entry.order = nextOrder;
+        syncOriginalEntryField(state.bookData, entry.uid, 'order', nextOrder);
+        updated += 1;
+    });
+
+    closeApplyOrderModal();
+
+    if (updated > 0) {
+        renderEntries();
+        renderEditor();
+        await flushSave();
+        toast('success', `已更新 ${updated} 条条目的顺序 (Order)`);
+    } else {
+        toast('info', '所有条目的顺序 (Order) 已是最新，无需修改');
+    }
+}
+
+function buildApplyOrderModalDom() {
+    document.getElementById(APPLY_ORDER_MODAL_ID)?.remove();
+    const root = document.createElement('div');
+    root.id = APPLY_ORDER_MODAL_ID;
+    root.setAttribute('aria-hidden', 'true');
+    root.innerHTML = `
+        <div class="st-wigm-card st-wiao-card" role="dialog" aria-label="应用当前排序为顺序">
+            <header class="st-wigm-head">
+                <div class="st-wigm-title-wrap">
+                    <i class="fa-solid fa-arrow-down-9-1"></i>
+                    <h3>应用当前排序为顺序 (Order)</h3>
+                    <span class="st-wigm-sub st-wiao-sub"></span>
+                </div>
+                <button type="button" class="st-icon-btn" data-wiao="close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+            </header>
+            <div class="st-wiao-body">
+                <div class="st-wiao-danger-note">
+                    <i class="fa-solid fa-circle-info"></i>
+                    <div>
+                        <strong>注意：此操作会批量改写全部条目的 Order，直接改变提示词注入顺序与 Token 预算优先级。</strong>
+                        <span>默认降序排列（首条获得最大 Order 值并最先插入提示词），与酒馆原版逻辑一致。</span>
+                    </div>
+                </div>
+                <div class="st-wiao-mode"></div>
+                <div class="st-wiao-fields">
+                    <label class="st-wi-field">
+                        <span>起始值 (Starting value)</span>
+                        <input type="number" class="st-wiao-start" min="0" step="1" value="100">
+                    </label>
+                    <label class="st-wi-field">
+                        <span>步长 (Step)</span>
+                        <input type="number" class="st-wiao-step" min="1" step="1" value="1">
+                    </label>
+                </div>
+                <label class="st-wi-chk st-wiao-asc-row">
+                    <input type="checkbox" class="st-wiao-asc">
+                    <span>升序排列（勾选后首条获得最小 Order 值，依次递增）</span>
+                </label>
+                <div class="st-wiao-warn" hidden></div>
+                <div class="st-wiao-preview-box">
+                    <div class="st-wiao-preview-title">首尾顺序预览</div>
+                    <div class="st-wiao-preview"></div>
+                </div>
+            </div>
+            <footer class="st-wigm-foot">
+                <span class="st-wigm-hint">未确认前不会修改任何条目的 Order</span>
+                <div class="st-wigm-foot-ops">
+                    <button type="button" class="st-btn st-btn-ghost" data-wiao="close">取消</button>
+                    <button type="button" class="st-btn st-btn-primary" data-wiao="apply">确认写入 Order</button>
+                </div>
+            </footer>
+        </div>`;
+
+    document.body.appendChild(root);
+    state.applyOrderModalEl = root;
+
+    const startIn = root.querySelector('.st-wiao-start');
+    const stepIn = root.querySelector('.st-wiao-step');
+    const ascIn = root.querySelector('.st-wiao-asc');
+
+    startIn?.addEventListener('input', () => {
+        state.applyOrderStart = startIn.value === '' ? NaN : Number(startIn.value);
+        renderApplyOrderModal();
+    });
+    stepIn?.addEventListener('input', () => {
+        state.applyOrderStep = stepIn.value === '' ? NaN : Number(stepIn.value);
+        renderApplyOrderModal();
+    });
+    ascIn?.addEventListener('change', () => {
+        state.applyOrderAsc = Boolean(ascIn.checked);
+        renderApplyOrderModal();
+    });
+
+    root.addEventListener('click', event => {
+        if (event.target === root) return closeApplyOrderModal();
+        const act = event.target.closest('[data-wiao]')?.dataset.wiao;
+        if (act === 'close') return closeApplyOrderModal();
+        if (act === 'apply') void executeApplyCurrentOrder();
+    });
+}
+
+/* ------------------------------------------------------------------ */
+/* 第二层条目指针拖拽排序（桌面鼠标 + 手机触控全兼容，支持边缘自动滚动）   */
+/* ------------------------------------------------------------------ */
+
+function cancelActiveEntryDrag() {
+    if (typeof state.entryDragCleanup === 'function') {
+        const fn = state.entryDragCleanup;
+        state.entryDragCleanup = null;
+        fn();
+    }
+}
+
+function bindEntryPointerDrag(listEl) {
+    if (!listEl) return;
+
+    listEl.addEventListener('pointerdown', event => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        const handle = event.target.closest('.st-wi-edrag');
+        if (!handle) return;
+        const card = handle.closest('.st-wi-eitem');
+        if (!card) return;
+        const uid = Number(card.dataset.uid);
+        if (!Number.isFinite(uid) || !state.bookData?.entries?.[uid]) return;
+
+        event.preventDefault();
+        cancelActiveEntryDrag();
+
+        const draggedUids =
+            state.entrySelectMode && state.selectedEntryUids.has(uid)
+                ? [...state.selectedEntryUids].filter(u => Boolean(state.bookData?.entries?.[u]))
+                : [uid];
+        const draggedSet = new Set(draggedUids);
+        const grouped = Boolean(getPrefs().wiGroupByPos);
+        const sourceGroups = new Set(draggedUids.map(u => entryGroupInfo(state.bookData.entries[u]).key));
+        if (grouped && sourceGroups.size > 1) {
+            toast('info', '分组模式下多选拖拽仅支持同一位置组内的条目，关闭位置分组后可全局自由排序');
+            return;
+        }
+        const sourceGroupKey = grouped ? [...sourceGroups][0] : null;
+
+        const pointerId = event.pointerId;
+        const startX = event.clientX;
+        const startY = event.clientY;
+        let lastX = startX;
+        let lastY = startY;
+        let started = false;
+        let ghost = null;
+        let activeTargetEl = null;
+        let activeTargetUid = null;
+        let activeDropPos = null;
+        let blockedCrossGroup = false;
+        let scrollRaf = 0;
+
+        const clearTargetMarks = () => {
+            if (activeTargetEl) {
+                activeTargetEl.classList.remove('is-drop-before', 'is-drop-after');
+                activeTargetEl = null;
+            }
+            activeTargetUid = null;
+            activeDropPos = null;
+        };
+
+        const updateHitTarget = (clientX, clientY) => {
+            const hit = document.elementFromPoint(clientX, clientY);
+            const item = hit?.closest?.('.st-wi-eitem');
+            if (!item || !listEl.contains(item)) {
+                clearTargetMarks();
+                blockedCrossGroup = false;
+                if (ghost) ghost.classList.remove('is-blocked');
+                return;
+            }
+            const tUid = Number(item.dataset.uid);
+            if (!Number.isFinite(tUid) || draggedSet.has(tUid)) {
+                clearTargetMarks();
+                blockedCrossGroup = false;
+                if (ghost) ghost.classList.remove('is-blocked');
+                return;
+            }
+            if (grouped && sourceGroupKey) {
+                const tEntry = state.bookData?.entries?.[tUid];
+                const tGroupKey = tEntry ? entryGroupInfo(tEntry).key : null;
+                if (tGroupKey && tGroupKey !== sourceGroupKey) {
+                    clearTargetMarks();
+                    blockedCrossGroup = true;
+                    if (ghost) ghost.classList.add('is-blocked');
+                    return;
+                }
+            }
+            blockedCrossGroup = false;
+            if (ghost) ghost.classList.remove('is-blocked');
+
+            const rect = item.getBoundingClientRect();
+            const pos = clientY > rect.top + rect.height / 2 ? 'after' : 'before';
+            if (activeTargetEl !== item || activeDropPos !== pos) {
+                clearTargetMarks();
+                activeTargetEl = item;
+                activeTargetUid = tUid;
+                activeDropPos = pos;
+                item.classList.add(pos === 'after' ? 'is-drop-after' : 'is-drop-before');
+            }
+        };
+
+        const stepAutoScroll = () => {
+            scrollRaf = 0;
+            if (!started || !listEl.isConnected) return;
+            const rect = listEl.getBoundingClientRect();
+            const edge = 44;
+            let delta = 0;
+            if (lastY < rect.top + edge) {
+                delta = -Math.max(4, Math.round(((rect.top + edge - lastY) / edge) * 14));
+            } else if (lastY > rect.bottom - edge) {
+                delta = Math.max(4, Math.round(((lastY - (rect.bottom - edge)) / edge) * 14));
+            }
+            if (delta !== 0) {
+                listEl.scrollTop += delta;
+                updateHitTarget(lastX, lastY);
+                scrollRaf = window.requestAnimationFrame(stepAutoScroll);
+            }
+        };
+
+        const cleanup = () => {
+            if (scrollRaf) {
+                window.cancelAnimationFrame(scrollRaf);
+                scrollRaf = 0;
+            }
+            window.removeEventListener('pointermove', onMove, true);
+            window.removeEventListener('pointerup', onUp, true);
+            window.removeEventListener('pointercancel', onCancel, true);
+            clearTargetMarks();
+            if (ghost) {
+                ghost.remove();
+                ghost = null;
+            }
+            document.body.classList.remove('st-dragging-wi-entry');
+            listEl.querySelectorAll('.st-wi-eitem.is-dragging').forEach(el => el.classList.remove('is-dragging'));
+            if (state.entryDragCleanup === cleanup) {
+                state.entryDragCleanup = null;
+            }
+        };
+
+        const beginDrag = () => {
+            started = true;
+            document.body.classList.add('st-dragging-wi-entry');
+            listEl.querySelectorAll('.st-wi-eitem').forEach(el => {
+                if (draggedSet.has(Number(el.dataset.uid))) el.classList.add('is-dragging');
+            });
+            ghost = document.createElement('div');
+            ghost.className = 'st-wi-edrag-ghost';
+            const label =
+                draggedUids.length > 1
+                    ? `拖动 ${draggedUids.length} 条条目`
+                    : entryDisplayName(state.bookData.entries[uid]);
+            ghost.innerHTML = `<i class="fa-solid fa-grip-vertical"></i><span>${esc(label)}</span>`;
+            document.body.appendChild(ghost);
+        };
+
+        const onMove = ev => {
+            if (ev.pointerId !== pointerId) return;
+            lastX = ev.clientX;
+            lastY = ev.clientY;
+            if (!started) {
+                if (Math.hypot(lastX - startX, lastY - startY) < 5) return;
+                beginDrag();
+            }
+            ev.preventDefault();
+            if (ghost) {
+                ghost.style.transform = `translate3d(${Math.round(lastX + 14)}px, ${Math.round(lastY - 16)}px, 0)`;
+            }
+            updateHitTarget(lastX, lastY);
+            if (!scrollRaf) {
+                const rect = listEl.getBoundingClientRect();
+                if (lastY < rect.top + 44 || lastY > rect.bottom - 44) {
+                    scrollRaf = window.requestAnimationFrame(stepAutoScroll);
+                }
+            }
+        };
+
+        const onUp = ev => {
+            if (ev.pointerId !== pointerId) return;
+            const didStart = started;
+            const tUid = activeTargetUid;
+            const dropPos = activeDropPos;
+            const wasBlocked = blockedCrossGroup;
+            cleanup();
+            if (!didStart) return;
+            state.suppressEntryClickUntil = Date.now() + 260;
+            if (wasBlocked) {
+                toast('info', '已开启「按位置分组」，仅支持同组内拖拽排序；关闭分组后可全局自由排序');
+                return;
+            }
+            if (tUid !== null && dropPos) {
+                void applyEntryDragReorder(draggedUids, tUid, dropPos);
+            }
+        };
+
+        const onCancel = ev => {
+            if (ev.pointerId !== pointerId) return;
+            cleanup();
+        };
+
+        state.entryDragCleanup = cleanup;
+        window.addEventListener('pointermove', onMove, { capture: true, passive: false });
+        window.addEventListener('pointerup', onUp, true);
+        window.addEventListener('pointercancel', onCancel, true);
     });
 }
 
@@ -3062,7 +3979,10 @@ function renderEditorBanner() {
         <div class="st-wi-edb-ops">
             ${
                 book
-                    ? `<button type="button" class="st-icon-btn" data-act="export-book" title="导出 JSON"><i class="fa-solid fa-download"></i></button>
+                    ? `<button type="button" class="st-icon-btn" data-act="refresh-book" title="刷新重载当前世界书"><i class="fa-solid fa-arrows-rotate"></i></button>
+                       <button type="button" class="st-icon-btn" data-act="rename-book" title="重命名此世界书"><i class="fa-solid fa-pen"></i></button>
+                       <button type="button" class="st-icon-btn" data-act="dup-book" title="复制整本世界书"><i class="fa-regular fa-clone"></i></button>
+                       <button type="button" class="st-icon-btn" data-act="export-book" title="导出 JSON"><i class="fa-solid fa-download"></i></button>
                        <button type="button" class="st-icon-btn st-wi-del-btn" data-act="del-book" title="删除此世界书（需确认）"><i class="fa-regular fa-trash-can"></i></button>
                        <span class="st-wi-ed-div" aria-hidden="true"></span>`
                     : ''
@@ -3077,21 +3997,32 @@ function renderEditorBanner() {
     }
 }
 
-function entryCardHtml(entry) {
+function entryCardHtml(entry, { sortId = 'priority', isCustomSort = false } = {}) {
     const uid = Number(entry.uid);
     const active = uid === state.selectedUid;
     const selected = state.entrySelectMode && state.selectedEntryUids.has(uid);
-    const lampClass = entry.disable ? 'is-off' : entry.constant ? 'is-blue' : 'is-green';
+    const strat = entryStrategyMeta(entry);
     const keys = (entry.key ?? []).filter(Boolean).slice(0, 3);
     const len = String(entry.content ?? '').length;
+    const orderNum = entryNum(entry.order, 100);
+    const probNum = entryNum(entry.probability, 100);
+    const showProb = (entry.useProbability !== false && probNum < 100) || sortId === 'prob_asc' || sortId === 'prob_desc';
+    const showUid = sortId === 'uid_asc' || sortId === 'uid_desc';
+    const lampTitle = `${strat.label}${entry.disable ? '（当前未开启）' : ''} · 点击切换蓝/绿/紫策略`;
+    const dragTitle = isCustomSort
+        ? '按住拖动调整自定义顺序（不改变 Order）'
+        : '按住拖动排序（将自动切换为「自定义（拖拽）」排序，不改变 Order）';
 
     return `
         <div class="st-wi-eitem${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}${entry.disable ? ' is-disabled' : ''}" data-uid="${uid}">
             <div class="st-wi-eitem-top">
                 <span class="st-wi-chkbox st-wi-echk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
-                <span class="st-wi-lamp ${lampClass}" title="${entry.disable ? '未开启' : entry.constant ? '蓝灯常驻' : '绿灯关键词触发'}"></span>
+                <span class="st-wi-edrag${isCustomSort ? ' is-prominent' : ''}" title="${dragTitle}" aria-label="拖动排序"><i class="fa-solid fa-grip-vertical"></i></span>
+                <button type="button" class="st-wi-lamp-btn" data-act="cycle-entry-strategy" data-uid="${uid}" title="${lampTitle}">
+                    <span class="st-wi-lamp ${strat.lampClass}"></span>
+                </button>
                 <span class="st-wi-ename">${esc(entryDisplayName(entry))}</span>
-                <span class="st-wi-eorder" title="顺序 #${Number(entry.order ?? 100)}">#${Number(entry.order ?? 100)}</span>
+                <span class="st-wi-eorder" title="顺序 (Order) #${orderNum}">#${orderNum}</span>
                 <label class="st-wi-switch" title="${entry.disable ? '点击开启' : '点击设为未开启'}">
                     <input type="checkbox" data-act="toggle-entry" data-uid="${uid}"${entry.disable ? '' : ' checked'}>
                     <span></span>
@@ -3099,6 +4030,8 @@ function entryCardHtml(entry) {
             </div>
             <div class="st-wi-eitem-sub">
                 <span class="st-wi-epos">${esc(posShortLabel(entry))}</span>
+                ${showProb ? `<span class="st-wi-emeta" title="触发概率">${probNum}%</span>` : ''}
+                ${showUid ? `<span class="st-wi-emeta" title="条目 UID">UID ${uid}</span>` : ''}
                 <span class="st-wi-elen">${len}字</span>
                 ${keys.length > 0 ? `<span class="st-wi-ekey-inline">${esc(keys.join(' · '))}</span>` : ''}
             </div>
@@ -3165,6 +4098,7 @@ function renderEntryBatchBar(visibleEntries) {
             <button type="button" class="st-wi-mini-btn" data-ebar="disable"${selCount === 0 ? ' disabled' : ''}>未开启</button>
             <button type="button" class="st-wi-mini-btn" data-ebar="constant"${selCount === 0 ? ' disabled' : ''} title="设为蓝灯常驻"><i class="st-wi-lamp is-blue"></i>蓝灯</button>
             <button type="button" class="st-wi-mini-btn" data-ebar="keyword"${selCount === 0 ? ' disabled' : ''} title="设为绿灯关键词"><i class="st-wi-lamp is-green"></i>绿灯</button>
+            <button type="button" class="st-wi-mini-btn" data-ebar="vectorized"${selCount === 0 ? ' disabled' : ''} title="设为紫灯向量化"><i class="st-wi-lamp is-purple"></i>紫灯</button>
             <button type="button" class="st-wi-mini-btn${state.entryBatchPosOpen ? ' is-active' : ''}" data-ebar="pos"${selCount === 0 ? ' disabled' : ''}>位置/深度</button>
             <button type="button" class="st-wi-mini-btn" data-ebar="copy-to-book"${selCount === 0 ? ' disabled' : ''} title="复制到其他世界书">复制到书</button>
             <button type="button" class="st-wi-mini-btn" data-ebar="move-to-book"${selCount === 0 ? ' disabled' : ''} title="移动到其他世界书">移动到书</button>
@@ -3173,14 +4107,35 @@ function renderEntryBatchBar(visibleEntries) {
         </div>`;
 }
 
+function syncSortSelectLabels(grouped) {
+    const sel = state.els?.sortSelect;
+    if (!sel) return;
+    const prefix = grouped ? '组内 · ' : '';
+    for (const opt of sel.options) {
+        const meta = SORT_OPTIONS.find(o => o.id === opt.value);
+        if (meta) {
+            const want = `${prefix}${meta.label}`;
+            if (opt.textContent !== want) opt.textContent = want;
+        }
+    }
+    sel.title = grouped ? '当前已开启位置分组：排序作用于各位置分组内部' : '条目排序方式（与酒馆原版一致）';
+}
+
 function renderEntries() {
     const els = state.els;
     if (!els) return;
 
     const prefs = getPrefs();
-    els.sortSelect.value = prefs.wiSort;
-    els.groupToggle.classList.toggle('is-active', !!prefs.wiGroupByPos);
+    const sortId = SORT_OPTIONS.some(o => o.id === prefs.wiSort) ? prefs.wiSort : 'priority';
+    const grouped = Boolean(prefs.wiGroupByPos);
+    const isCustomSort = sortId === 'custom';
+
+    syncSortSelectLabels(grouped);
+    els.sortSelect.value = sortId;
+    els.groupToggle.classList.toggle('is-active', grouped);
+    els.groupToggle.title = grouped ? '已开启按位置分组显示（点击切回原版平铺列表）' : '按注入位置分组显示（关闭时与原版顺序 1:1 一致）';
     els.studio.classList.toggle('is-wi-entry-selecting', state.entrySelectMode);
+    els.studio.classList.toggle('is-wi-custom-sort', isCustomSort);
     if (els.entrySelectBtn) {
         els.entrySelectBtn.classList.toggle('is-active', state.entrySelectMode);
         els.entrySelectBtn.innerHTML = state.entrySelectMode
@@ -3194,6 +4149,7 @@ function renderEntries() {
 
     if (!state.selectedBook) {
         els.entryCount.textContent = '';
+        if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm">返回书库选择一本世界书</div>`;
         renderEntryBatchBar([]);
         return;
@@ -3201,6 +4157,7 @@ function renderEntries() {
 
     if (state.loadingBook) {
         els.entryCount.textContent = '';
+        if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm"><i class="fa-solid fa-spinner fa-spin"></i> 正在加载条目…</div>`;
         renderEntryBatchBar([]);
         return;
@@ -3211,13 +4168,16 @@ function renderEntries() {
     els.entryCount.textContent = `${sorted.length} / ${all.length}`;
 
     if (sorted.length === 0) {
+        if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm">${all.length === 0 ? '这本世界书还是空的，点上方「+ 新增」创建条目' : '没有符合当前筛选条件的条目'}</div>`;
         renderEntryBatchBar([]);
         return;
     }
 
-    if (!prefs.wiGroupByPos) {
-        els.entryList.innerHTML = sorted.map(entryCardHtml).join('');
+    const cardOpts = { sortId, isCustomSort };
+    if (!grouped) {
+        if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
+        els.entryList.innerHTML = sorted.map(e => entryCardHtml(e, cardOpts)).join('');
     } else {
         const groupMap = new Map();
         for (const entry of sorted) {
@@ -3226,19 +4186,28 @@ function renderEntries() {
             groupMap.get(g.key).items.push(entry);
         }
         const groups = [...groupMap.values()].sort((a, b) => a.rank - b.rank);
+        const allCollapsed = groups.length > 0 && groups.every(g => state.collapsedGroups.has(g.key));
+
+        if (els.collapseGroupsBtn) {
+            els.collapseGroupsBtn.hidden = groups.length <= 1;
+            els.collapseGroupsBtn.title = allCollapsed ? '展开全部位置分组' : '折叠全部位置分组';
+            els.collapseGroupsBtn.innerHTML = allCollapsed
+                ? '<i class="fa-solid fa-angles-down"></i>'
+                : '<i class="fa-solid fa-angles-up"></i>';
+        }
 
         els.entryList.innerHTML = groups
             .map(g => {
                 const collapsed = state.collapsedGroups.has(g.key);
                 return `
-                    <div class="st-wi-group${collapsed ? ' is-collapsed' : ''}">
+                    <div class="st-wi-group${collapsed ? ' is-collapsed' : ''}" data-wi-group="${esc(g.key)}">
                         <button type="button" class="st-wi-group-head" data-group-key="${esc(g.key)}">
                             <i class="fa-solid fa-chevron-down"></i>
                             <span class="st-wi-group-name">${esc(g.label)}</span>
                             <span class="st-wi-group-cnt">${g.items.length}</span>
                         </button>
                         <div class="st-wi-group-body">
-                            ${g.items.map(entryCardHtml).join('')}
+                            ${g.items.map(e => entryCardHtml(e, cardOpts)).join('')}
                         </div>
                     </div>`;
             })
@@ -3265,17 +4234,26 @@ function renderEditor() {
         return;
     }
 
-    const mode = entry.disable ? 'disabled' : entry.constant ? 'constant' : 'keyword';
+    const strat = entryStrategy(entry);
+    const enabled = !entry.disable;
     const pos = Number(entry.position ?? 0);
     const contentText = String(entry.content ?? '');
+    const triVal = v => (v === null || v === undefined ? 'null' : v ? 'true' : 'false');
+    const delayRecChecked = Boolean(entry.delayUntilRecursion);
 
     host.innerHTML = `
         <div class="st-wi-ed-top">
             <input type="text" class="st-wi-title-in" data-field="comment" value="${esc(entry.comment ?? '')}" placeholder="条目名称 / 备注…">
-            <div class="st-seg st-wi-mode-seg">
-                <button type="button" data-mode="keyword"${mode === 'keyword' ? ' class="is-active"' : ''}><i class="st-wi-lamp is-green"></i>关键词</button>
-                <button type="button" data-mode="constant"${mode === 'constant' ? ' class="is-active"' : ''}><i class="st-wi-lamp is-blue"></i>常驻</button>
-                <button type="button" data-mode="disabled"${mode === 'disabled' ? ' class="is-active"' : ''}><i class="st-wi-lamp is-off"></i>未开启</button>
+            <span class="st-wi-uid-pill" title="条目唯一编号 (UID)">UID #${entry.uid}</span>
+            <label class="st-wi-ed-enable${enabled ? ' is-on' : ''}" title="${enabled ? '当前已开启（点击设为未开启）' : '当前未开启（点击开启）'}">
+                <input type="checkbox" data-act="toggle-entry" data-uid="${entry.uid}"${enabled ? ' checked' : ''}>
+                <span class="st-wi-ed-edot"></span>
+                <span>${enabled ? '已开启' : '未开启'}</span>
+            </label>
+            <div class="st-seg st-wi-mode-seg" role="group" aria-label="触发策略">
+                <button type="button" data-strategy="normal"${strat === 'normal' ? ' class="is-active"' : ''} title="绿灯 · 关键词触发"><i class="st-wi-lamp is-green"></i>关键词</button>
+                <button type="button" data-strategy="constant"${strat === 'constant' ? ' class="is-active"' : ''} title="蓝灯 · 常驻激活"><i class="st-wi-lamp is-blue"></i>常驻</button>
+                <button type="button" data-strategy="vectorized"${strat === 'vectorized' ? ' class="is-active"' : ''} title="紫灯 · 向量检索触发"><i class="st-wi-lamp is-purple"></i>向量</button>
             </div>
             <div class="st-wi-ed-ops">
                 <span class="st-wi-save-status" data-state="${state.saveStatus}">自动保存</span>
@@ -3313,31 +4291,42 @@ function renderEditor() {
                     </label>
                     <label class="st-wi-field">
                         <span>顺序 (Order)</span>
-                        <input type="number" data-field="order" value="${Number(entry.order ?? 100)}">
+                        <input type="number" data-field="order" value="${entryNum(entry.order, 100)}">
                     </label>
-                    <label class="st-wi-field${pos === 4 ? '' : ' is-dim'}">
-                        <span>深度 (@D)</span>
-                        <input type="number" min="0" data-field="depth" value="${Number(entry.depth ?? 4)}"${pos === 4 ? '' : ' disabled'}>
-                    </label>
-                    <label class="st-wi-field${pos === 4 ? '' : ' is-dim'}">
-                        <span>注入角色</span>
-                        <select data-field="role"${pos === 4 ? '' : ' disabled'}>
-                            ${ROLES.map(r => `<option value="${r.value}"${Number(entry.role ?? 0) === r.value ? ' selected' : ''}>${r.short}</option>`).join('')}
-                        </select>
-                    </label>
+                    ${
+                        pos === 7
+                            ? `<label class="st-wi-field st-wi-outlet-field">
+                                   <span>Outlet 出口名称（{{outlet::名称}}）</span>
+                                   <input type="text" data-field="outletName" value="${esc(entry.outletName ?? '')}" placeholder="输入 Outlet 名称…">
+                               </label>`
+                            : `<label class="st-wi-field${pos === 4 ? '' : ' is-dim'}">
+                                   <span>深度 (@D)</span>
+                                   <input type="number" min="0" data-field="depth" value="${entryNum(entry.depth, 4)}"${pos === 4 ? '' : ' disabled'}>
+                               </label>
+                               <label class="st-wi-field${pos === 4 ? '' : ' is-dim'}">
+                                   <span>注入角色</span>
+                                   <select data-field="role"${pos === 4 ? '' : ' disabled'}>
+                                       ${ROLES.map(r => `<option value="${r.value}"${Number(entry.role ?? 0) === r.value ? ' selected' : ''}>${r.short}</option>`).join('')}
+                                   </select>
+                               </label>`
+                    }
                     <label class="st-wi-field">
                         <span>概率 (%)</span>
-                        <input type="number" min="0" max="100" data-field="probability" value="${Number(entry.probability ?? 100)}">
+                        <input type="number" min="0" max="100" data-field="probability" value="${entryNum(entry.probability, 100)}">
                     </label>
                 </div>
 
                 <details class="st-wi-adv">
-                    <summary><i class="fa-solid fa-sliders"></i> 高级触发参数（分组 / 黏性 / 冷却 / 延迟 / 递归与匹配）</summary>
+                    <summary><i class="fa-solid fa-sliders"></i> 高级触发参数（分组 / 黏性 / 冷却 / 延迟 / 递归与覆盖匹配）</summary>
                     <div class="st-wi-adv-body">
                         <div class="st-wi-props-grid">
                             <label class="st-wi-field">
-                                <span>分组 (Group)</span>
+                                <span>互斥分组 (Group)</span>
                                 <input type="text" data-field="group" value="${esc(entry.group ?? '')}" placeholder="互斥分组名">
+                            </label>
+                            <label class="st-wi-field">
+                                <span>分组权重</span>
+                                <input type="number" min="1" max="10000" data-field="groupWeight" value="${entry.groupWeight ?? ''}" placeholder="100">
                             </label>
                             <label class="st-wi-field">
                                 <span>黏性 (Sticky)</span>
@@ -3351,17 +4340,38 @@ function renderEditor() {
                                 <span>延迟 (Delay)</span>
                                 <input type="number" min="0" data-field="delay" value="${entry.delay ?? ''}" placeholder="0">
                             </label>
+                        </div>
+                        <div class="st-wi-props-grid st-wi-props-grid-4">
                             <label class="st-wi-field">
                                 <span>扫描深度</span>
                                 <input type="number" min="0" data-field="scanDepth" value="${entry.scanDepth ?? ''}" placeholder="跟随全局">
                             </label>
+                            <label class="st-wi-field">
+                                <span>区分大小写</span>
+                                <select data-triflag="caseSensitive">
+                                    ${TRI_BOOL_OPTIONS.map(o => `<option value="${o.value}"${triVal(entry.caseSensitive) === o.value ? ' selected' : ''}>${o.label}</option>`).join('')}
+                                </select>
+                            </label>
+                            <label class="st-wi-field">
+                                <span>全词匹配</span>
+                                <select data-triflag="matchWholeWords">
+                                    ${TRI_BOOL_OPTIONS.map(o => `<option value="${o.value}"${triVal(entry.matchWholeWords) === o.value ? ' selected' : ''}>${o.label}</option>`).join('')}
+                                </select>
+                            </label>
+                            <label class="st-wi-field">
+                                <span>分组评分</span>
+                                <select data-triflag="useGroupScoring">
+                                    ${TRI_BOOL_OPTIONS.map(o => `<option value="${o.value}"${triVal(entry.useGroupScoring) === o.value ? ' selected' : ''}>${o.label}</option>`).join('')}
+                                </select>
+                            </label>
                         </div>
                         <div class="st-wi-flags">
                             <label class="st-wi-chk"><input type="checkbox" data-flag="useProbability"${entry.useProbability !== false ? ' checked' : ''}><span>启用概率</span></label>
+                            <label class="st-wi-chk"><input type="checkbox" data-flag="ignoreBudget"${entry.ignoreBudget ? ' checked' : ''}><span>忽略 Token 预算</span></label>
+                            <label class="st-wi-chk"><input type="checkbox" data-flag="groupOverride"${entry.groupOverride ? ' checked' : ''}><span>分组优先</span></label>
                             <label class="st-wi-chk"><input type="checkbox" data-flag="excludeRecursion"${entry.excludeRecursion ? ' checked' : ''}><span>不可被递归触发</span></label>
                             <label class="st-wi-chk"><input type="checkbox" data-flag="preventRecursion"${entry.preventRecursion ? ' checked' : ''}><span>禁止触发递归</span></label>
-                            <label class="st-wi-chk"><input type="checkbox" data-flag="caseSensitive"${entry.caseSensitive ? ' checked' : ''}><span>区分大小写</span></label>
-                            <label class="st-wi-chk"><input type="checkbox" data-flag="matchWholeWords"${entry.matchWholeWords ? ' checked' : ''}><span>全词匹配</span></label>
+                            <label class="st-wi-chk"><input type="checkbox" data-flag="delayUntilRecursion"${delayRecChecked ? ' checked' : ''}><span>延迟至递归触发</span></label>
                         </div>
                     </div>
                 </details>
@@ -3483,7 +4493,7 @@ export async function mountWorldInfoView(
     state.onOpenBatchImport = onOpenBatchImport ?? null;
     state.onOpenCharDetail = onOpenCharDetail ?? null;
     const prefs = getPrefs();
-    state.bookSort = prefs.wiBookSort || 'active';
+    state.bookSort = prefs.wiBookSort || 'name_asc';
     state.bookView = prefs.wiBookView === 'list' ? 'list' : 'grid';
     state.hideBound = Boolean(prefs.wiHideBound);
     state.layer = 'hub';
@@ -3586,10 +4596,16 @@ export async function mountWorldInfoView(
                     <section class="st-wi-col-entries">
                         <div class="st-wi-col-head">
                             <div class="st-wi-cur-book">
-                                <span class="st-wi-cur-book-title">条目选择</span>
+                                <span class="st-wi-cur-book-title">条目总览</span>
                                 <span class="st-wi-entry-count"></span>
                             </div>
                             <div class="st-wi-book-actions">
+                                <button type="button" class="st-icon-btn st-wi-etool-btn" data-act="backfill-memos" title="用主关键词自动补全空标题">
+                                    <i class="fa-solid fa-notes-medical"></i>
+                                </button>
+                                <button type="button" class="st-icon-btn st-wi-etool-btn" data-act="apply-order" title="应用当前排序为顺序 (Order)">
+                                    <i class="fa-solid fa-arrow-down-9-1"></i>
+                                </button>
                                 <button type="button" class="st-wi-head-pill st-wi-eselect-btn" data-act="toggle-entry-select" title="多选条目（也可长按条目进入）">
                                     <i class="fa-regular fa-square-check"></i><span>多选</span>
                                 </button>
@@ -3600,7 +4616,7 @@ export async function mountWorldInfoView(
                         </div>
 
                         <div class="st-wi-entry-tools">
-                            <input type="search" class="st-wi-entry-search" placeholder="搜索标题、关键词或正文…" autocomplete="off" spellcheck="false">
+                            <input type="search" class="st-wi-entry-search" placeholder="搜索标题、关键词、正文或 UID…" autocomplete="off" spellcheck="false">
                             <div class="st-wi-sort-row">
                                 <select class="st-wi-pos-sel" title="按注入位置/深度筛选">
                                     ${POS_FILTERS.map(f => `<option value="${f.id}">${f.label}</option>`).join('')}
@@ -3608,16 +4624,20 @@ export async function mountWorldInfoView(
                                 <select class="st-wi-sort-sel" title="条目排序方式">
                                     ${SORT_OPTIONS.map(s => `<option value="${s.id}">${s.label}</option>`).join('')}
                                 </select>
-                                <button type="button" class="st-icon-btn st-wi-grp-btn" data-act="toggle-group" title="按位置与深度分类分组显示">
+                                <button type="button" class="st-icon-btn st-wi-grp-btn" data-act="toggle-group" title="按注入位置分组显示">
                                     <i class="fa-solid fa-layer-group"></i>
+                                </button>
+                                <button type="button" class="st-icon-btn st-wi-grp-all-btn" data-act="toggle-all-groups" title="折叠全部位置分组" hidden>
+                                    <i class="fa-solid fa-angles-up"></i>
                                 </button>
                             </div>
                             <div class="st-wi-filters">
                                 <button type="button" data-ef="all" class="is-active">全部</button>
-                                <button type="button" data-ef="enabled">已开启</button>
+                                <button type="button" data-ef="enabled">开启</button>
                                 <button type="button" data-ef="constant">蓝灯</button>
                                 <button type="button" data-ef="keyword">绿灯</button>
-                                <button type="button" data-ef="disabled">未开启</button>
+                                <button type="button" data-ef="vectorized">紫灯</button>
+                                <button type="button" data-ef="disabled">未开</button>
                             </div>
                         </div>
 
@@ -3668,6 +4688,7 @@ export async function mountWorldInfoView(
         posSelect: studio.querySelector('.st-wi-pos-sel'),
         sortSelect: studio.querySelector('.st-wi-sort-sel'),
         groupToggle: studio.querySelector('.st-wi-grp-btn'),
+        collapseGroupsBtn: studio.querySelector('.st-wi-grp-all-btn'),
         filterBtns: [...studio.querySelectorAll('[data-ef]')],
         entryList: studio.querySelector('.st-wi-entry-list'),
         entryBatchBar: studio.querySelector('.st-wi-entry-batch-bar'),
@@ -3732,7 +4753,7 @@ export async function mountWorldInfoView(
 
     bindLongPress(state.els.entryList, {
         selector: '.st-wi-eitem',
-        ignoreSelector: 'button, input, label',
+        ignoreSelector: 'button, input, label, .st-wi-edrag',
         onTrigger: item => {
             const uid = Number(item.dataset.uid);
             if (!Number.isFinite(uid)) return;
@@ -3741,6 +4762,8 @@ export async function mountWorldInfoView(
             else toggleEntrySelect(uid);
         },
     });
+
+    bindEntryPointerDrag(state.els.entryList);
 
     /* ---------- 搜索与排序 ---------- */
 
@@ -4186,7 +5209,7 @@ export async function mountWorldInfoView(
                 });
                 return;
             }
-            if (['enable', 'disable', 'constant', 'keyword'].includes(ebarAct)) {
+            if (['enable', 'disable', 'constant', 'keyword', 'vectorized'].includes(ebarAct)) {
                 return void batchSetEntriesMode(ebarAct);
             }
             if (ebarAct === 'copy-to-book') {
@@ -4302,6 +5325,36 @@ export async function mountWorldInfoView(
             if (act === 'toggle-group') {
                 setPref('wiGroupByPos', !getPrefs().wiGroupByPos);
                 renderEntries();
+                return;
+            }
+            if (act === 'toggle-all-groups') {
+                const keys = [...new Set(getVisibleSortedEntries().map(e => entryGroupInfo(e).key))];
+                const allCollapsed = keys.length > 0 && keys.every(k => state.collapsedGroups.has(k));
+                if (allCollapsed) {
+                    for (const k of keys) state.collapsedGroups.delete(k);
+                } else {
+                    for (const k of keys) state.collapsedGroups.add(k);
+                }
+                renderEntries();
+                return;
+            }
+            if (act === 'backfill-memos') return void backfillEmptyMemos();
+            if (act === 'apply-order') return openApplyOrderModal();
+            if (act === 'refresh-book') return void refreshCurrentBook();
+            if (act === 'rename-book') return void renameCurrentBook();
+            if (act === 'dup-book') return void duplicateCurrentBook();
+            if (act === 'cycle-entry-strategy') {
+                event.stopPropagation();
+                const uid = Number(actEl.dataset.uid);
+                const entry = state.bookData?.entries?.[uid];
+                if (!entry) return;
+                const order = ['normal', 'constant', 'vectorized'];
+                const cur = entryStrategy(entry);
+                const next = order[(order.indexOf(cur) + 1) % order.length];
+                setEntryStrategy(state.bookData, entry, next);
+                renderEntries();
+                if (uid === state.selectedUid) renderEditor();
+                scheduleSave();
                 return;
             }
             if (act === 'expand-content') {
@@ -4421,7 +5474,7 @@ export async function mountWorldInfoView(
         }
 
         const entryItem = event.target.closest('.st-wi-eitem');
-        if (entryItem && !event.target.closest('.st-wi-switch')) {
+        if (entryItem && !event.target.closest('.st-wi-switch, .st-wi-edrag, .st-wi-lamp-btn')) {
             if (Date.now() < state.suppressEntryClickUntil) {
                 event.preventDefault();
                 return;
@@ -4440,19 +5493,11 @@ export async function mountWorldInfoView(
             return;
         }
 
-        const modeBtn = event.target.closest('[data-mode]');
-        if (modeBtn && state.selectedUid !== null) {
+        const strategyBtn = event.target.closest('[data-strategy]');
+        if (strategyBtn && state.selectedUid !== null) {
             const entry = state.bookData?.entries?.[state.selectedUid];
             if (!entry) return;
-            const m = modeBtn.dataset.mode;
-            if (m === 'disabled') entry.disable = true;
-            else if (m === 'constant') {
-                entry.disable = false;
-                entry.constant = true;
-            } else {
-                entry.disable = false;
-                entry.constant = false;
-            }
+            setEntryStrategy(state.bookData, entry, strategyBtn.dataset.strategy);
             renderEntries();
             renderEditor();
             scheduleSave();
@@ -4477,6 +5522,7 @@ export async function mountWorldInfoView(
             const entry = state.bookData?.entries?.[uid];
             if (!entry) return;
             entry.disable = !target.checked;
+            syncOriginalEntryField(state.bookData, entry.uid, 'disable', entry.disable);
             renderEntries();
             if (uid === state.selectedUid) renderEditor();
             scheduleSave();
@@ -4487,8 +5533,28 @@ export async function mountWorldInfoView(
         const entry = state.bookData?.entries?.[state.selectedUid];
         if (!entry) return;
 
+        if (target.dataset.triflag) {
+            const key = target.dataset.triflag;
+            const raw = target.value;
+            const val = raw === 'null' ? null : raw === 'true';
+            entry[key] = val;
+            syncOriginalEntryField(state.bookData, entry.uid, key, val);
+            scheduleSave();
+            return;
+        }
+
         if (target.dataset.flag) {
-            entry[target.dataset.flag] = Boolean(target.checked);
+            const key = target.dataset.flag;
+            if (key === 'delayUntilRecursion') {
+                const val = target.checked ? entry.delayUntilRecursion || true : false;
+                entry.delayUntilRecursion = val;
+                syncOriginalEntryField(state.bookData, entry.uid, key, val);
+            } else {
+                const val = Boolean(target.checked);
+                entry[key] = val;
+                syncOriginalEntryField(state.bookData, entry.uid, key, val);
+                if (key === 'useProbability') renderEntries();
+            }
             scheduleSave();
             return;
         }
@@ -4497,7 +5563,18 @@ export async function mountWorldInfoView(
         if (!field) return;
 
         if (field === 'position' || field === 'role' || field === 'selectiveLogic') {
-            entry[field] = Number(target.value);
+            const val = Number(target.value);
+            entry[field] = val;
+            syncOriginalEntryField(state.bookData, entry.uid, field, val);
+            if (field === 'position') {
+                if (val === 4 && (entry.role === null || entry.role === undefined)) {
+                    entry.role = 0;
+                    syncOriginalEntryField(state.bookData, entry.uid, 'role', 0);
+                } else if (val !== 4) {
+                    entry.role = null;
+                    syncOriginalEntryField(state.bookData, entry.uid, 'role', null);
+                }
+            }
             if (field === 'position' || field === 'role') {
                 renderEntries();
                 renderEditor();
@@ -4515,13 +5592,20 @@ export async function mountWorldInfoView(
         const entry = state.bookData?.entries?.[state.selectedUid];
         if (!entry) return;
 
-        if (field === 'comment' || field === 'content' || field === 'group') {
+        if (field === 'comment' || field === 'content' || field === 'group' || field === 'outletName') {
             entry[field] = target.value;
+            syncOriginalEntryField(state.bookData, entry.uid, field, entry[field]);
             if (field === 'comment') {
                 const nameEl = state.els.entryList.querySelector(
                     `.st-wi-eitem[data-uid="${state.selectedUid}"] .st-wi-ename`,
                 );
                 if (nameEl) nameEl.textContent = entryDisplayName(entry);
+            }
+            if (field === 'outletName') {
+                const posEl = state.els.entryList.querySelector(
+                    `.st-wi-eitem[data-uid="${state.selectedUid}"] .st-wi-epos`,
+                );
+                if (posEl) posEl.textContent = posShortLabel(entry);
             }
             if (field === 'content') {
                 const statEl = state.els.editor.querySelector('.st-wi-content-stat');
@@ -4534,11 +5618,20 @@ export async function mountWorldInfoView(
             }
         } else if (field === 'key' || field === 'keysecondary') {
             entry[field] = parseKeywords(target.value);
-            if (field === 'keysecondary') entry.selective = entry.keysecondary.length > 0;
-        } else if (['order', 'depth', 'probability', 'sticky', 'cooldown', 'delay', 'scanDepth'].includes(field)) {
+            syncOriginalEntryField(state.bookData, entry.uid, field, entry[field]);
+            if (field === 'keysecondary') {
+                entry.selective = entry.keysecondary.length > 0;
+                syncOriginalEntryField(state.bookData, entry.uid, 'selective', entry.selective);
+            }
+        } else if (['order', 'depth', 'probability', 'groupWeight', 'sticky', 'cooldown', 'delay', 'scanDepth'].includes(field)) {
             const raw = target.value.trim();
-            entry[field] = raw === '' ? null : Number(raw);
-            if (field === 'order' || field === 'depth') renderEntries();
+            let val = raw === '' ? null : Number(raw);
+            if (field === 'probability' && val !== null && Number.isFinite(val)) {
+                val = Math.min(100, Math.max(0, val));
+            }
+            entry[field] = val;
+            syncOriginalEntryField(state.bookData, entry.uid, field, val);
+            if (field === 'order' || field === 'depth' || field === 'probability') renderEntries();
         }
 
         scheduleSave();
@@ -4553,6 +5646,16 @@ export async function mountWorldInfoView(
 
     state.escHandler = event => {
         if (event.key !== 'Escape') return;
+        if (state.entryDragCleanup) {
+            event.stopPropagation();
+            cancelActiveEntryDrag();
+            return;
+        }
+        if (state.applyOrderModalOpen) {
+            event.stopPropagation();
+            closeApplyOrderModal();
+            return;
+        }
         if (state.transferModalOpen) {
             event.stopPropagation();
             if (!state.transferBusy) closeTransferModal();
@@ -4603,7 +5706,7 @@ export async function mountWorldInfoView(
         if (!state.els) return;
         const nextBookView = p.wiBookView === 'list' ? 'list' : 'grid';
         const nextHideBound = Boolean(p.wiHideBound);
-        const nextBookSort = p.wiBookSort || 'active';
+        const nextBookSort = p.wiBookSort || 'name_asc';
         const nextWiSort = p.wiSort;
         const nextWiGroupByPos = Boolean(p.wiGroupByPos);
         const nextWiExpandDefault = Boolean(p.wiExpandContentByDefault);
@@ -4650,6 +5753,10 @@ export async function mountWorldInfoView(
 
 export function handleWorldInfoBack() {
     if (!state.els) return false;
+    if (state.applyOrderModalOpen) {
+        closeApplyOrderModal();
+        return true;
+    }
     if (state.transferModalOpen) {
         if (!state.transferBusy) closeTransferModal();
         return true;
@@ -4699,6 +5806,7 @@ export function unmountWorldInfoView() {
     state.entrySearchTimer = 0;
     invalidateBoundCharsCache();
     cancelTokenCalibration();
+    cancelActiveEntryDrag();
     if (state.saveTimer) {
         void flushSave();
     }
@@ -4716,6 +5824,9 @@ export function unmountWorldInfoView() {
     state.unsubPrefs = null;
     state.editorResizeObserver?.disconnect();
     state.editorResizeObserver = null;
+    closeApplyOrderModal();
+    state.applyOrderModalEl?.remove();
+    state.applyOrderModalEl = null;
     closeTransferModal();
     state.transferModalEl?.remove();
     state.transferModalEl = null;

@@ -1,9 +1,9 @@
 /**
- * 手机 / 窄屏阅读页（edgeMode）布局求解器（纯函数，无 DOM 依赖）
+ * 电脑端 + 手机/窄屏阅读页布局求解器（纯函数，无 DOM 依赖）
  *
  * 同时驱动：
- *   1. ui/chrome.js 中阅读页 #st-read-left / #st-read-right / 耳标 的真实坐标计算；
- *   2. ui/settings.js 中「手机样式布局模拟器」的 1:1 实时布局预览与碰撞提示。
+ *   1. ui/chrome.js 中阅读页 #st-read-left / #st-read-right / 耳标 的真实坐标计算（桌面宽屏 + 手机/窄屏）；
+ *   2. ui/settings.js 中「阅读页工具栏布局模拟器」的 1:1 实时布局预览与碰撞提示。
  */
 
 export const MOB_TAB_SIDES = new Set(['left', 'right', 'top', 'bottom']);
@@ -17,6 +17,16 @@ export const MOBILE_SIM_VIEWPORT = {
     topInset: 24,
     bottomInset: 0,
     formTop: 710,
+};
+
+export const DESKTOP_SIM_VIEWPORT = {
+    width: 960,
+    height: 600,
+    topInset: 0,
+    bottomInset: 0,
+    sheldLeft: 180,
+    sheldRight: 780,
+    formTop: 536,
 };
 
 function clamp(num, min, max) {
@@ -136,30 +146,41 @@ export function solveMobileReaderLayout(prefs = {}, viewport = {}, measures = {}
         ear = { side: tabSide, x, y, w, h, offset: tabOffset };
     }
 
-    /* 2. 导航栏 & 设置栏初始理想布局 */
-    const navPlace = normalizeBarPlacement(prefs.mobReadNavDir, prefs.mobReadNavV, prefs.mobReadNavH, 'left');
-    const setPlace = normalizeBarPlacement(prefs.mobReadSetDir, prefs.mobReadSetV, prefs.mobReadSetH, 'right');
+    /* 2. 导航栏 & 设置栏初始理想布局（支持宽屏超宽聊天 PC 走 pcRead* 键位） */
+    const usePcBars = Boolean(measures.usePcBars);
+    const navPlace = normalizeBarPlacement(
+        usePcBars ? prefs.pcReadNavDir : prefs.mobReadNavDir,
+        usePcBars ? prefs.pcReadNavV : prefs.mobReadNavV,
+        usePcBars ? prefs.pcReadNavH : prefs.mobReadNavH,
+        'left',
+    );
+    const setPlace = normalizeBarPlacement(
+        usePcBars ? prefs.pcReadSetDir : prefs.mobReadSetDir,
+        usePcBars ? prefs.pcReadSetV : prefs.mobReadSetV,
+        usePcBars ? prefs.pcReadSetH : prefs.mobReadSetH,
+        'right',
+    );
 
     const navItemCount = Math.max(3, Number(measures.navCount) || 5);
     const setItemCount = Math.max(4, Number(measures.setCount) || 10);
 
     const navNatW =
         navPlace.dir === 'horizontal'
-            ? clamp(Math.round(Number(measures.navW) || navItemCount * 48), 140, availW)
-            : 50;
+            ? clamp(Math.round(Number(measures.navW) || navItemCount * 46 + 2), 140, availW)
+            : 46;
     const navNatH =
         navPlace.dir === 'vertical'
-            ? clamp(Math.round(Number(measures.navH) || navItemCount * 45), 110, availH)
+            ? clamp(Math.round(Number(measures.navH) || navItemCount * 44), 110, availH)
             : 46;
 
     const setNatW =
         setPlace.dir === 'horizontal'
-            ? clamp(Math.round(Number(measures.setW) || setItemCount * 40 + 12), 140, availW)
-            : 42;
+            ? clamp(Math.round(Number(measures.setW) || setItemCount * 38 + 2), 140, availW)
+            : 46;
     const setNatH =
         setPlace.dir === 'vertical'
-            ? clamp(Math.round(Number(measures.setH) || setItemCount * 40 + 8), 84, availH)
-            : 42;
+            ? clamp(Math.round(Number(measures.setH) || setItemCount * 38 + 2), 84, availH)
+            : 46;
 
     let nav = {
         ...navPlace,
@@ -215,7 +236,7 @@ export function solveMobileReaderLayout(prefs = {}, viewport = {}, measures = {}
                 if (vert.x + vert.w + GAP <= horiz.x) {
                     /* 已让开 */
                 } else {
-                    const altX = vertPlace.h === 'right' ? minX : maxX - vert.w;
+                    const altX = vertPlace.hAlign === 'right' ? minX : maxX - vert.w;
                     const altRect = { ...vert, x: altX };
                     if (!rectsOverlap(altRect, horiz, GAP)) {
                         vert.x = altX;
@@ -291,6 +312,228 @@ export function solveMobileReaderLayout(prefs = {}, viewport = {}, measures = {}
         viewport: { width: vw, height: vh, topInset, bottomInset, formTop },
         safeArea: baseBox,
         ear,
+        nav,
+        set,
+        adjusted,
+        conflictNote,
+    };
+}
+
+/**
+ * 计算电脑端宽屏阅读页（非 edgeMode）导航栏与设置栏最终无重叠布局。
+ *   - 纵向栏默认磁吸紧贴 #sheld 外沿，占据完整视口高度区间（不遮挡聊天输入区）；
+ *   - 横向栏支持顶部/底部 + 左/中/右排布，底部若水平覆盖 #sheld 自动避让 #form_sheld 输入框；
+ *   - 两栏发生重叠时自动错行、收缩或并列退避，保证始终清晰可点。
+ */
+export function solveDesktopReaderLayout(prefs = {}, viewport = {}, measures = {}) {
+    const vw = Math.max(640, Math.round(Number(viewport.width) || DESKTOP_SIM_VIEWPORT.width));
+    const vh = Math.max(400, Math.round(Number(viewport.height) || DESKTOP_SIM_VIEWPORT.height));
+    const topInset = clamp(Math.round(Number(viewport.topInset) || 0), 0, 80);
+    const bottomInset = clamp(Math.round(Number(viewport.bottomInset) || 0), 0, 64);
+
+    const defaultSheldW = Math.round(vw * 0.6);
+    const rawSheldLeft = Number(viewport.sheldLeft);
+    const rawSheldRight = Number(viewport.sheldRight);
+    const sheldLeft = Number.isFinite(rawSheldLeft)
+        ? clamp(Math.round(rawSheldLeft), 0, vw)
+        : Math.round((vw - defaultSheldW) / 2);
+    const sheldRight = Number.isFinite(rawSheldRight)
+        ? clamp(Math.round(rawSheldRight), sheldLeft + 120, vw)
+        : Math.min(vw, sheldLeft + defaultSheldW);
+
+    const rawFormTop = Number(viewport.formTop);
+    const formTop =
+        Number.isFinite(rawFormTop) && rawFormTop > 140 && rawFormTop < vh
+            ? Math.round(rawFormTop)
+            : vh - bottomInset - 72;
+
+    const M = 12;
+    const GAP = 12;
+    const minX = M;
+    const maxX = vw - M;
+    const minY = Math.max(12, topInset + 12);
+    const maxY = Math.max(minY + 140, vh - bottomInset - 14);
+    const formSafeMaxY = Math.max(minY + 140, Math.min(maxY, formTop - 10));
+    const availW = Math.max(240, maxX - minX);
+    const availH = Math.max(140, maxY - minY);
+
+    const navPlace = normalizeBarPlacement(prefs.pcReadNavDir, prefs.pcReadNavV, prefs.pcReadNavH, 'left');
+    const setPlace = normalizeBarPlacement(prefs.pcReadSetDir, prefs.pcReadSetV, prefs.pcReadSetH, 'right');
+
+    const navItemCount = Math.max(3, Number(measures.navCount) || 4);
+    const setItemCount = Math.max(4, Number(measures.setCount) || 10);
+
+    const navNatW =
+        navPlace.dir === 'horizontal'
+            ? clamp(Math.round(Number(measures.navW) || navItemCount * 46 + 2), 140, availW)
+            : 46;
+    const navNatH =
+        navPlace.dir === 'vertical'
+            ? clamp(Math.round(Number(measures.navH) || navItemCount * 46 + 2), 110, availH)
+            : 46;
+
+    const setNatW =
+        setPlace.dir === 'horizontal'
+            ? clamp(Math.round(Number(measures.setW) || setItemCount * 38 + 2), 140, availW)
+            : 46;
+    const setNatH =
+        setPlace.dir === 'vertical'
+            ? clamp(Math.round(Number(measures.setH) || setItemCount * 38 + 2), 96, availH)
+            : 46;
+
+    const placeDesktopBar = (place, natW, natH) => {
+        if (place.dir === 'vertical') {
+            const x =
+                place.hAlign === 'right'
+                    ? clamp(Math.round(sheldRight + GAP), minX, Math.max(minX, maxX - natW))
+                    : clamp(Math.round(sheldLeft - natW - GAP), minX, Math.max(minX, maxX - natW));
+            const h = Math.min(natH, availH);
+            let y = minY;
+            if (place.v === 'bottom') y = maxY - h;
+            else if (place.v === 'middle') y = Math.round(minY + (availH - h) / 2);
+            y = clamp(y, minY, Math.max(minY, maxY - h));
+            return {
+                ...place,
+                x,
+                y,
+                w: natW,
+                h,
+                maxW: availW,
+                maxH: availH,
+                natW,
+                natH,
+            };
+        }
+
+        // 横向栏：水平按视口左/中/右排布，底部若水平覆盖 #sheld 则自动退避至输入区上方
+        const w = Math.min(natW, availW);
+        let x = minX;
+        if (place.hAlign === 'right') x = maxX - w;
+        else if (place.hAlign === 'center') x = Math.round(minX + (availW - w) / 2);
+        x = clamp(x, minX, Math.max(minX, maxX - w));
+
+        const hitsSheldX = x < sheldRight + 6 && x + w > sheldLeft - 6;
+        const barMaxY = place.v === 'bottom' && hitsSheldX ? formSafeMaxY : maxY;
+        const y = place.v === 'top' ? minY : clamp(barMaxY - natH, minY, Math.max(minY, barMaxY - natH));
+
+        return {
+            ...place,
+            x,
+            y,
+            w,
+            h: natH,
+            maxW: availW,
+            maxH: Math.max(60, barMaxY - minY),
+            natW,
+            natH,
+        };
+    };
+
+    const nav = placeDesktopBar(navPlace, navNatW, navNatH);
+    const set = placeDesktopBar(setPlace, setNatW, setNatH);
+
+    let adjusted = false;
+    let conflictNote = '';
+
+    if (rectsOverlap(nav, set, GAP)) {
+        adjusted = true;
+        if (nav.dir === 'horizontal' && set.dir === 'horizontal') {
+            if (nav.v === 'top') {
+                set.y = Math.min(maxY - set.h, nav.y + nav.h + GAP);
+            } else {
+                const baseBottom = Math.min(nav.y + nav.h, set.y + set.h);
+                set.y = Math.max(minY, baseBottom - set.h);
+                nav.y = Math.max(minY, set.y - nav.h - GAP);
+            }
+            conflictNote = '两栏均为横向且位置重合，已自动错行上下排布';
+        } else if (nav.dir !== set.dir) {
+            const horiz = nav.dir === 'horizontal' ? nav : set;
+            const vertIsNav = nav.dir === 'vertical';
+            const vert = vertIsNav ? nav : set;
+            const vertPlace = vertIsNav ? navPlace : setPlace;
+            const vBox =
+                horiz.v === 'top'
+                    ? { minX, maxX, minY: Math.min(maxY - 80, horiz.y + horiz.h + GAP), maxY }
+                    : { minX, maxX, minY, maxY: Math.max(minY + 80, horiz.y - GAP) };
+            const maxVertH = Math.max(80, vBox.maxY - vBox.minY);
+            const nextH = Math.min(vert.natH, maxVertH);
+            let nextY = vBox.minY;
+            if (vertPlace.v === 'bottom') nextY = vBox.maxY - nextH;
+            else if (vertPlace.v === 'middle') nextY = Math.round(vBox.minY + (maxVertH - nextH) / 2);
+            vert.y = clamp(nextY, vBox.minY, Math.max(vBox.minY, vBox.maxY - nextH));
+            vert.h = nextH;
+            vert.maxH = maxVertH;
+            conflictNote = '横向栏与纵向栏区域交叉，已自动收缩纵向安全区防重叠';
+        } else {
+            // 两栏均为纵向且同侧：优先上下分段，高度紧张时并列错开
+            const minSetKeepH = Math.min(set.natH, 160);
+            if (availH >= nav.natH + GAP + minSetKeepH) {
+                const navFirst = verticalRank(nav.v) <= verticalRank(set.v);
+                if (navFirst) {
+                    const topNavH = Math.min(nav.natH, Math.max(110, availH - minSetKeepH - GAP));
+                    const setAvail = Math.max(100, availH - topNavH - GAP);
+                    const nextSetH = Math.min(set.natH, setAvail);
+                    nav.h = topNavH;
+                    nav.maxH = topNavH;
+                    set.h = nextSetH;
+                    set.maxH = setAvail;
+
+                    if (nav.v === 'bottom' && set.v === 'bottom') {
+                        set.y = maxY - nextSetH;
+                        nav.y = Math.max(minY, set.y - topNavH - GAP);
+                    } else if (nav.v === 'middle' && set.v === 'middle') {
+                        const groupH = topNavH + GAP + nextSetH;
+                        const groupY = clamp(Math.round(minY + (availH - groupH) / 2), minY, maxY - groupH);
+                        nav.y = groupY;
+                        set.y = groupY + topNavH + GAP;
+                    } else if (nav.v === 'middle' && set.v === 'bottom') {
+                        set.y = maxY - nextSetH;
+                        const idealMid = Math.round(minY + (availH - topNavH) / 2);
+                        nav.y = clamp(idealMid, minY, Math.max(minY, set.y - topNavH - GAP));
+                    } else {
+                        nav.y = minY;
+                        if (set.v === 'bottom') {
+                            set.y = maxY - nextSetH;
+                        } else {
+                            const idealMid = Math.round(minY + (availH - nextSetH) / 2);
+                            set.y = clamp(idealMid, Math.min(maxY - nextSetH, minY + topNavH + GAP), maxY - nextSetH);
+                        }
+                    }
+                } else {
+                    const topSetH = Math.min(set.natH, Math.max(120, availH - nav.natH - GAP));
+                    const navAvail = Math.max(100, availH - topSetH - GAP);
+                    const nextNavH = Math.min(nav.natH, navAvail);
+                    set.h = topSetH;
+                    set.maxH = topSetH;
+                    set.y = minY;
+                    nav.h = nextNavH;
+                    nav.maxH = navAvail;
+                    if (nav.v === 'bottom') {
+                        nav.y = maxY - nextNavH;
+                    } else {
+                        const idealMid = Math.round(minY + (availH - nextNavH) / 2);
+                        nav.y = clamp(idealMid, Math.min(maxY - nextNavH, minY + topSetH + GAP), maxY - nextNavH);
+                    }
+                }
+                conflictNote = '两栏同在单侧纵向排布，已自动上下分段防重叠';
+            } else {
+                const sameLeft = nav.hAlign === 'left';
+                const outerX = sameLeft ? nav.x - set.w - GAP : nav.x + nav.w + GAP;
+                if (outerX >= minX && outerX + set.w <= maxX) {
+                    set.x = outerX;
+                } else {
+                    set.x = sameLeft
+                        ? Math.min(maxX - set.w, nav.x + nav.w + GAP)
+                        : Math.max(minX, nav.x - set.w - GAP);
+                }
+                conflictNote = '窗口高度有限且两栏同侧纵向，已自动并列错开';
+            }
+        }
+    }
+
+    return {
+        viewport: { width: vw, height: vh, topInset, bottomInset, sheldLeft, sheldRight, formTop },
+        safeArea: { minX, maxX, minY, maxY },
         nav,
         set,
         adjusted,

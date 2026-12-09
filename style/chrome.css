@@ -9,8 +9,18 @@ body.st-modern {
     --topBarBlockSize: 0px;
 }
 
-body.st-modern #top-bar {
+body.st-modern #top-bar:not([data-btu-sampling]) {
     display: none !important;
+}
+
+body.st-modern #top-bar[data-btu-sampling] {
+    position: fixed !important;
+    top: -9999px !important;
+    left: -9999px !important;
+    width: 320px;
+    height: 42px;
+    pointer-events: none !important;
+    z-index: -1 !important;
 }
 
 /* ==================================================================
@@ -29,12 +39,33 @@ body.st-modern #st-rail {
     align-items: center;
     padding: 10px 0 12px;
     background: var(--sh-bg-rail);
-    border-right: 1px solid var(--sh-line);
-    color: var(--sh-fg);
+    border-right: 1px solid var(--st-theme-rail-border, var(--sh-line));
+    color: var(--st-theme-rail-fg, var(--sh-fg));
     font-family: var(--st-font);
     text-shadow: none;
     box-sizing: border-box;
     user-select: none;
+}
+
+/* 同步社区主题顶栏涂装（由独立底层伪元素 ::before 承载，绝不给 #st-rail 本体加 backdrop-filter/filter/transform，
+ * 避免为后代第三方 position: fixed 原生抽屉创建局部包含块） */
+body.st-modern:not(.st-chrome-lock-visual):not([data-sh-skin='light']):not([data-sh-skin='paper']):not([data-sh-skin='dusk']) #st-rail.has-theme-surface {
+    background: transparent;
+}
+
+body.st-modern:not(.st-chrome-lock-visual):not([data-sh-skin='light']):not([data-sh-skin='paper']):not([data-sh-skin='dusk']) #st-rail.has-theme-surface::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-color: var(--st-theme-rail-bg, var(--sh-bg-rail));
+    background-image: var(--st-theme-rail-bg-image, none);
+    background-size: var(--st-theme-rail-bg-size, cover);
+    background-position: var(--st-theme-rail-bg-pos, center);
+    background-repeat: var(--st-theme-rail-bg-repeat, no-repeat);
+    backdrop-filter: var(--st-theme-rail-blur, none);
+    -webkit-backdrop-filter: var(--st-theme-rail-blur, none);
 }
 
 body.st-modern.st-shelf-open #st-rail {
@@ -55,7 +86,7 @@ body.st-modern #st-rail .st-rail-sep {
     width: 30px;
     height: 1px;
     margin: 8px 0;
-    background: var(--sh-line);
+    background: var(--st-theme-rail-line, var(--sh-line));
 }
 
 body.st-modern #st-rail .st-rail-drawers {
@@ -80,7 +111,7 @@ body.st-modern #st-rail .st-rail-tail {
     width: 100%;
     padding-top: 8px;
     margin-top: 6px;
-    border-top: 1px solid var(--sh-line);
+    border-top: 1px solid var(--st-theme-rail-line, var(--sh-line));
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -99,7 +130,7 @@ body.st-modern #st-rail .st-rail-item {
     border: 0;
     border-radius: var(--st-r-md);
     background: transparent;
-    color: var(--sh-fg2);
+    color: var(--st-theme-rail-fg2, var(--sh-fg2));
     font-family: inherit;
     cursor: pointer;
     transition: background-color 120ms ease, color 120ms ease;
@@ -118,13 +149,13 @@ body.st-modern #st-rail .st-rail-text {
 }
 
 body.st-modern #st-rail .st-rail-item:hover {
-    background: var(--sh-hover);
-    color: var(--sh-fg);
+    background: var(--st-theme-rail-hover, var(--sh-hover));
+    color: var(--st-theme-rail-fg, var(--sh-fg));
 }
 
 body.st-modern #st-rail .st-rail-item.is-active {
-    background: var(--sh-bg-main);
-    color: var(--sh-accent-fg);
+    background: var(--st-theme-rail-active-bg, var(--sh-bg-main));
+    color: var(--st-theme-rail-active-fg, var(--sh-accent-fg));
 }
 
 body.st-modern #st-rail .st-rail-item.is-active::before {
@@ -139,11 +170,11 @@ body.st-modern #st-rail .st-rail-item.is-active::before {
 }
 
 /* ------------------------------------------------------------------
- * 社区自定义 CSS 顶边栏硬隔离层（5-ID 特异性 + !important）
- *   - 屏蔽「底部栏」类主题把 #top-settings-holder 拽到底部 / 注入磨砂 ::before
- *   - 屏蔽「泉此方」类主题用 --topBarBlockSize(0px) 压塌 .drawer 及鼠标离开全透明
- *   - 屏蔽「仿ds」类主题锁死高度/底边线、隐藏中间图标、替换左右 SVG 与 ::before/::after 标题
- *   - 保持结构、间距、对齐 100% 由插件锁定，配色由 applyThemePalette 统一注入 --sh-*
+ * 社区自定义 CSS 顶边栏分层隔离（5-ID 几何硬锁 + 图标涂装放行 + 运行时自愈兜底）
+ *   1. 几何组（始终 !important 锁定）：防止底部栏拽底、泉此方压塌/隐身、富士山高度 40px 压扁、P5 偏移
+ *   2. 涂装放行组：保留社区主题的自定义图标（远程图床 / SVG data URI / mask / FA 配色与动效），
+ *      仅施加 max-width / max-height 盒边界防撑破；顶栏容器底色与纹理同步至 #st-rail::before
+ *   3. 自愈兜底组（[data-btu-icon-fix]）：自动修复漏配图空图标、远程图床断图、仿 DS 透明隐身图标
  * ------------------------------------------------------------------ */
 
 body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder {
@@ -169,6 +200,17 @@ body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder {
     justify-content: flex-start !important;
     gap: 4px !important;
     overflow: visible !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    transform: none !important;
+    translate: none !important;
+    filter: none !important;
+    box-sizing: border-box !important;
+}
+
+/* 容器内层保持透明无框（真实主题顶栏涂装由 syncThemeChromeVisuals 采样并统一渲染至整条 #st-rail::before） */
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder:not([data-btu-sampling]) {
     background: transparent !important;
     background-color: transparent !important;
     background-image: none !important;
@@ -182,17 +224,10 @@ body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder {
     -webkit-mask: none !important;
     mask-image: none !important;
     -webkit-mask-image: none !important;
-    opacity: 1 !important;
-    visibility: visible !important;
-    pointer-events: auto !important;
-    transform: none !important;
-    translate: none !important;
-    filter: none !important;
-    box-sizing: border-box !important;
 }
 
-body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder::before,
-body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder::after {
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder:not([data-btu-sampling])::before,
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder:not([data-btu-sampling])::after {
     content: none !important;
     display: none !important;
 }
@@ -284,7 +319,19 @@ body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer >
     cursor: pointer !important;
 }
 
+/* 零权重默认值：当社区主题未覆盖图标字号/颜色时提供可读基线；若主题显式设色则自然生效 */
+body.st-modern :where(#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon) {
+    color: var(--st-theme-rail-fg2, var(--sh-fg2));
+    font-size: var(--st-ico-lg, 16px);
+    background-color: transparent;
+    border: 0;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+/* 图标槽位仅锁几何、居中、尺寸边界与防隐身；放行 background-image / mask / color / 伪元素涂装 */
 body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
+    --st-icon-max: 32px;
     position: relative !important;
     inset: auto !important;
     width: 42px !important;
@@ -293,76 +340,52 @@ body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer >
     height: 38px !important;
     min-height: 38px !important;
     max-height: 38px !important;
-    display: grid !important;
-    place-items: center !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     padding: 0 !important;
     margin: 0 !important;
-    border: 0 !important;
     border-radius: var(--st-r-md) !important;
-    font-size: var(--st-ico-lg, 16px) !important;
     line-height: 1 !important;
     text-align: center !important;
-    color: var(--sh-fg2) !important;
-    opacity: 0.84 !important;
+    opacity: 0.9 !important;
     visibility: visible !important;
     pointer-events: auto !important;
-    background: transparent !important;
-    background-image: none !important;
-    box-shadow: none !important;
-    text-shadow: none !important;
     transform: none !important;
     translate: none !important;
-    filter: none !important;
+    box-sizing: border-box !important;
     transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease !important;
 }
 
-body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon::before {
-    display: inline-block !important;
-    width: auto !important;
-    height: auto !important;
-    font-size: inherit !important;
-    line-height: 1 !important;
-    color: inherit !important;
-    background: transparent !important;
-    background-image: none !important;
-    mask: none !important;
-    -webkit-mask: none !important;
-    opacity: 1 !important;
-    visibility: visible !important;
-    transform: none !important;
-    filter: none !important;
-    text-shadow: none !important;
-}
-
-/* 兼容 SillyTavern（FA 6.4/6.5 经典 content，无 --fa）与 TauriTavern（FA 6.7+ --fa），
- * 仅对常被仿 DS 等主题用 content:"" + SVG mask 劫持的左右两枚图标显式兜底还原字形 */
-body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > #leftNavDrawerIcon.fa-sliders::before {
-    content: var(--fa, '\f1de') !important;
-}
-
-body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > #rightNavDrawerIcon.fa-address-card::before {
-    content: var(--fa, '\f2bb') !important;
-}
-
+/* 放行 ::before / ::after 的 content、background、mask、width、height、transform、filter，仅约束不溢出槽位与不偏移 */
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon::before,
 body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon::after {
-    content: none !important;
-    display: none !important;
+    position: static !important;
+    inset: auto !important;
+    max-width: var(--st-icon-max, 32px) !important;
+    max-height: var(--st-icon-max, 32px) !important;
+    margin: 0 !important;
+    flex: 0 0 auto !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    box-sizing: border-box !important;
 }
 
 body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.redOverlayGlow {
-    color: var(--sh-danger) !important;
     opacity: 1 !important;
 }
 
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.redOverlayGlow:not([data-btu-icon-kind='graphic']) {
+    color: var(--sh-danger) !important;
+}
+
 body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover {
-    background: var(--sh-hover) !important;
-    color: var(--sh-fg) !important;
+    background-color: var(--st-theme-rail-hover, var(--sh-hover)) !important;
     opacity: 1 !important;
 }
 
 body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
-    background: var(--sh-bg-main) !important;
-    color: var(--sh-accent-fg) !important;
+    background-color: var(--st-theme-rail-active-bg, var(--sh-bg-main)) !important;
     opacity: 1 !important;
 }
 
@@ -501,8 +524,15 @@ body.st-modern #st-rail-menu .st-rm-empty {
         justify-content: space-around;
         padding: 0 8px;
         border-right: 0;
-        border-top: 1px solid var(--sh-line-strong);
+        border-top: 1px solid var(--st-theme-rail-border, var(--sh-line-strong));
         box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.14);
+    }
+
+    body.st-modern:not(.st-chrome-lock-visual):not([data-sh-skin='light']):not([data-sh-skin='paper']):not([data-sh-skin='dusk']) #st-rail.has-theme-surface::before {
+        background-image: var(--st-theme-rail-mob-bg-image, var(--st-theme-rail-bg-image, none));
+        background-size: var(--st-theme-rail-mob-bg-size, var(--st-theme-rail-bg-size, cover));
+        background-position: var(--st-theme-rail-mob-bg-pos, var(--st-theme-rail-bg-pos, center));
+        background-repeat: var(--st-theme-rail-mob-bg-repeat, var(--st-theme-rail-bg-repeat, no-repeat));
     }
 
     body.st-modern #st-rail .st-rail-head,
@@ -651,12 +681,16 @@ body.st-modern #st-rail-menu .st-rm-empty {
     }
 
     body.st-modern #st-rail#st-rail#st-rail#st-rail.is-mob-hub-open:not([data-mob-hub-layout='list']) #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
+        --st-icon-max: 26px;
         width: 34px !important;
         min-width: 34px !important;
         max-width: 34px !important;
         height: 30px !important;
         min-height: 30px !important;
         max-height: 30px !important;
+    }
+
+    body.st-modern #st-rail#st-rail#st-rail#st-rail.is-mob-hub-open:not([data-mob-hub-layout='list']) #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-kind='glyph'] {
         font-size: var(--st-ico-lg, 16px) !important;
     }
 
@@ -696,14 +730,19 @@ body.st-modern #st-rail-menu .st-rm-empty {
     }
 
     body.st-modern #st-rail#st-rail#st-rail#st-rail.is-mob-hub-open[data-mob-hub-layout='list'] #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
+        --st-icon-max: 20px;
         width: 24px !important;
         min-width: 24px !important;
         max-width: 24px !important;
         height: 24px !important;
         min-height: 24px !important;
         max-height: 24px !important;
-        font-size: var(--st-ico-md, 14px) !important;
         flex: 0 0 auto !important;
+    }
+
+    body.st-modern #st-rail#st-rail#st-rail#st-rail.is-mob-hub-open[data-mob-hub-layout='list'] #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-kind='glyph'],
+    body.st-modern #st-rail#st-rail#st-rail#st-rail.is-mob-hub-open[data-mob-hub-layout='list'] #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-kind='glyph']::before {
+        font-size: var(--st-ico-md, 14px) !important;
     }
 
     body.st-modern #st-rail#st-rail#st-rail#st-rail.is-mob-hub-open[data-mob-hub-layout='list'] #top-settings-holder > .drawer > .drawer-toggle::after {
@@ -759,8 +798,10 @@ body.st-modern #st-rail-menu .st-rm-empty {
 
 body.st-modern #st-read-left {
     position: fixed;
-    top: 12px;
-    left: var(--st-read-left-x, 12px);
+    top: var(--st-rl-top, 12px);
+    bottom: var(--st-rl-bottom, auto);
+    left: var(--st-rl-left, var(--st-read-left-x, 12px));
+    right: var(--st-rl-right, auto);
     z-index: 3006;
     display: flex;
     align-items: flex-start;
@@ -777,33 +818,61 @@ body.st-modern.st-shelf-open #st-read-hint {
 }
 
 body.st-modern #st-read-left .st-rl-panel {
-    width: 54px;
+    position: relative;
+    width: 46px;
+    max-height: var(--st-rl-max-h, calc(100dvh - 28px));
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    background: var(--rd-surface);
-    border: 1px solid var(--rd-border);
+    background: transparent;
+    border: 1px solid var(--st-theme-rr-border, var(--rd-border));
     border-radius: var(--st-r-md);
-    overflow: hidden;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none;
     box-sizing: border-box;
-    box-shadow: var(--rd-shadow);
-    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+    box-shadow: var(--st-theme-rr-shadow, var(--rd-shadow));
+    transition: opacity 200ms ease;
+}
+
+body.st-modern #st-read-left .st-rl-panel::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+}
+
+/* 与右侧设置栏 .st-rr-panel::before 共用同一套社区主题涂装底板与明暗对比度令牌 */
+body.st-modern #st-read-left .st-rl-panel::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+    background-color: var(--st-theme-rr-bg, var(--rd-surface));
+    background-image: var(--st-theme-rr-bg-image, none);
+    background-size: var(--st-theme-rr-bg-size, cover);
+    background-position: var(--st-theme-rr-bg-pos, center);
+    background-repeat: var(--st-theme-rr-bg-repeat, no-repeat);
+    backdrop-filter: var(--st-theme-rr-blur, none);
+    -webkit-backdrop-filter: var(--st-theme-rr-blur, none);
 }
 
 body.st-modern #st-read-left .st-rl-btn {
     width: 100%;
-    padding: 9px 4px 8px;
+    padding: 8px 2px 7px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 3px;
     border: 0;
-    border-bottom: 1px solid var(--rd-border);
+    border-bottom: 1px solid var(--st-theme-rr-line, var(--rd-border));
     background: transparent;
-    color: var(--rd-fg-muted);
+    color: var(--st-theme-rr-fg, var(--rd-fg-muted));
     font-family: inherit;
     cursor: pointer;
+    box-sizing: border-box;
     transition: background-color 120ms ease, color 120ms ease;
 }
 
@@ -817,14 +886,52 @@ body.st-modern #st-read-left .st-rl-btn i {
 }
 
 body.st-modern #st-read-left .st-rl-btn span {
-    font-size: var(--st-fs-sm, 11.5px);
-    line-height: 1.1;
+    font-size: 11px;
+    line-height: 1.15;
     font-weight: 500;
+    white-space: nowrap;
 }
 
 body.st-modern #st-read-left .st-rl-btn:hover {
-    background: var(--rd-hover);
-    color: var(--rd-fg);
+    background: var(--st-theme-rr-hover, var(--rd-hover));
+    color: var(--st-theme-rr-fg-strong, var(--rd-fg));
+}
+
+body.st-modern #st-read-left[data-dir='horizontal'] .st-rl-panel {
+    width: auto;
+    height: 46px;
+    max-width: var(--st-rl-max-w, calc(100vw - 24px));
+    max-height: none;
+    flex-direction: row;
+    align-items: stretch;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+}
+
+body.st-modern #st-read-left[data-dir='horizontal'] .st-rl-panel::before {
+    background-image: var(--st-theme-rr-horiz-bg-image, var(--st-theme-rr-bg-image, none));
+    background-size: var(--st-theme-rr-horiz-bg-size, var(--st-theme-rr-bg-size, cover));
+    background-position: var(--st-theme-rr-horiz-bg-pos, var(--st-theme-rr-bg-pos, center));
+    background-repeat: var(--st-theme-rr-horiz-bg-repeat, var(--st-theme-rr-bg-repeat, no-repeat));
+}
+
+body.st-modern #st-read-left[data-dir='horizontal'] .st-rl-btn {
+    flex: 0 0 auto;
+    width: 46px;
+    min-width: 46px;
+    padding: 5px 2px;
+    border-bottom: 0;
+    border-right: 1px solid var(--st-theme-rr-line, var(--rd-border));
+}
+
+body.st-modern #st-read-left[data-dir='horizontal'] .st-rl-btn:last-child,
+body.st-modern:not(.st-read-edge-mode) #st-read-left[data-dir='horizontal'] .st-rl-btn:nth-last-child(2) {
+    border-right: 0;
+}
+
+body.st-modern:not(.st-read-edge-mode) #st-read-left:not([data-dir='horizontal']) .st-rl-btn:nth-last-child(2) {
+    border-bottom: 0;
 }
 
 /* 桌面宽屏不显示折叠按钮与贴边耳标 */
@@ -836,8 +943,11 @@ body.st-modern .st-edge-tab {
 
 body.st-modern #st-read-right {
     position: fixed;
-    bottom: 14px;
-    left: var(--st-read-right-x, calc(100vw - 56px));
+    top: var(--st-rr-top, auto);
+    bottom: var(--st-rr-bottom, 14px);
+    left: var(--st-rr-left, var(--st-read-right-x, calc(100vw - 58px)));
+    right: var(--st-rr-right, auto);
+    max-width: var(--st-rr-max-w, calc(100vw - 24px));
     z-index: 3006;
     display: flex;
     align-items: flex-end;
@@ -848,20 +958,48 @@ body.st-modern #st-read-right {
 }
 
 body.st-modern #st-read-right .st-rr-panel {
-    width: 42px;
+    position: relative;
+    width: 46px;
+    max-height: var(--st-rr-max-h, calc(100dvh - 28px));
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+    align-items: stretch;
+    gap: 0;
+    background: transparent;
+    border: 1px solid var(--st-theme-rr-border, var(--rd-border));
+    border-radius: var(--st-r-md);
+    box-shadow: var(--st-theme-rr-shadow, var(--rd-shadow));
+    box-sizing: border-box;
+    transition: opacity 200ms ease;
+}
+
+/* 与左侧详情栏 .st-rl-panel 同款一体圆角卡片底板；由 ::before 承载底色/主题渐变/贴图/磨砂，
+ * 绝不给 .st-rr-panel 本体加 backdrop-filter/filter/transform/contain，避免裁切第三方固定定位抽屉 */
+body.st-modern #st-read-right .st-rr-panel::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+    background-color: var(--st-theme-rr-bg, var(--rd-surface));
+    background-image: var(--st-theme-rr-bg-image, none);
+    background-size: var(--st-theme-rr-bg-size, cover);
+    background-position: var(--st-theme-rr-bg-pos, center);
+    background-repeat: var(--st-theme-rr-bg-repeat, no-repeat);
+    backdrop-filter: var(--st-theme-rr-blur, none);
+    -webkit-backdrop-filter: var(--st-theme-rr-blur, none);
 }
 
 body.st-modern #st-read-right .st-rr-drawers {
+    flex: 1 1 auto;
     width: 100%;
-    max-height: calc(100dvh - 120px);
+    min-height: 0;
+    max-height: none;
     display: flex;
     flex-direction: column;
-    align-items: center;
+    align-items: stretch;
     overflow-y: auto;
     overflow-x: visible;
     scrollbar-width: none;
@@ -872,14 +1010,12 @@ body.st-modern #st-read-right .st-rr-drawers::-webkit-scrollbar {
     height: 0;
 }
 
+/* 分隔线已由各 .drawer 格子底边线统一承担，隐藏独立分割条避免双线 */
 body.st-modern #st-read-right .st-rr-sep {
-    flex: 0 0 auto;
-    width: 22px;
-    height: 1px;
-    background: var(--rd-border);
+    display: none;
 }
 
-/* 阅读页右侧 #top-settings-holder 同样 5-ID 硬隔离，免疫社区顶栏/底栏/隐藏规则 */
+/* 阅读页右侧 #top-settings-holder 同样采用「几何硬锁 + 图标涂装放行 + 自愈兜底」分层隔离 */
 body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder {
     position: static !important;
     inset: auto !important;
@@ -899,10 +1035,20 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
     display: flex !important;
     flex-direction: column !important;
     flex-wrap: nowrap !important;
-    align-items: center !important;
+    align-items: stretch !important;
     justify-content: flex-start !important;
-    gap: 6px !important;
+    gap: 0 !important;
     overflow: visible !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    transform: none !important;
+    translate: none !important;
+    filter: none !important;
+    box-sizing: border-box !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder:not([data-btu-sampling]) {
     background: transparent !important;
     background-color: transparent !important;
     background-image: none !important;
@@ -916,17 +1062,10 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
     -webkit-mask: none !important;
     mask-image: none !important;
     -webkit-mask-image: none !important;
-    opacity: 1 !important;
-    visibility: visible !important;
-    pointer-events: auto !important;
-    transform: none !important;
-    translate: none !important;
-    filter: none !important;
-    box-sizing: border-box !important;
 }
 
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder::before,
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder::after {
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder:not([data-btu-sampling])::before,
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder:not([data-btu-sampling])::after {
     content: none !important;
     display: none !important;
 }
@@ -944,10 +1083,11 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
     padding: 0 !important;
     display: flex !important;
     flex-flow: column nowrap !important;
-    align-items: center !important;
+    align-items: stretch !important;
     justify-content: center !important;
     background: transparent !important;
     border: 0 !important;
+    border-bottom: 1px solid var(--st-theme-rr-line, var(--rd-border)) !important;
     box-shadow: none !important;
     opacity: 1 !important;
     visibility: visible !important;
@@ -955,6 +1095,7 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
     transform: none !important;
     translate: none !important;
     filter: none !important;
+    box-sizing: border-box !important;
 }
 
 body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-content.closedDrawer {
@@ -995,10 +1136,10 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
-    width: 36px !important;
-    height: 36px !important;
-    min-height: 36px !important;
-    max-height: 36px !important;
+    width: 100% !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 38px !important;
     margin: 0 !important;
     padding: 0 !important;
     background: transparent !important;
@@ -1013,40 +1154,213 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
     cursor: pointer !important;
 }
 
+/* 零权重默认值：当社区主题未覆盖阅读页按钮图标色/字号时提供清晰基线 */
+body.st-modern :where(#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon) {
+    color: var(--st-theme-rr-fg, var(--rd-fg-muted));
+    font-size: var(--st-ico-md, 14px);
+    text-shadow: none;
+}
+
 body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon,
 body.st-modern #st-read-right .st-rr-btn {
+    --st-icon-max: 24px;
     position: relative !important;
     inset: auto !important;
-    width: 36px !important;
-    min-width: 36px !important;
-    max-width: 36px !important;
-    height: 36px !important;
-    min-height: 36px !important;
-    max-height: 36px !important;
-    display: grid !important;
-    place-items: center !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 38px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     padding: 0 !important;
     margin: 0 !important;
-    border: 1px solid var(--rd-border) !important;
-    border-radius: var(--st-r-pill) !important;
-    background: var(--rd-surface) !important;
-    background-image: none !important;
-    color: var(--rd-fg-muted) !important;
-    font-size: var(--st-ico-md, 14px) !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background-color: transparent !important;
     line-height: 1 !important;
     cursor: pointer !important;
-    box-shadow: var(--rd-shadow) !important;
-    text-shadow: none !important;
-    opacity: 0.88 !important;
+    box-shadow: none !important;
+    opacity: 0.92 !important;
     visibility: visible !important;
     pointer-events: auto !important;
     transform: none !important;
     translate: none !important;
-    filter: none !important;
-    transition: opacity 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease !important;
+    box-sizing: border-box !important;
+    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease !important;
 }
 
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon::before {
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer:first-child > .drawer-toggle > .drawer-icon {
+    border-radius: calc(var(--st-r-md) - 1px) calc(var(--st-r-md) - 1px) 0 0 !important;
+}
+
+body.st-modern #st-read-right .st-rr-btn {
+    flex: 0 0 auto;
+    border-radius: 0 0 calc(var(--st-r-md) - 1px) calc(var(--st-r-md) - 1px) !important;
+    color: var(--st-theme-rr-fg, var(--rd-fg-muted)) !important;
+    font-size: var(--st-ico-md, 14px) !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon::before,
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon::after {
+    position: static !important;
+    inset: auto !important;
+    max-width: var(--st-icon-max, 24px) !important;
+    max-height: var(--st-icon-max, 24px) !important;
+    margin: 0 !important;
+    flex: 0 0 auto !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    box-sizing: border-box !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-kind='glyph'],
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-kind='glyph']::before {
+    font-size: min(var(--st-ico-md, 14px), 16px) !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.redOverlayGlow {
+    opacity: 1 !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.redOverlayGlow:not([data-btu-icon-kind='graphic']) {
+    color: var(--sh-danger) !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover,
+body.st-modern #st-read-right .st-rr-btn:hover {
+    opacity: 1 !important;
+    background-color: var(--st-theme-rr-hover, var(--rd-hover)) !important;
+}
+
+body.st-modern #st-read-right .st-rr-btn:hover {
+    color: var(--st-theme-rr-fg-strong, var(--rd-fg)) !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon,
+body.st-modern #st-read-right .st-rr-btn.is-active {
+    opacity: 1 !important;
+    background-color: var(--st-theme-rr-active-bg, var(--rd-accent-bg)) !important;
+}
+
+body.st-modern #st-read-right .st-rr-btn.is-active {
+    color: var(--st-theme-rr-active-fg, var(--rd-accent)) !important;
+}
+
+/* 桌面端与手机/窄屏共用的阅读页设置栏横向排布（#st-read-right[data-dir='horizontal']） */
+body.st-modern #st-read-right[data-dir='horizontal'] {
+    align-items: center;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-panel {
+    width: auto;
+    max-width: var(--st-rr-max-w, calc(100vw - 24px));
+    height: 46px;
+    max-height: none;
+    padding: 0;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0;
+    border-radius: var(--st-r-md);
+    border: 1px solid var(--st-theme-rr-border, var(--rd-border));
+    box-shadow: var(--st-theme-rr-shadow, var(--rd-shadow));
+    box-sizing: border-box;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-panel::before {
+    background-image: var(--st-theme-rr-horiz-bg-image, var(--st-theme-rr-bg-image, none));
+    background-size: var(--st-theme-rr-horiz-bg-size, var(--st-theme-rr-bg-size, cover));
+    background-position: var(--st-theme-rr-horiz-bg-pos, var(--st-theme-rr-bg-pos, center));
+    background-repeat: var(--st-theme-rr-horiz-bg-repeat, var(--st-theme-rr-bg-repeat, no-repeat));
+}
+
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-drawers {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    flex-direction: row;
+    align-items: stretch;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder {
+    width: max-content !important;
+    max-width: none !important;
+    height: 100% !important;
+    flex-direction: row !important;
+    align-items: stretch !important;
+    gap: 0 !important;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer {
+    width: 38px !important;
+    flex-flow: row nowrap !important;
+    border-bottom: 0 !important;
+    border-right: 1px solid var(--st-theme-rr-line, var(--rd-border)) !important;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle {
+    width: 38px !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    max-height: none !important;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon,
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-btn {
+    --st-icon-max: 22px;
+    width: 38px !important;
+    min-width: 38px !important;
+    max-width: 38px !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    border-radius: 0 !important;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer:first-child > .drawer-toggle > .drawer-icon {
+    border-radius: calc(var(--st-r-md) - 1px) 0 0 calc(var(--st-r-md) - 1px) !important;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-btn {
+    border-radius: 0 calc(var(--st-r-md) - 1px) calc(var(--st-r-md) - 1px) 0 !important;
+    font-size: var(--st-ico-md, 14px) !important;
+}
+
+/* ------------------------------------------------------------------
+ * 运行时通用图标自愈层（[data-btu-icon-fix]）& 视觉锁定回退层（.st-chrome-lock-visual / 内置皮肤）
+ *   - restore-glyph：空 content 无图 / 远程图床加载失败 / 视觉锁定模式 → 还原精确 FA 字形（双端通用，含第三方插件）
+ *   - restore-color：仿 DS 等把中间 FA 图标涂成 transparent 或 font-size:0 → 恢复可读颜色与字号
+ *   - data-btu-icon-size='fix'：主题给了背景图但伪元素宽高塌成 0 → 补回安全图标尺寸
+ *   - data-btu-icon-mask-bg='fix'：主题给了 mask-image 但底色透明 → 补回前景色
+ * ------------------------------------------------------------------ */
+
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-glyph'] {
+    color: var(--st-theme-rail-fg2, var(--sh-fg2)) !important;
+    font-size: var(--st-ico-lg, 16px) !important;
+    background-image: none !important;
+    mask: none !important;
+    -webkit-mask: none !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-glyph'] {
+    color: var(--st-theme-rr-fg, var(--rd-fg-muted)) !important;
+    font-size: var(--st-ico-md, 14px) !important;
+    background-image: none !important;
+    mask: none !important;
+    -webkit-mask: none !important;
+}
+
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-glyph']::before,
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-glyph']::before {
+    content: var(--btu-fallback-glyph, '\f12e') !important;
     display: inline-block !important;
     width: auto !important;
     height: auto !important;
@@ -1057,44 +1371,156 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
     background-image: none !important;
     mask: none !important;
     -webkit-mask: none !important;
-    opacity: 1 !important;
-    visibility: visible !important;
     transform: none !important;
     filter: none !important;
+    animation: none !important;
     text-shadow: none !important;
 }
 
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > #leftNavDrawerIcon.fa-sliders::before {
-    content: var(--fa, '\f1de') !important;
-}
-
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > #rightNavDrawerIcon.fa-address-card::before {
-    content: var(--fa, '\f2bb') !important;
-}
-
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon::after {
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-glyph']::after,
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-glyph']::after {
     content: none !important;
     display: none !important;
 }
 
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.redOverlayGlow {
-    color: var(--sh-danger) !important;
-    opacity: 1 !important;
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-glyph']:hover {
+    color: var(--st-theme-rail-fg, var(--sh-fg)) !important;
 }
 
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover,
-body.st-modern #st-read-right .st-rr-btn:hover {
-    opacity: 1 !important;
-    background: var(--rd-hover) !important;
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-glyph'].openIcon {
+    color: var(--st-theme-rail-active-fg, var(--sh-accent-fg)) !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-glyph']:hover {
     color: var(--rd-fg) !important;
-    transform: translateY(-1px) !important;
 }
 
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon,
-body.st-modern #st-read-right .st-rr-btn.is-active {
-    opacity: 1 !important;
-    background: var(--rd-accent-bg) !important;
-    border-color: var(--rd-accent-border) !important;
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-glyph'].openIcon {
+    color: var(--rd-accent) !important;
+}
+
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-color'] {
+    color: var(--st-theme-rail-fg2, var(--sh-fg2)) !important;
+    font-size: var(--st-ico-lg, 16px) !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-color'] {
+    color: var(--st-theme-rr-fg, var(--rd-fg-muted)) !important;
+    font-size: var(--st-ico-md, 14px) !important;
+}
+
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-color']::before,
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-color']::before {
+    color: inherit !important;
+    font-size: inherit !important;
+    line-height: 1 !important;
+}
+
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-color']:hover {
+    color: var(--st-theme-rail-fg, var(--sh-fg)) !important;
+}
+
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-color'].openIcon {
+    color: var(--st-theme-rail-active-fg, var(--sh-accent-fg)) !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-color']:hover {
+    color: var(--rd-fg) !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-fix='restore-color'].openIcon {
+    color: var(--rd-accent) !important;
+}
+
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-size='fix']::before,
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-size='fix']::before {
+    display: inline-block !important;
+    width: min(22px, var(--st-icon-max, 24px)) !important;
+    height: min(22px, var(--st-icon-max, 24px)) !important;
+    background-size: contain !important;
+    background-repeat: no-repeat !important;
+    background-position: center !important;
+}
+
+body.st-modern #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-mask-bg='fix']::before,
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon[data-btu-icon-mask-bg='fix']::before {
+    background-color: currentColor !important;
+}
+
+/* 视觉锁定回退模式（关闭「同步社区主题边栏样式」或启用内置皮肤时，退回纯插件原生统一图标与底板） */
+body.st-modern.st-chrome-lock-visual #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon,
+body.st-modern:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
+    color: var(--sh-fg2) !important;
+    font-size: var(--st-ico-lg, 16px) !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    filter: none !important;
+}
+
+body.st-modern.st-chrome-lock-visual #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover,
+body.st-modern:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover {
+    background-color: var(--sh-hover) !important;
+    color: var(--sh-fg) !important;
+}
+
+body.st-modern.st-chrome-lock-visual #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon,
+body.st-modern:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
+    background-color: var(--sh-bg-main) !important;
+    color: var(--sh-accent-fg) !important;
+}
+
+body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-panel,
+body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-left .st-rl-panel,
+body.st-modern.st-chrome-lock-visual #st-read-right .st-rr-panel,
+body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right .st-rr-panel {
+    border-color: var(--rd-border);
+    box-shadow: var(--rd-shadow);
+}
+
+body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-panel::before,
+body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-left .st-rl-panel::before,
+body.st-modern.st-chrome-lock-visual #st-read-right .st-rr-panel::before,
+body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right .st-rr-panel::before {
+    background-color: var(--rd-surface);
+    background-image: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-btn,
+body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-left .st-rl-btn {
+    color: var(--rd-fg-muted);
+    border-color: var(--rd-border);
+}
+
+body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-btn:hover,
+body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-left .st-rl-btn:hover {
+    background: var(--rd-hover);
+    color: var(--rd-fg);
+}
+
+body.st-modern.st-chrome-lock-visual #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon,
+body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
+    color: var(--rd-fg-muted) !important;
+    font-size: var(--st-ico-md, 14px) !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    border: 0 !important;
+    filter: none !important;
+}
+
+body.st-modern.st-chrome-lock-visual #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover,
+body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover {
+    background-color: var(--rd-hover) !important;
+    color: var(--rd-fg) !important;
+}
+
+body.st-modern.st-chrome-lock-visual #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon,
+body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
+    background-color: var(--rd-accent-bg) !important;
     color: var(--rd-accent) !important;
 }
 
@@ -1115,149 +1541,42 @@ body.st-modern.st-mob-fullscreen.st-read-edge-mode {
 }
 
 body.st-modern.st-read-edge-mode #st-read-left {
-    left: var(--st-mob-rl-left, 8px);
-    right: var(--st-mob-rl-right, auto);
-    top: var(--st-mob-rl-top, 14px);
-    bottom: var(--st-mob-rl-bottom, auto);
+    left: var(--st-rl-left, 8px);
+    right: var(--st-rl-right, auto);
+    top: var(--st-rl-top, 14px);
+    bottom: var(--st-rl-bottom, auto);
     scroll-margin-top: var(--st-read-safe-top);
     scroll-margin-bottom: var(--st-read-safe-bottom);
     z-index: 3008;
 }
 
 body.st-modern.st-read-edge-mode #st-read-right {
-    left: var(--st-mob-rr-left, auto) !important;
-    right: var(--st-mob-rr-right, 8px) !important;
-    top: var(--st-mob-rr-top, auto) !important;
-    bottom: var(--st-mob-rr-bottom, 72px) !important;
-    max-width: var(--st-mob-rr-max-w, calc(100vw - 16px));
+    left: var(--st-rr-left, auto) !important;
+    right: var(--st-rr-right, 8px) !important;
+    top: var(--st-rr-top, auto) !important;
+    bottom: var(--st-rr-bottom, 72px) !important;
+    max-width: var(--st-rr-max-w, calc(100vw - 16px));
     z-index: 3008;
     transition: opacity 180ms ease;
 }
 
 body.st-modern.st-read-edge-mode #st-read-left .st-rl-panel {
-    width: 50px;
-    max-height: var(--st-mob-rl-max-h, calc(100dvh - 100px));
-    overflow-y: auto;
-    overflow-x: hidden;
-    scrollbar-width: none;
+    width: 46px;
+    max-height: var(--st-rl-max-h, calc(100dvh - 100px));
 }
 
 body.st-modern.st-read-edge-mode #st-read-left:not([data-dir='horizontal']) .st-rl-btn {
-    padding: 7px 3px 6px;
-}
-
-body.st-modern.st-read-edge-mode #st-read-left .st-rl-panel::-webkit-scrollbar {
-    width: 0;
-    height: 0;
-}
-
-body.st-modern.st-read-edge-mode #st-read-left[data-dir='horizontal'] .st-rl-panel {
-    width: auto;
-    max-width: var(--st-mob-rl-max-w, calc(100vw - 16px));
-    max-height: none;
-    flex-direction: row;
-    align-items: stretch;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-}
-
-body.st-modern.st-read-edge-mode #st-read-left[data-dir='horizontal'] .st-rl-btn {
-    flex: 0 0 auto;
-    width: 48px;
-    min-width: 48px;
-    padding: 6px 4px;
-    border-bottom: 0;
-    border-right: 1px solid var(--rd-border);
-}
-
-body.st-modern.st-read-edge-mode #st-read-left[data-dir='horizontal'] .st-rl-btn:last-child {
-    border-right: 0;
+    padding: 7px 2px 6px;
 }
 
 body.st-modern.st-read-edge-mode #st-read-left .st-rl-collapse {
     display: flex;
-    color: var(--rd-accent);
+    color: var(--st-theme-rr-active-fg, var(--rd-accent));
 }
 
 body.st-modern.st-read-edge-mode #st-read-right:not([data-dir='horizontal']) .st-rr-panel {
-    max-height: var(--st-mob-rr-max-h, calc(100dvh - 100px));
-}
-
-body.st-modern.st-read-edge-mode #st-read-right:not([data-dir='horizontal']) .st-rr-drawers {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none;
-}
-
-body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal'] {
-    align-items: center;
-}
-
-body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal'] .st-rr-panel {
-    width: auto;
-    max-width: var(--st-mob-rr-max-w, calc(100vw - 16px));
-    height: 42px;
-    padding: 0 4px;
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-    border-radius: var(--st-r-pill);
-    background: var(--rd-surface);
-    border: 1px solid var(--rd-border);
-    box-shadow: var(--rd-shadow);
-    box-sizing: border-box;
-}
-
-body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal'] .st-rr-drawers {
-    flex: 1 1 auto;
-    width: auto;
-    min-width: 0;
-    max-width: none;
-    height: 36px;
-    max-height: 36px;
-    flex-direction: row;
-    align-items: center;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-}
-
-body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal'] .st-rr-sep {
-    width: 1px;
-    height: 20px;
-    flex: 0 0 auto;
-}
-
-body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder {
-    width: max-content !important;
-    max-width: none !important;
-    height: 36px !important;
-    flex-direction: row !important;
-    align-items: center !important;
-}
-
-body.st-modern.st-read-edge-mode #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer {
-    width: 34px !important;
-    flex-flow: row nowrap !important;
-}
-
-body.st-modern.st-read-edge-mode #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle {
-    width: 34px !important;
-    height: 34px !important;
-    min-height: 34px !important;
-    max-height: 34px !important;
-}
-
-body.st-modern.st-read-edge-mode #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon,
-body.st-modern.st-read-edge-mode #st-read-right .st-rr-btn {
-    width: 34px !important;
-    min-width: 34px !important;
-    max-width: 34px !important;
-    height: 34px !important;
-    min-height: 34px !important;
-    max-height: 34px !important;
-    font-size: var(--st-ico-md, 14px) !important;
+    width: 46px;
+    max-height: var(--st-rr-max-h, calc(100dvh - 100px));
 }
 
 /* 同步收起态：耳标停靠所选边，右侧面板同步移出布局流防第三方弹窗高度塌陷 */
@@ -1290,16 +1609,16 @@ body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left {
     width: 28px;
     height: 74px;
     padding: 0;
-    border: 1px solid var(--rd-border);
+    border: 1px solid var(--st-theme-rr-border, var(--rd-border));
     border-left: 0;
     border-radius: 0 14px 14px 0;
-    background: var(--rd-surface);
-    color: var(--rd-fg);
+    background: var(--st-theme-rr-bg, var(--rd-surface));
+    color: var(--st-theme-rr-fg-strong, var(--rd-fg));
     font-size: var(--st-ico-sm, 12px);
     cursor: pointer;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    box-shadow: var(--rd-shadow);
+    box-shadow: var(--st-theme-rr-shadow, var(--rd-shadow));
     opacity: 0.56;
     transition: opacity 500ms ease, width 150ms ease, height 150ms ease, background-color 150ms ease, border-color 150ms ease;
 }
@@ -1307,7 +1626,7 @@ body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left {
 /* 右侧贴边耳标 */
 body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='right'].is-collapsed .st-edge-tab-left {
     flex-direction: row-reverse;
-    border: 1px solid var(--rd-border);
+    border: 1px solid var(--st-theme-rr-border, var(--rd-border));
     border-right: 0;
     border-radius: 14px 0 0 14px;
 }
@@ -1321,7 +1640,7 @@ body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='top'].is-collapse
     flex-direction: column-reverse;
     width: 74px;
     height: 26px;
-    border: 1px solid var(--rd-border);
+    border: 1px solid var(--st-theme-rr-border, var(--rd-border));
     border-top: 0;
     border-radius: 0 0 14px 14px;
 }
@@ -1335,7 +1654,7 @@ body.st-modern.st-read-edge-mode #st-read-left[data-edge-side='bottom'].is-colla
     flex-direction: column;
     width: 74px;
     height: 26px;
-    border: 1px solid var(--rd-border);
+    border: 1px solid var(--st-theme-rr-border, var(--rd-border));
     border-bottom: 0;
     border-radius: 14px 14px 0 0;
 }
@@ -1429,26 +1748,28 @@ body.st-modern.st-read-edge-mode #st-read-left.is-guided .st-edge-tab-left {
     animation: stEdgePulse 1.5s ease-in-out 3;
 }
 
-/* 首次阅读引导浮条 */
+/* 首次阅读引导浮条（圆角收敛为卡片级 12px，避免手机多行换行时退化成夸张大胶囊） */
 body.st-modern #st-read-hint {
     position: fixed;
-    top: 14px;
+    top: max(12px, calc(var(--st-read-safe-top, 0px) + 10px));
     left: 50%;
     transform: translateX(-50%) translateY(-14px);
-    z-index: 3008;
-    max-width: min(350px, calc(100vw - 72px));
-    padding: 8px 10px 8px 13px;
-    border-radius: var(--st-r-pill);
+    z-index: 3009;
+    width: max-content;
+    max-width: min(440px, calc(100vw - 28px));
+    padding: 9px 11px 9px 13px;
+    border-radius: 12px;
     border: 1px solid var(--rd-accent-border);
     background: var(--rd-surface);
     color: var(--rd-fg);
     font-family: var(--st-font);
-    font-size: var(--st-fs-sm, 11.5px);
-    line-height: 1.4;
+    font-size: var(--st-fs-sm, 12px);
+    line-height: 1.48;
     box-shadow: var(--rd-shadow);
     display: none;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    box-sizing: border-box;
     opacity: 0;
     pointer-events: none;
     transition: opacity 220ms ease, transform 220ms ease;
@@ -1467,19 +1788,65 @@ body.st-modern #st-read-hint > i {
     flex: 0 0 auto;
 }
 
-body.st-modern #st-read-hint .st-read-hint-ok {
+body.st-modern #st-read-hint .st-read-hint-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+body.st-modern #st-read-hint .st-read-hint-acts {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+body.st-modern #st-read-hint .st-read-hint-btn {
     flex: 0 0 auto;
     height: var(--st-ctl-sm, 26px);
     padding: 0 10px;
-    border: 1px solid var(--rd-accent-border);
-    border-radius: var(--st-r-pill);
-    background: var(--rd-accent-bg);
-    color: var(--rd-accent);
+    border: 1px solid var(--rd-border);
+    border-radius: var(--st-r-sm, 7px);
+    background: transparent;
+    color: var(--rd-fg-muted);
     font-family: inherit;
     font-size: var(--st-fs-sm, 11.5px);
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+body.st-modern #st-read-hint .st-read-hint-btn:hover {
+    background: var(--rd-hover);
+    color: var(--rd-fg);
+}
+
+body.st-modern #st-read-hint .st-read-hint-ok {
+    border-color: var(--rd-accent-border);
+    background: var(--rd-accent-bg);
+    color: var(--rd-accent);
+    font-weight: 600;
+}
+
+@media (max-width: 600px) {
+    body.st-modern #st-read-hint {
+        width: calc(100vw - 24px);
+        max-width: 390px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: 8px 9px;
+    }
+
+    body.st-modern #st-read-hint > i {
+        margin-top: 2px;
+    }
+
+    body.st-modern #st-read-hint .st-read-hint-acts {
+        width: 100%;
+        justify-content: flex-end;
+    }
 }
 
 /* ==================================================================

@@ -101,12 +101,13 @@ body.st-modern #st-shelf .st-top-search {
     gap: 8px;
     width: 100%;
     height: var(--st-ctl-md);
-    padding: 0 12px;
+    padding: 0 10px 0 12px;
     border-radius: var(--st-r-sm);
     border: 1px solid var(--sh-line-strong);
     background: var(--sh-bg-card);
     box-shadow: var(--sh-shadow-xs);
     cursor: text;
+    overflow: hidden;
     transition: border-color 120ms ease, box-shadow 120ms ease;
     box-sizing: border-box;
 }
@@ -259,43 +260,67 @@ body.st-modern #st-shelf .st-top-search:focus-within {
     box-shadow: 0 0 0 3px var(--sh-ring);
 }
 
-body.st-modern #st-shelf .st-top-search input {
-    flex: 1;
-    min-width: 0;
-    height: 100%;
-    border: 0;
-    outline: 0;
-    padding: 0;
-    background: transparent;
-    color: var(--sh-fg);
-    font-family: inherit;
-    font-size: var(--st-fs-md);
+/* 彻底隔离社区主题对全局 input / button 的 !important 覆写，防止搜索框内出现双层套娃边框或色块 */
+body.st-modern #st-shelf#st-shelf .st-top-search input,
+body.st-modern #st-shelf#st-shelf .st-top-search input:hover,
+body.st-modern #st-shelf#st-shelf .st-top-search input:focus,
+body.st-modern #st-shelf#st-shelf .st-top-search input:active {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    outline: 0 !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    color: var(--sh-fg) !important;
+    font-family: inherit !important;
+    font-size: var(--st-fs-md) !important;
+    line-height: 1.2 !important;
+    box-sizing: border-box !important;
 }
 
-body.st-modern #st-shelf .st-top-search input::placeholder {
-    color: var(--sh-fg3);
+body.st-modern #st-shelf#st-shelf .st-top-search input::placeholder {
+    color: var(--sh-fg3) !important;
+    opacity: 1 !important;
 }
 
 body.st-modern #st-shelf .st-top-search input::-webkit-search-cancel-button {
     display: none;
 }
 
-body.st-modern #st-shelf .st-search-clear {
-    width: var(--st-ctl-sm);
-    height: var(--st-ctl-sm);
-    display: grid;
-    place-items: center;
-    border: 0;
-    border-radius: 999px;
-    background: var(--sh-hover);
-    color: var(--sh-fg2);
-    font-size: var(--st-ico-sm);
-    cursor: pointer;
-    padding: 0;
+body.st-modern #st-shelf#st-shelf .st-search-clear {
+    flex: 0 0 auto !important;
+    width: 22px !important;
+    min-width: 22px !important;
+    height: 22px !important;
+    min-height: 22px !important;
+    display: grid !important;
+    place-items: center !important;
+    border: 0 !important;
+    border-radius: 999px !important;
+    background: var(--sh-hover) !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    color: var(--sh-fg2) !important;
+    font-size: var(--st-ico-sm) !important;
+    cursor: pointer !important;
+    padding: 0 !important;
+    margin: 0 !important;
 }
 
-body.st-modern #st-shelf .st-search-clear[hidden] {
-    display: none;
+body.st-modern #st-shelf#st-shelf .st-search-clear[hidden] {
+    display: none !important;
 }
 
 body.st-modern #st-shelf .st-search-ico {

@@ -33,6 +33,7 @@ import {
     unmountChrome,
     syncReadingAnchors,
     syncRailHighlight,
+    scheduleSyncThemeChrome,
     closeThirdPartyNativeDrawers,
     handleChromeBack,
 } from './ui/chrome.js';
@@ -60,7 +61,7 @@ import {
     unmountUpdater,
 } from './ui/updater.js';
 
-const VERSION = '0.5.7';
+const VERSION = '0.5.8';
 const BUILD_ID = `${VERSION}+${Date.now().toString(36)}`;
 
 const CSS_FILES = [
@@ -484,9 +485,12 @@ function bindEvents(ctx) {
             }
         });
         scheduleThemePalette();
+        scheduleSyncThemeChrome({ refreshPalette: true });
         scheduleRefresh();
         notifySyncStoreChanged();
         void refreshWorldInfoView();
+        // TauriTavern 会在 APP_READY 异步同步上下文绑定主题，延迟补刷一次确保书架色板与边栏涂装同步到最终主题
+        window.setTimeout(() => scheduleSyncThemeChrome({ refreshPalette: true }), 220);
         // 若用户开启了“启动自动加载上次对话”，且此时停留在首页，自动退回欢迎首页清掉后台角色脚本
         window.setTimeout(() => void ensureWelcomeStateOnHome(), 400);
     };
@@ -516,10 +520,12 @@ function bindEvents(ctx) {
             onThemeReady: () => {
                 scheduleThemePalette();
                 syncReadingAnchors();
+                scheduleSyncThemeChrome();
             },
         });
         scheduleThemePalette();
         syncReadingAnchors();
+        scheduleSyncThemeChrome();
         scheduleRefresh();
         notifySyncStoreChanged();
         void refreshWorldInfoView();
@@ -612,10 +618,12 @@ function mountExtensionCard() {
                 onThemeReady: () => {
                     scheduleThemePalette();
                     syncReadingAnchors();
+                    scheduleSyncThemeChrome();
                 },
             });
             scheduleThemePalette();
             syncReadingAnchors();
+            scheduleSyncThemeChrome();
             log('样式已重载');
         });
 
@@ -666,6 +674,7 @@ async function bootstrap() {
             onSkinChange: () => {
                 scheduleThemePalette();
                 syncReadingAnchors();
+                scheduleSyncThemeChrome();
                 refreshShelf();
             },
             onMountWorldInfo: (stage, opts) => {
@@ -711,6 +720,7 @@ async function bootstrap() {
         });
 
         removeBootVeil();
+        scheduleSyncThemeChrome({ refreshPalette: true });
         installBackNavigation();
         installWelcomeGuard();
         startPlayTracker();
@@ -814,10 +824,12 @@ const api = {
             onThemeReady: () => {
                 scheduleThemePalette();
                 syncReadingAnchors();
+                scheduleSyncThemeChrome();
             },
         });
         scheduleThemePalette();
         syncReadingAnchors();
+        scheduleSyncThemeChrome();
         log('样式已重载');
     },
 };

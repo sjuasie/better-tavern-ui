@@ -365,6 +365,22 @@ export function batchUpdateBookGroups(bookNames, { addGroupIds = [], removeGroup
     return dirty;
 }
 
+/** 当世界书被重命名时，同步更新所有自定义分组中的书名引用 */
+export function renameBookInWorldInfoGroups(oldName, newName) {
+    const from = String(oldName ?? '').trim();
+    const to = String(newName ?? '').trim();
+    if (!from || !to || from === to) return false;
+    const groups = getWorldInfoGroups();
+    let dirty = false;
+    for (const g of groups) {
+        if (!g.books.includes(from)) continue;
+        g.books = normalizeBookList(g.books.map(b => (b === from ? to : b)));
+        dirty = true;
+    }
+    if (dirty) writeGroups(groups);
+    return dirty;
+}
+
 /** 当世界书被删除时，清理所有分组中对这些书名的引用 */
 export function pruneDeletedBooksFromGroups(deletedBookNames) {
     const delSet = new Set(normalizeBookList(deletedBookNames));

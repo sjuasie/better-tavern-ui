@@ -1106,7 +1106,7 @@ body.st-modern #st-workspace .st-set-upd-acts {
     flex-wrap: wrap;
 }
 
-/* ---------- 手机端阅读页布局模拟器与快捷设置卡片 ---------- */
+/* ---------- 阅读页工具栏布局模拟器与快捷设置卡片（电脑端 + 手机/窄屏端） ---------- */
 
 body.st-modern #st-workspace .st-phone-card-head-row {
     display: flex;
@@ -1121,6 +1121,115 @@ body.st-modern #st-workspace .st-phone-reset-btn {
     height: var(--st-ctl-sm);
     padding: 0 10px;
     font-size: var(--st-fs-sm);
+}
+
+body.st-modern #st-workspace .st-rl-dev-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--sh-line);
+}
+
+body.st-modern #st-workspace .st-rl-dev-tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+body.st-modern #st-workspace .st-rl-dev-tabs .st-set-badge-now {
+    margin-left: 2px;
+}
+
+body.st-modern #st-workspace .st-rl-dev-hint {
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg3);
+    line-height: 1.45;
+}
+
+body.st-modern #st-workspace .st-rl-pane[hidden],
+body.st-modern #st-workspace .st-phone-ear[hidden],
+body.st-modern #st-workspace .st-phone-nav[hidden],
+body.st-modern #st-workspace .st-phone-set[hidden] {
+    display: none !important;
+}
+
+body.st-modern #st-workspace .st-rl-mob-opts {
+    margin-bottom: 2px;
+}
+
+body.st-modern #st-workspace .st-pc-editor {
+    display: grid;
+    grid-template-columns: minmax(276px, 336px) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+}
+
+body.st-modern #st-workspace .st-pc-sim-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+body.st-modern #st-workspace .st-pc-frame {
+    width: 100%;
+    border-radius: 12px;
+    border: 1.5px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+    box-shadow: var(--sh-shadow-md);
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace .st-pc-topbar {
+    height: 22px;
+    padding: 0 9px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    border-bottom: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace .st-pc-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--sh-line-strong);
+    opacity: 0.85;
+}
+
+body.st-modern #st-workspace .st-pc-bar-title {
+    margin-left: 4px;
+    font-size: 10.5px;
+    color: var(--sh-fg3);
+    white-space: nowrap;
+}
+
+body.st-modern #st-workspace .st-pc-screen {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    background: var(--sh-bg-main);
+    overflow: hidden;
+    user-select: none;
+}
+
+body.st-modern #st-workspace .st-pc-sheld {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-left: 1px dashed var(--sh-line);
+    border-right: 1px dashed var(--sh-line);
+    background: var(--sh-bg-side);
+    box-sizing: border-box;
+    pointer-events: none;
 }
 
 body.st-modern #st-workspace .st-phone-editor {
@@ -1183,51 +1292,61 @@ body.st-modern #st-workspace .st-phone-safe-top {
     height: 3.1%;
     border-bottom: 1px dashed var(--sh-line);
     background: var(--sh-bg-side);
-    opacity: 0.65;
+    opacity: 0.42;
     pointer-events: none;
 }
 
+/* 虚化背景聊天示意，避免抢夺前景导航栏 / 设置栏 / 耳标焦点 */
 body.st-modern #st-workspace .st-phone-chat {
     position: absolute;
-    inset: 5% 12px 11% 12px;
+    inset: 6% 12px 12% 12px;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 10px;
+    gap: 9px;
+    opacity: 0.36;
+    filter: blur(1.25px);
     pointer-events: none;
 }
 
+body.st-modern #st-workspace .st-phone-chat.is-desktop {
+    inset: 7% 12px 14% 12px;
+    gap: 7px;
+    opacity: 0.34;
+    filter: blur(1.1px);
+}
+
 body.st-modern #st-workspace .st-phone-bubble {
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--sh-bg-side);
     border: 1px solid var(--sh-line);
-    padding: 7px 8px;
+    padding: 6px 7px;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
 }
 
 body.st-modern #st-workspace .st-phone-bubble.is-user {
     align-self: flex-end;
-    width: 68%;
-    background: var(--sh-sel-bg);
-    border-color: var(--sh-sel-line);
+    width: 64%;
+    background: var(--sh-hover);
+    border-color: var(--sh-line);
 }
 
 body.st-modern #st-workspace .st-phone-bubble.is-char {
     align-self: flex-start;
-    width: 84%;
+    width: 82%;
 }
 
 body.st-modern #st-workspace .st-phone-line {
-    height: 5px;
+    height: 4px;
     border-radius: 3px;
-    background: var(--sh-line-strong);
-    opacity: 0.65;
+    background: var(--sh-fg3);
+    opacity: 0.38;
 }
 
 body.st-modern #st-workspace .st-phone-line.is-short {
-    width: 62%;
+    width: 58%;
 }
 
 body.st-modern #st-workspace .st-phone-input {
@@ -1236,53 +1355,65 @@ body.st-modern #st-workspace .st-phone-input {
     right: 0;
     bottom: 0;
     height: 9%;
-    border-top: 1px solid var(--sh-line-strong);
+    border-top: 1px solid var(--sh-line);
     background: var(--sh-bg-side);
+    opacity: 0.62;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 8px;
-    gap: 6px;
+    padding: 0 7px;
+    gap: 5px;
     pointer-events: none;
     box-sizing: border-box;
 }
 
+body.st-modern #st-workspace .st-phone-input.is-desktop {
+    height: 11%;
+    padding: 0 6px;
+}
+
 body.st-modern #st-workspace .st-phone-input-field {
     flex: 1 1 auto;
-    height: 16px;
+    height: 15px;
     border-radius: var(--st-r-pill);
-    border: 1px solid var(--sh-line-strong);
+    border: 1px solid var(--sh-line);
     background: var(--sh-bg-input);
     display: flex;
     align-items: center;
-    padding: 0 7px;
-    font-size: var(--st-fs-sm);
+    padding: 0 6px;
+    font-size: 9.5px;
     color: var(--sh-fg3);
+    white-space: nowrap;
+    overflow: hidden;
 }
 
 body.st-modern #st-workspace .st-phone-input-btn {
-    width: 18px;
-    height: 18px;
+    width: 15px;
+    height: 15px;
     border-radius: var(--st-r-pill);
-    background: var(--sh-primary);
-    color: var(--sh-primary-fg);
+    background: var(--sh-line-strong);
+    color: var(--sh-fg2);
     display: grid;
     place-items: center;
-    font-size: var(--st-ico-sm);
+    font-size: 8px;
+    flex: 0 0 auto;
 }
 
 body.st-modern #st-workspace .st-phone-ear {
     position: absolute;
-    z-index: 4;
+    z-index: 6;
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 1px solid var(--sh-accent);
+    gap: 2px;
+    padding: 0;
+    border: 1.5px solid var(--sh-accent);
     background: var(--sh-sel-bg);
     color: var(--sh-accent-fg);
+    font-size: 8px;
     cursor: pointer;
     box-sizing: border-box;
-    box-shadow: var(--sh-shadow-sm);
+    box-shadow: 0 2px 10px var(--sh-ring), var(--sh-shadow-sm);
     transition: left 140ms ease, top 140ms ease, width 140ms ease, height 140ms ease;
 }
 
@@ -1292,29 +1423,44 @@ body.st-modern #st-workspace .st-phone-ear[data-edge-side='left'] {
 }
 
 body.st-modern #st-workspace .st-phone-ear[data-edge-side='right'] {
+    flex-direction: row-reverse;
     border-right: 0;
     border-radius: 8px 0 0 8px;
 }
 
+body.st-modern #st-workspace .st-phone-ear[data-edge-side='right'] i {
+    transform: rotate(180deg);
+}
+
 body.st-modern #st-workspace .st-phone-ear[data-edge-side='top'] {
+    flex-direction: column-reverse;
     border-top: 0;
     border-radius: 0 0 8px 8px;
 }
 
+body.st-modern #st-workspace .st-phone-ear[data-edge-side='top'] i {
+    transform: rotate(90deg);
+}
+
 body.st-modern #st-workspace .st-phone-ear[data-edge-side='bottom'] {
+    flex-direction: column;
     border-bottom: 0;
     border-radius: 8px 8px 0 0;
 }
 
+body.st-modern #st-workspace .st-phone-ear[data-edge-side='bottom'] i {
+    transform: rotate(-90deg);
+}
+
 body.st-modern #st-workspace .st-phone-ear-bar {
     width: 2px;
-    height: 14px;
+    height: 12px;
     border-radius: 2px;
     background: var(--sh-accent);
 }
 
 body.st-modern #st-workspace .st-phone-ear:is([data-edge-side='top'], [data-edge-side='bottom']) .st-phone-ear-bar {
-    width: 14px;
+    width: 12px;
     height: 2px;
 }
 
@@ -1329,7 +1475,7 @@ body.st-modern #st-workspace .st-phone-set {
 }
 
 body.st-modern #st-workspace .st-phone-nav {
-    border: 1px solid var(--sh-accent);
+    border: 1.5px solid var(--sh-accent);
     border-radius: 6px;
     background: var(--sh-bg-card);
     box-shadow: var(--sh-shadow-sm);
@@ -1354,17 +1500,28 @@ body.st-modern #st-workspace .st-phone-nav-chip {
     border-radius: 3px;
     background: var(--sh-sel-bg);
     color: var(--sh-accent-fg);
-    font-size: var(--st-ico-sm);
+    font-size: 9px;
+}
+
+body.st-modern #st-workspace .st-pc-nav .st-phone-nav-chip {
+    font-size: 8px;
+}
+
+body.st-modern #st-workspace .st-phone-nav-chip.is-collapse {
+    cursor: pointer;
+    background: var(--sh-primary);
+    color: var(--sh-primary-fg);
 }
 
 body.st-modern #st-workspace .st-phone-set {
-    border: 1px solid var(--sh-line-strong);
-    border-radius: 10px;
+    border: 1.5px solid var(--sh-fg2);
+    border-radius: 6px;
     background: var(--sh-bg-card);
     box-shadow: var(--sh-shadow-sm);
-    padding: 3px;
-    gap: 3px;
+    padding: 2px;
+    gap: 2px;
     align-items: center;
+    justify-content: space-between;
 }
 
 body.st-modern #st-workspace .st-phone-set[data-dir='vertical'] {
@@ -1373,16 +1530,20 @@ body.st-modern #st-workspace .st-phone-set[data-dir='vertical'] {
 
 body.st-modern #st-workspace .st-phone-set[data-dir='horizontal'] {
     flex-direction: row;
-    border-radius: var(--st-r-pill);
 }
 
 body.st-modern #st-workspace .st-phone-set-dot {
-    flex: 0 0 auto;
-    width: 12px;
-    height: 12px;
-    border-radius: var(--st-r-pill);
+    flex: 1 1 0;
+    min-width: 4px;
+    min-height: 4px;
+    width: 100%;
+    height: 100%;
+    max-width: 12px;
+    max-height: 12px;
+    border-radius: 3px;
     border: 1px solid var(--sh-line-strong);
     background: var(--sh-bg-side);
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .st-phone-set-dot.is-gear {
@@ -1394,7 +1555,7 @@ body.st-modern #st-workspace .st-phone-legend {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
+    gap: 8px 12px;
     font-size: var(--st-fs-sm);
     color: var(--sh-fg3);
 }
@@ -1406,16 +1567,22 @@ body.st-modern #st-workspace .st-phone-legend-item {
 }
 
 body.st-modern #st-workspace .st-phone-legend-swatch {
-    width: 8px;
-    height: 8px;
-    border-radius: 2px;
-    border: 1px solid var(--sh-line-strong);
-    background: var(--sh-bg-side);
+    width: 9px;
+    height: 9px;
+    border-radius: 2.5px;
+    border: 1.5px solid var(--sh-fg2);
+    background: var(--sh-bg-card);
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .st-phone-legend-swatch.is-nav {
     border-color: var(--sh-accent);
     background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-workspace .st-phone-legend-swatch.is-sheld {
+    border: 1px dashed var(--sh-line-strong);
+    background: var(--sh-bg-side);
 }
 
 body.st-modern #st-workspace .st-phone-sim-status {
@@ -1551,7 +1718,8 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
     }
 
     body.st-modern #st-workspace .st-ws-shell {
-        width: 100vw;
+        width: 100%;
+        max-width: 100%;
         height: 100dvh;
         padding-top: var(--st-ws-top-inset);
         background: var(--sh-bg-rail);
@@ -1854,9 +2022,20 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
         width: 100%;
     }
 
+    body.st-modern #st-workspace .st-pc-editor,
     body.st-modern #st-workspace .st-phone-editor {
         grid-template-columns: 1fr;
         gap: 14px;
+    }
+
+    body.st-modern #st-workspace .st-rl-dev-tabs {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+    }
+
+    body.st-modern #st-workspace .st-rl-dev-tabs button {
+        justify-content: center;
     }
 
     body.st-modern #st-workspace .st-phone-ctrl-row {

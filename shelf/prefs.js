@@ -26,9 +26,9 @@ export const DEFAULTS = {
     wsSubWidth: 236, // 设置工作台二级目录列宽
     wiBookView: 'grid', // grid (平铺卡片) | list (紧凑列表)
     wiHideBound: false, // 是否在世界书书库中隐藏已绑定角色卡的世界书
-    wiBookSort: 'active', // active | name_asc | name_desc | bound
-    wiSort: 'priority', // priority | order_asc | order_desc | title_asc | title_desc | length_desc | length_asc | depth_asc | depth_desc | uid_asc | prob_desc
-    wiGroupByPos: true, // 世界书目录是否按注入位置/深度+角色分组
+    wiBookSort: 'name_asc', // name_asc | active | name_desc | bound
+    wiSort: 'priority', // priority | custom | title_asc | title_desc | length_asc | length_desc | depth_asc | depth_desc | order_asc | order_desc | uid_asc | uid_desc | prob_asc | prob_desc
+    wiGroupByPos: false, // 世界书条目总览是否按注入位置分组（默认关闭，与酒馆原版顺序 1:1 对齐）
     wiExpandContentByDefault: false, // 打开长条目时默认全部展开，不折叠截断
     wsLayoutMode: 'scroll', // scroll (全量平铺) | paged (每页一组)
     mobHubLayout: 'grid', // grid (多行网格) | list (竖向列表) —— 手机端底栏「酒馆」弹出样式
@@ -36,6 +36,7 @@ export const DEFAULTS = {
     skin: 'theme', // theme | light | paper(文库纸) | dusk(暮色纸)
     skinScope: 'all', // all(全开启) | shell(仅书架) —— 仅 paper / dusk 生效
     prevNativeTheme: '', // 切至内置全开启主题前记住的原酒馆主题名，便于切回时自动还原
+    syncThemeChrome: true, // 跟随主题时同步社区主题的顶/边栏样式与自定义图标（仅锁定位置与盒模型，关闭则退回统一原生图标）
     showBadge: true,
     showTime: true,
     manageFloatingWidgets: true, // 是否自动收纳管理社区工具悬浮按钮（互不重叠，随阅读页侧栏同步显隐）
@@ -49,6 +50,12 @@ export const DEFAULTS = {
     mobReadSetV: 'bottom', // 手机/窄屏阅读页设置栏垂直位置：top | middle | bottom
     mobReadSetH: 'right', // 手机/窄屏阅读页设置栏水平位置：left | center | right
     mobReadDoubleTap: false, // 手机/窄屏阅读页双击聊天阅读区展开设置栏
+    pcReadNavDir: 'vertical', // 电脑端阅读页导航栏方向：vertical | horizontal
+    pcReadNavV: 'top', // 电脑端阅读页导航栏垂直位置：top | middle | bottom
+    pcReadNavH: 'left', // 电脑端阅读页导航栏水平位置：left | center | right
+    pcReadSetDir: 'vertical', // 电脑端阅读页设置栏方向：vertical | horizontal
+    pcReadSetV: 'bottom', // 电脑端阅读页设置栏垂直位置：top | middle | bottom
+    pcReadSetH: 'right', // 电脑端阅读页设置栏水平位置：left | center | right
 };
 
 let cache = null;
@@ -90,6 +97,12 @@ function sanitizeOverrides(raw) {
     if (out.mobReadSetDir && !MOB_BAR_DIRS.has(out.mobReadSetDir)) delete out.mobReadSetDir;
     if (out.mobReadSetV && !MOB_V_ALIGNS.has(out.mobReadSetV)) delete out.mobReadSetV;
     if (out.mobReadSetH && !MOB_H_ALIGNS.has(out.mobReadSetH)) delete out.mobReadSetH;
+    if (out.pcReadNavDir && !MOB_BAR_DIRS.has(out.pcReadNavDir)) delete out.pcReadNavDir;
+    if (out.pcReadNavV && !MOB_V_ALIGNS.has(out.pcReadNavV)) delete out.pcReadNavV;
+    if (out.pcReadNavH && !MOB_H_ALIGNS.has(out.pcReadNavH)) delete out.pcReadNavH;
+    if (out.pcReadSetDir && !MOB_BAR_DIRS.has(out.pcReadSetDir)) delete out.pcReadSetDir;
+    if (out.pcReadSetV && !MOB_V_ALIGNS.has(out.pcReadSetV)) delete out.pcReadSetV;
+    if (out.pcReadSetH && !MOB_H_ALIGNS.has(out.pcReadSetH)) delete out.pcReadSetH;
     return out;
 }
 
