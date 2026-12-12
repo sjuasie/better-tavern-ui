@@ -11,7 +11,7 @@
 
 import { esc, getCtx } from '../shelf/util.js';
 
-const FALLBACK_VERSION = '0.5.8';
+const FALLBACK_VERSION = '0.5.9';
 const REPO_OWNER = 'sjuasie';
 const REPO_NAME = 'better-tavern-ui';
 const DEFAULT_BRANCH = 'master';
@@ -560,7 +560,7 @@ async function readErrorMessage(response) {
 export async function performExtensionUpdate() {
     const ctx = getCtx();
     if (!ctx || typeof ctx.getRequestHeaders !== 'function') {
-        throw new Error('无法获取酒馆上下文与请求头');
+        throw new Error('未能连接酒馆服务，请刷新页面后重试');
     }
 
     const { externalId, isGlobal } = await resolveSelfExtension();
@@ -611,7 +611,7 @@ export async function performExtensionUpdate() {
 export async function reinstallExtension() {
     const ctx = getCtx();
     if (!ctx || typeof ctx.getRequestHeaders !== 'function') {
-        throw new Error('无法获取酒馆上下文与请求头');
+        throw new Error('未能连接酒馆服务，请刷新页面后重试');
     }
 
     const { externalId, isGlobal } = await resolveSelfExtension();
@@ -708,7 +708,7 @@ function renderUpdateModal({ phase = 'confirm', message = '', errorDetail = '', 
     const verFrom = s.localVersion ? `v${s.localVersion.replace(/^v/i, '')}` : `v${FALLBACK_VERSION}`;
     const verTo = s.remoteVersion
         ? s.remoteVersion === '新提交'
-            ? '远端最新提交'
+            ? '最新版本'
             : `v${s.remoteVersion.replace(/^v/i, '')}`
         : '最新版本';
 
@@ -726,13 +726,13 @@ function renderUpdateModal({ phase = 'confirm', message = '', errorDetail = '', 
                 <span class="st-upd-ver-pill is-new">最新 ${esc(verTo)}</span>
             </div>
             ${notesBlock}
-            <p class="st-upd-tip">将调用酒馆原生扩展接口拉取最新代码并在完成后自动刷新页面，你的界面设定与世界书分组保留在酒馆数据目录中，不会丢失。</p>
+            <p class="st-upd-tip">更新完成后将自动刷新页面，界面设置与世界书分组均会保留。</p>
         `;
     } else if (phase === 'running') {
         bodyExtra = `
             <div class="st-upd-progress">
                 <i class="fa-solid fa-spinner fa-spin"></i>
-                <span>${esc(message || '正在通过酒馆原生接口拉取更新，请稍候…')}</span>
+                <span>${esc(message || '正在下载并应用更新，请稍候…')}</span>
             </div>
         `;
     } else if (phase === 'done') {
@@ -746,17 +746,17 @@ function renderUpdateModal({ phase = 'confirm', message = '', errorDetail = '', 
         bodyExtra = `
             <div class="st-upd-result is-ok">
                 <i class="fa-solid fa-circle-check"></i>
-                <span>${esc(message || '本地仓库已是最新版本，无需更新。')}</span>
+                <span>${esc(message || '当前已是最新版本，无需更新。')}</span>
             </div>
         `;
     } else if (phase === 'error') {
         bodyExtra = `
             <div class="st-upd-result is-err">
                 <i class="fa-solid fa-triangle-exclamation"></i>
-                <span>更新失败，可能是本地文件被修改导致 git pull 冲突或网络中断。</span>
+                <span>更新失败，可能是网络异常或本地文件存在冲突。</span>
             </div>
             ${errorDetail ? `<pre class="st-upd-err-log">${esc(errorDetail)}</pre>` : ''}
-            <p class="st-upd-tip">可尝试点击「卸载并重装」从仓库重新拉取干净版本（界面设置与世界书分组数据不会丢失），或稍后在酒馆扩展管理中手动更新。</p>
+            <p class="st-upd-tip">可点击「卸载并重装」重新安装最新版（界面设置与世界书分组不会丢失），或稍后在扩展管理中手动更新。</p>
         `;
     }
 
@@ -825,8 +825,8 @@ async function runModalUpdate(isReinstall) {
     renderUpdateModal({
         phase: 'running',
         message: isReinstall
-            ? '正在卸载旧扩展并从仓库重新安装，请勿关闭页面…'
-            : '正在通过酒馆原生接口拉取最新版本，请稍候…',
+            ? '正在重新安装最新版本，请勿关闭页面…'
+            : '正在下载并应用更新，请稍候…',
     });
 
     try {
@@ -848,7 +848,7 @@ async function runModalUpdate(isReinstall) {
         if (result.isUpToDate) {
             renderUpdateModal({
                 phase: 'uptodate',
-                message: '本地扩展仓库已是最新提交（如版本号未变，刷新页面即可加载最新代码）。',
+                message: '当前已是最新版本；若版本号未刷新，重新加载页面即可。',
             });
             globalThis.toastr?.info?.('BetterTavern UI 已是最新版本');
             return;

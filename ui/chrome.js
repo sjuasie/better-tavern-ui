@@ -41,15 +41,15 @@ const CORE_DRAWER_LABELS = {
 };
 
 const CORE_DRAWER_FULL_LABELS = {
-    'ai-config-button': 'AI 响应配置（预设）',
-    'sys-settings-button': 'API 连接设置',
+    'ai-config-button': 'AI 响应配置',
+    'sys-settings-button': 'API 连接',
     'advanced-formatting-button': 'AI 回复格式化',
-    'WI-SP-button': '世界书工作室',
+    'WI-SP-button': '世界书',
     'user-settings-button': '用户设置',
     'backgrounds-button': '背景图片',
     'extensions-settings-button': '扩展程序',
-    'persona-management-button': '用户设定 (Persona)',
-    rightNavHolder: '原生角色管理',
+    'persona-management-button': '用户设定',
+    rightNavHolder: '角色管理',
 };
 
 const OWN_OVERLAY_IDS = new Set([
@@ -130,12 +130,37 @@ const NATIVE_OPTIONS_IDS = new Set([
     'option_continue',
 ]);
 
-/** 酒馆原生内置 #extensionsMenu 聊天工具项 */
+/** 酒馆 / TauriTavern 随包内置的 #extensionsMenu 聊天工具容器（整组屏蔽，含其内部所有原生按钮） */
+const NATIVE_BUILTIN_WAND_CONTAINER_IDS = new Set([
+    'data_bank_wand_container',
+    'attach_file_wand_container',
+    'sd_wand_container',
+    'caption_wand_container',
+    'gallery_wand_container',
+    'tts_wand_container',
+    'token_counter_wand_container',
+    'translate_wand_container',
+]);
+
+/** 酒馆 / TauriTavern wandMenu.html 全部官方预留槽位容器 ID（容器自身永不作为菜单项） */
+const NATIVE_WAND_SLOT_IDS = new Set([
+    ...NATIVE_BUILTIN_WAND_CONTAINER_IDS,
+    'screen_share_wand_container',
+    'prompt_inspector_wand_container',
+    'emulatorjs_wand_container',
+    'notebook_wand_container',
+    'chess_wand_container',
+    'dice_wand_container',
+    'objective_wand_container',
+]);
+
+/** 酒馆 / TauriTavern 内置 #extensionsMenu 聊天工具按钮 ID（兜底直挂 #extensionsMenu 场景） */
 const NATIVE_WAND_IDS = new Set([
+    ...NATIVE_WAND_SLOT_IDS,
     'attachFile',
     'manageAttachments',
     'send_picture',
-    'gallery_wand_container',
+    'show_gallery_wand_button',
     'show_gallery',
     'sd_gen',
     'token_counter',
@@ -143,8 +168,12 @@ const NATIVE_WAND_IDS = new Set([
     'translate_input_message',
     'ttsExtensionMenuItem',
     'tts_media_control',
-    'data_bank_wand_container',
+    'ttsExtensionNarrateAll',
 ]);
+
+const NATIVE_BUILTIN_WAND_CONTAINER_SELECTOR = [...NATIVE_BUILTIN_WAND_CONTAINER_IDS].map(id => `#${id}`).join(', ');
+const INTERACTIVE_MENU_SELECTOR = '.list-group-item, a, button, [role="button"]';
+const NON_ITEM_TAGS = new Set([...NON_VISUAL_TAGS, 'HR', 'BR', 'INPUT', 'FORM']);
 
 /** TauriTavern 全部内置快捷工具定义（优先代理触发原菜单 DOM 节点，若未勾选到魔棒菜单则直调对应模块） */
 const TT_BUILTIN_ACTIONS = [
@@ -199,7 +228,7 @@ const TT_BUILTIN_ACTIONS = [
     },
     {
         id: 'tauritavern_shortcut_reload-frontend',
-        label: '刷新前端',
+        label: '刷新页面',
         icon: 'fa-solid fa-arrows-rotate',
         fallback: async () => {
             window.location.reload();
@@ -229,6 +258,8 @@ let holderNextSibling = null;
 let sheldResizeObserver = null;
 let formResizeObserver = null;
 let inputMenuObserver = null;
+let observedInputMenus = new Set();
+let inputMenuRetryTimers = [];
 let inputMenuSyncRaf = 0;
 let holderLabelObserver = null;
 let themeHeadObserver = null;
@@ -1138,7 +1169,7 @@ function unbindThemeChromeObservers() {
 /*   - 拆分出非酒馆原生、非 TT 的社区扩展项（社区扩展按钮）                 */
 /* ------------------------------------------------------------------ */
 
-function isMenuItemHidden(el) {
+function isOwnElementHidden(el) {
     if (!(el instanceof HTMLElement)) return true;
     if (el.hidden || el.classList.contains('displayNone')) return true;
     if (el.style.display === 'none' || el.style.visibility === 'hidden') return true;
@@ -1151,9 +1182,21 @@ function isMenuItemHidden(el) {
     return false;
 }
 
+function isMenuItemHidden(el, stopRoot = null) {
+    if (!(el instanceof HTMLElement)) return true;
+    if (!(stopRoot instanceof HTMLElement)) return isOwnElementHidden(el);
+    let cur = el;
+    while (cur instanceof HTMLElement && cur !== stopRoot) {
+        if (isOwnElementHidden(cur)) return true;
+        cur = cur.parentElement;
+    }
+    return false;
+}
+
 function isTtMenuElement(el) {
     if (!(el instanceof HTMLElement)) return false;
     const id = String(el.id || '').toLowerCase();
+    if (id === 'tauritavern_extensions_menu_shortcuts') return false;
     if (id.startsWith('tauritavern_') || id.startsWith('tt_shortcut_') || id.startsWith('tt-shortcut-')) return true;
     if (el.closest('#tauritavern_extensions_menu_shortcuts')) return true;
     return false;
@@ -1167,13 +1210,20 @@ function isNativeMenuElement(el, source) {
         return false;
     }
     if (NATIVE_WAND_IDS.has(id)) return true;
-    if (el.closest('#gallery_wand_container, #data_bank_wand_container')) return true;
+    if (el.closest(NATIVE_BUILTIN_WAND_CONTAINER_SELECTOR)) return true;
     return false;
 }
 
 function extractMenuIconClass(el) {
-    const iconEl = el.querySelector('i, .fa-solid, .fa-regular, .fa-brands, .extensionsMenuExtensionButton');
-    if (iconEl instanceof HTMLElement) {
+    const iconSelector = 'i, .fa-solid, .fa-regular, .fa-brands, .extensionsMenuExtensionButton';
+    const candidates = [];
+    if (el.matches(iconSelector)) candidates.push(el);
+    for (const node of el.querySelectorAll(iconSelector)) {
+        if (node instanceof HTMLElement && !isMenuItemHidden(node, el)) {
+            candidates.push(node);
+        }
+    }
+    for (const iconEl of candidates) {
         const faClasses = [...iconEl.classList].filter(c => c.startsWith('fa-') || c === 'fa');
         if (faClasses.length > 0) {
             if (!faClasses.some(c => c === 'fa-solid' || c === 'fa-regular' || c === 'fa-brands' || c === 'fa')) {
@@ -1185,12 +1235,48 @@ function extractMenuIconClass(el) {
     return 'fa-solid fa-puzzle-piece';
 }
 
+function extractVisibleText(el) {
+    if (!(el instanceof HTMLElement)) return '';
+    let out = '';
+    for (const node of el.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE) {
+            out += node.nodeValue || '';
+        } else if (node instanceof HTMLElement) {
+            if (NON_VISUAL_TAGS.has(node.tagName) || isOwnElementHidden(node)) continue;
+            out += extractVisibleText(node);
+        }
+    }
+    return out.replace(/\s+/g, ' ').trim();
+}
+
 function extractMenuLabel(el) {
-    const text = String(el.textContent ?? '')
-        .replace(/\s+/g, ' ')
-        .trim();
+    const text = extractVisibleText(el);
     if (text) return text;
-    return String(el.getAttribute('title') || el.getAttribute('aria-label') || el.id || '').trim();
+    return String(el.getAttribute('title') || el.getAttribute('aria-label') || '').trim();
+}
+
+function collectTopLevelInteractiveItems(root, stopRoot) {
+    const all = [...root.querySelectorAll(INTERACTIVE_MENU_SELECTOR)];
+    if (all.length === 0) return { hasAny: false, visible: [] };
+    const matchedSet = new Set(all);
+    const visible = [];
+    for (const el of all) {
+        if (!(el instanceof HTMLElement)) continue;
+        let parent = el.parentElement;
+        let hasMatchedAncestor = false;
+        while (parent && parent !== root) {
+            if (matchedSet.has(parent)) {
+                hasMatchedAncestor = true;
+                break;
+            }
+            parent = parent.parentElement;
+        }
+        if (hasMatchedAncestor) continue;
+        if (!isMenuItemHidden(el, stopRoot)) {
+            visible.push(el);
+        }
+    }
+    return { hasAny: true, visible };
 }
 
 function collectInputMenuEntries() {
@@ -1198,9 +1284,10 @@ function collectInputMenuEntries() {
     const community = [];
     const seenTargets = new Set();
 
-    const pushCandidate = (el, source) => {
+    const pushCandidate = (el, source, stopRoot) => {
         if (!(el instanceof HTMLElement) || seenTargets.has(el)) return;
-        if (isMenuItemHidden(el)) return;
+        if (el.classList.contains('extension_container')) return;
+        if (isMenuItemHidden(el, stopRoot)) return;
         const label = extractMenuLabel(el);
         if (!label) return;
 
@@ -1232,14 +1319,40 @@ function collectInputMenuEntries() {
     const extMenu = document.getElementById('extensionsMenu');
     if (extMenu instanceof HTMLElement) {
         for (const child of [...extMenu.children]) {
-            if (!(child instanceof HTMLElement) || isMenuItemHidden(child)) continue;
-            const nested = [...child.querySelectorAll('.list-group-item, a, button, [role="button"]')].filter(
-                n => !isMenuItemHidden(n),
-            );
-            if (nested.length > 0) {
-                for (const item of nested) pushCandidate(item, 'wand');
+            if (!(child instanceof HTMLElement) || NON_ITEM_TAGS.has(child.tagName)) continue;
+            if (NATIVE_BUILTIN_WAND_CONTAINER_IDS.has(child.id)) continue;
+            if (isOwnElementHidden(child)) continue;
+
+            const isContainer =
+                child.classList.contains('extension_container') || NATIVE_WAND_SLOT_IDS.has(child.id);
+
+            if (isContainer) {
+                const { visible } = collectTopLevelInteractiveItems(child, extMenu);
+                for (const item of visible) pushCandidate(item, 'wand', extMenu);
+
+                // 兼容社区扩展在 .extension_container 下直放普通 <div>（无 .list-group-item / a / button）
+                for (const sub of [...child.children]) {
+                    if (!(sub instanceof HTMLElement) || NON_ITEM_TAGS.has(sub.tagName)) continue;
+                    if (sub.classList.contains('extension_container') || NATIVE_WAND_SLOT_IDS.has(sub.id)) continue;
+                    if (sub.matches(INTERACTIVE_MENU_SELECTOR) || sub.querySelector(INTERACTIVE_MENU_SELECTOR)) {
+                        continue;
+                    }
+                    if (!isOwnElementHidden(sub)) pushCandidate(sub, 'wand', extMenu);
+                }
+                continue;
+            }
+
+            if (child.matches(INTERACTIVE_MENU_SELECTOR)) {
+                pushCandidate(child, 'wand', extMenu);
+                continue;
+            }
+
+            const { hasAny, visible } = collectTopLevelInteractiveItems(child, extMenu);
+            if (hasAny) {
+                for (const item of visible) pushCandidate(item, 'wand', extMenu);
             } else {
-                pushCandidate(child, 'wand');
+                // 兼容社区扩展直接向 #extensionsMenu 挂载的普通 <div> 行
+                pushCandidate(child, 'wand', extMenu);
             }
         }
     }
@@ -1248,16 +1361,13 @@ function collectInputMenuEntries() {
     const optContent = document.querySelector('#options > .options-content') || document.getElementById('options');
     if (optContent instanceof HTMLElement) {
         for (const child of [...optContent.children]) {
-            if (!(child instanceof HTMLElement) || child.tagName === 'HR' || isMenuItemHidden(child)) continue;
-            if (child.matches('a, button, .list-group-item, .interactable, [role="button"]')) {
-                pushCandidate(child, 'options');
+            if (!(child instanceof HTMLElement) || NON_ITEM_TAGS.has(child.tagName)) continue;
+            if (isOwnElementHidden(child)) continue;
+            if (child.matches(`${INTERACTIVE_MENU_SELECTOR}, .interactable`)) {
+                pushCandidate(child, 'options', optContent);
             } else {
-                const nested = [...child.querySelectorAll('a, button, .list-group-item, [role="button"]')].filter(
-                    n => !isMenuItemHidden(n),
-                );
-                if (nested.length > 0) {
-                    for (const item of nested) pushCandidate(item, 'options');
-                }
+                const { visible } = collectTopLevelInteractiveItems(child, optContent);
+                for (const item of visible) pushCandidate(item, 'options', optContent);
             }
         }
     }
@@ -1304,32 +1414,51 @@ function scheduleSyncInputMenuButtons() {
     });
 }
 
+function clearInputMenuRetryTimers() {
+    for (const timer of inputMenuRetryTimers) clearTimeout(timer);
+    inputMenuRetryTimers = [];
+}
+
 function bindInputMenuObserver() {
     inputMenuObserver?.disconnect();
     inputMenuObserver = null;
+    observedInputMenus.clear();
+    clearInputMenuRetryTimers();
     if (typeof MutationObserver !== 'function') return;
 
     const attachTargets = () => {
-        const targets = [document.getElementById('extensionsMenu'), document.getElementById('options')].filter(Boolean);
-        if (targets.length === 0) return false;
-        const obs = new MutationObserver(() => scheduleSyncInputMenuButtons());
-        for (const t of targets) {
-            obs.observe(t, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+        const extMenu = document.getElementById('extensionsMenu');
+        const optionsMenu = document.getElementById('options');
+        const targets = [extMenu, optionsMenu].filter(el => el instanceof HTMLElement);
+        if (targets.length > 0) {
+            if (!inputMenuObserver) {
+                inputMenuObserver = new MutationObserver(() => scheduleSyncInputMenuButtons());
+            }
+            for (const t of targets) {
+                if (observedInputMenus.has(t)) continue;
+                inputMenuObserver.observe(t, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['style', 'class', 'hidden'],
+                });
+                observedInputMenus.add(t);
+            }
+            syncCommunityMenuButtonVisibility();
         }
-        inputMenuObserver = obs;
-        syncCommunityMenuButtonVisibility();
-        return true;
+        return Boolean(extMenu && optionsMenu);
     };
 
     if (!attachTargets()) {
-        // #extensionsMenu 是在 extensions.js 异步模板渲染后才追加到 body 的，延迟补挂一次
-        window.setTimeout(() => {
-            if (rail && !inputMenuObserver) attachTargets();
-        }, 1200);
-        window.setTimeout(() => {
-            if (rail && !inputMenuObserver) attachTargets();
-            else syncCommunityMenuButtonVisibility();
-        }, 3200);
+        // #extensionsMenu 是在 extensions.js 异步模板渲染后才追加到 body 的，若先只找到 #options 仍须延迟补挂 #extensionsMenu
+        for (const delay of [800, 2000, 4000]) {
+            const id = window.setTimeout(() => {
+                if (!rail) return;
+                attachTargets();
+                syncCommunityMenuButtonVisibility();
+            }, delay);
+            inputMenuRetryTimers.push(id);
+        }
     }
 }
 
@@ -1367,7 +1496,7 @@ function renderRailPopupMenu(kind) {
     const items = kind === 'tt' ? tt : community;
     railMenuItems = items;
 
-    const title = kind === 'tt' ? 'TauriTavern 工具' : '社区扩展菜单';
+    const title = kind === 'tt' ? 'TauriTavern 工具' : '扩展快捷菜单';
     railPopupMenu.innerHTML = `
         <div class="st-rm-head">
             <span>${esc(title)}</span>
@@ -1455,7 +1584,7 @@ function syncDrawerShortLabels() {
             .replace(/[\r\n].*$/, '')
             .trim();
         toggle.dataset.btuLabel = raw ? raw.slice(0, 5) : '插件';
-        toggle.dataset.btuLabelFull = raw ? raw.slice(0, 22) : '第三方插件';
+        toggle.dataset.btuLabelFull = raw ? raw.slice(0, 22) : '扩展插件';
     }
 }
 
@@ -2148,8 +2277,8 @@ function maybeShowReadHint() {
     if (textEl) {
         textEl.textContent =
             mode === 'mob'
-                ? '点边缘半透明耳标可展开导航与设置栏，点「收起」或空白处隐藏；支持在「界面设置」自定义位置与横纵布局'
-                : '两侧分别为阅读导航栏与酒馆设置栏，支持在「界面设置」自由调整位置与横纵排布';
+                ? '点击贴边按钮展开工具栏，点击空白处或「收起」隐藏'
+                : '两侧为阅读导航与酒馆设置栏，可自由调整位置与排布';
     }
     activeHintMode = mode;
     readHint.classList.add('is-show');
@@ -2467,7 +2596,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
             </button>
         </div>
         <div class="st-rail-sep" aria-hidden="true"></div>
-        <button type="button" class="st-rail-item st-mob-hub-btn" data-act="toggle-mob-hub" title="展开酒馆原生设置与插件顶栏功能" aria-label="酒馆功能">
+        <button type="button" class="st-rail-item st-mob-hub-btn" data-act="toggle-mob-hub" title="展开酒馆功能菜单" aria-label="酒馆功能">
             <i class="fa-solid fa-table-cells-large"></i>
             <span class="st-rail-text">酒馆</span>
         </button>
@@ -2475,13 +2604,13 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         <div class="st-rail-tail${showTtTools ? ' is-tt' : ''}">
             ${
                 showTtTools
-                    ? `<button type="button" class="st-rail-item is-tt-menu" data-act="tt-menu" title="TauriTavern 快捷工具（同步、日志、请求查看器、刷新）" aria-label="TT 工具">
+                    ? `<button type="button" class="st-rail-item is-tt-menu" data-act="tt-menu" title="TauriTavern 工具" aria-label="TT 工具">
                            <i class="fa-solid fa-bolt"></i>
                            <span class="st-rail-text">TT</span>
                        </button>`
                     : ''
             }
-            <button type="button" class="st-rail-item is-ext-menu" data-act="community-menu" title="社区扩展快捷菜单" aria-label="社区扩展" hidden>
+            <button type="button" class="st-rail-item is-ext-menu" data-act="community-menu" title="扩展快捷菜单" aria-label="扩展快捷菜单" hidden>
                 <i class="fa-solid fa-wand-magic-sparkles"></i>
                 <span class="st-rail-text">插件</span>
             </button>
@@ -2504,28 +2633,28 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     readLeft.id = 'st-read-left';
     readLeft.setAttribute('aria-label', '阅读导航');
     readLeft.innerHTML = `
-        <button type="button" class="st-edge-tab st-edge-tab-left" data-act="expand-all" title="展开左侧导航与右侧设置栏" aria-label="展开阅读导航与设置栏">
+        <button type="button" class="st-edge-tab st-edge-tab-left" data-act="expand-all" title="展开工具栏" aria-label="展开导航与设置栏">
             <i class="fa-solid fa-chevron-right"></i>
             <span class="st-edge-bar" aria-hidden="true"></span>
         </button>
         <div class="st-rl-panel">
-            <button type="button" class="st-rl-btn" data-act="go-shelf" title="退回角色卡首页（自动清理角色沙箱脚本）">
+            <button type="button" class="st-rl-btn" data-act="go-shelf" title="返回角色卡书架">
                 <i class="fa-solid fa-chevron-left"></i>
                 <span>角色卡</span>
             </button>
-            <button type="button" class="st-rl-btn" data-act="char-detail" title="查看当前角色存档、统计与详情">
+            <button type="button" class="st-rl-btn" data-act="char-detail" title="角色详情与存档">
                 <i class="fa-regular fa-id-card"></i>
                 <span>详情</span>
             </button>
-            <button type="button" class="st-rl-btn" data-act="scroll-top" title="跳到当前消息顶部（已在顶部时跳上一条）">
+            <button type="button" class="st-rl-btn" data-act="scroll-top" title="回到本条顶部 / 上一条">
                 <i class="fa-solid fa-chevron-up"></i>
-                <span>消息顶</span>
+                <span>顶部</span>
             </button>
-            <button type="button" class="st-rl-btn" data-act="scroll-bottom" title="滚动到最新消息底部">
+            <button type="button" class="st-rl-btn" data-act="scroll-bottom" title="滚动到底部">
                 <i class="fa-solid fa-chevron-down"></i>
                 <span>底部</span>
             </button>
-            <button type="button" class="st-rl-btn st-rl-collapse" data-act="collapse-all" title="同步收起左右工具栏">
+            <button type="button" class="st-rl-btn st-rl-collapse" data-act="collapse-all" title="收起工具栏">
                 <i class="fa-solid fa-angles-left"></i>
                 <span>收起</span>
             </button>
@@ -2552,7 +2681,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     readHint.setAttribute('role', 'status');
     readHint.innerHTML = `
         <i class="fa-solid fa-sliders" aria-hidden="true"></i>
-        <span class="st-read-hint-text">点边缘半透明耳标可展开导航与设置栏，点「收起」或空白处隐藏；支持在「界面设置」自定义位置与横纵布局</span>
+        <span class="st-read-hint-text">点击贴边按钮展开工具栏，点击空白处或「收起」隐藏</span>
         <div class="st-read-hint-acts">
             <button type="button" class="st-read-hint-btn" data-act="open-layout-settings">去调整</button>
             <button type="button" class="st-read-hint-btn st-read-hint-ok" data-act="dismiss-hint">知道了</button>
@@ -2760,6 +2889,8 @@ export function unmountChrome() {
     formResizeObserver = null;
     inputMenuObserver?.disconnect();
     inputMenuObserver = null;
+    observedInputMenus.clear();
+    clearInputMenuRetryTimers();
     holderLabelObserver?.disconnect();
     holderLabelObserver = null;
     unbindThemeChromeObservers();

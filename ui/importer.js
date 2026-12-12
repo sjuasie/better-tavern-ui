@@ -358,17 +358,17 @@ function classifyJsonObject(json, fileName) {
         if (json.length > 0 && json.every(x => x && typeof x === 'object' && 'findRegex' in x)) {
             return {
                 type: 'regex',
-                name: stem || `正则合集 (${json.length}条)`,
+                name: stem || `正则合集 (${json.length} 条)`,
                 detail: `${json.length} 条正则脚本`,
                 presetApi: null,
                 cardMeta: null,
             };
         }
-        return { type: 'unknown', name: stem, detail: '未识别的 JSON 数组', presetApi: null, cardMeta: null };
+        return { type: 'unknown', name: stem, detail: '无法识别的 JSON 文件', presetApi: null, cardMeta: null };
     }
 
     if (!json || typeof json !== 'object') {
-        return { type: 'unknown', name: stem, detail: '无效 JSON 内容', presetApi: null, cardMeta: null };
+        return { type: 'unknown', name: stem, detail: '无效的 JSON 文件', presetApi: null, cardMeta: null };
     }
 
     if (Array.isArray(json.qrList)) {
@@ -402,7 +402,7 @@ function classifyJsonObject(json, fileName) {
         return {
             type: 'character',
             name: cardMeta.name || stem,
-            detail: json.spec ? `角色卡 (${json.spec})` : '角色卡 JSON',
+            detail: json.spec === 'chara_card_v3' ? '角色卡 (V3)' : json.spec === 'chara_card_v2' ? '角色卡 (V2)' : '角色卡 JSON',
             presetApi: null,
             cardMeta,
         };
@@ -440,7 +440,7 @@ function classifyJsonObject(json, fileName) {
         const cssStr = typeof json.custom_css === 'string' ? json.custom_css.trim() : '';
         const parts = ['UI 主题'];
         if (cssStr.length > 0) parts.push(`自定义 CSS ${(cssStr.length / 1024).toFixed(1)} KB`);
-        if (cssStr.includes('@import')) parts.push('含 @import');
+        if (cssStr.includes('@import')) parts.push('含外部样式引用');
         return {
             type: 'theme',
             name: String(json.name ?? '').trim() || stem,
@@ -459,7 +459,7 @@ function classifyJsonObject(json, fileName) {
         return {
             type: 'preset',
             name: stem,
-            detail: 'Chat Completion 预设',
+            detail: '对话补全预设',
             presetApi: 'openai',
             cardMeta: null,
         };
@@ -478,7 +478,7 @@ function classifyJsonObject(json, fileName) {
         };
     }
 
-    return { type: 'unknown', name: stem, detail: '无法自动判定类型', presetApi: null, cardMeta: null };
+    return { type: 'unknown', name: stem, detail: '无法识别的文件类型', presetApi: null, cardMeta: null };
 }
 
 function buildCharacterFields(cardMeta, fallbackName, { dropHeavyBook = false } = {}) {
@@ -572,7 +572,7 @@ async function inspectFileClassic(file) {
                 presetApi: null,
                 originalName: stem,
                 targetName: stem,
-                detail: `JSON 解析失败：${err.message}`,
+                detail: '文件格式无效，无法解析 JSON',
                 action: 'skip',
                 status: 'pending',
                 message: '',
@@ -590,7 +590,7 @@ async function inspectFileClassic(file) {
         presetApi: null,
         originalName: stem,
         targetName: stem,
-        detail: `不支持的文件后缀 .${ext || '?'}`,
+        detail: ext ? `不支持的文件格式（.${ext}）` : '不支持的文件格式',
         action: 'skip',
         status: 'pending',
         message: '',
@@ -669,7 +669,7 @@ async function inspectFileFast(file, existingTagSet = null) {
                 presetApi: null,
                 originalName: stem,
                 targetName: stem,
-                detail: `JSON 解析失败：${err.message}`,
+                detail: '文件格式无效，无法解析 JSON',
                 action: 'skip',
                 status: 'pending',
                 message: '',
@@ -687,7 +687,7 @@ async function inspectFileFast(file, existingTagSet = null) {
         presetApi: null,
         originalName: stem,
         targetName: stem,
-        detail: `不支持的文件后缀 .${ext || '?'}`,
+        detail: ext ? `不支持的文件格式（.${ext}）` : '不支持的文件格式',
         action: 'skip',
         status: 'pending',
         message: '',
@@ -867,10 +867,10 @@ function evaluateConflicts() {
                 kind: 'batch',
                 blocking: isTheme,
                 reason: isTheme
-                    ? `队列中存在同名 UI 主题「${clean}」· 按原生机制拒绝同名导入，请改名、点「自动改名」或跳过`
+                    ? `队列中存在同名 UI 主题「${clean}」，无法重复导入，请改名或跳过`
                     : item.type === 'character'
-                      ? '队列中存在同名角色卡（直接导入将由酒馆自动编号，也可手动改名）'
-                      : '与本次队列中另一项同名（可点「自动改名」避免互相覆盖）',
+                      ? '队列中存在同名角色卡，直接导入将自动编号'
+                      : '与队列中另一项同名，直接导入可能互相覆盖',
             };
         } else if (existsInST) {
             const isTheme = item.type === 'theme';
@@ -878,10 +878,10 @@ function evaluateConflicts() {
                 kind: 'existing',
                 blocking: isTheme,
                 reason: isTheme
-                    ? `已存在同名 UI 主题「${clean}」· 按酒馆原生机制拒绝同名导入，请改名、点「自动改名」或跳过`
+                    ? `已存在同名 UI 主题「${clean}」，无法重复导入，请改名或跳过`
                     : item.type === 'character'
-                      ? `库中已有「${clean}」· 可直接导入（酒馆自动编号保留两份），也可改名或覆盖原卡`
-                      : `库中已有同名${TYPE_META[item.type].label}「${clean}」· 直接导入将覆盖原项，或点自动改名保留两份`,
+                      ? `库中已有「${clean}」，直接导入将自动编号保留两份`
+                      : `库中已有同名${TYPE_META[item.type].label}「${clean}」，直接导入将覆盖原项`,
                 existingChar,
             };
         } else {
@@ -1186,9 +1186,9 @@ async function importOneItemClassic(item) {
             body: formData,
             cache: 'no-cache',
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(`请求失败（${res.status}）`);
         const data = await res.json();
-        if (data?.error || !data?.file_name) throw new Error(String(data?.error || '后端未返回角色文件名'));
+        if (data?.error || !data?.file_name) throw new Error(String(data?.error || '导入失败，未获取到角色信息'));
 
         let finalAvatar = `${data.file_name}.png`;
 
@@ -1320,7 +1320,7 @@ async function importOneItemClassic(item) {
         const pmMod = await import('/scripts/preset-manager.js');
         const api = item.presetApi || 'openai';
         const pm = pmMod.getPresetManager(api) ?? pmMod.getPresetManager('openai');
-        if (!pm) throw new Error('无法获取酒馆预设管理器');
+        if (!pm) throw new Error('当前无法保存预设，请刷新后重试');
         await pm.savePreset(targetName, structuredClone(item.json));
         return `已导入预设「${targetName}」`;
     }
@@ -1361,7 +1361,7 @@ async function importOneItemClassic(item) {
             QuickReplySet.list.push(newSet);
         }
         await newSet.save();
-        return `已导入快速回复集「${targetName}」`;
+        return `已导入快速回复「${targetName}」`;
     }
 
     if (item.type === 'theme') {
@@ -1374,7 +1374,7 @@ async function importOneItemClassic(item) {
 async function importThemeObject(targetName, themeData) {
     const ctx = getCtx();
     if (!themeData || typeof themeData !== 'object' || Array.isArray(themeData)) {
-        throw new Error('无效的 UI 主题 JSON');
+        throw new Error('无效的 UI 主题文件');
     }
     const cloned = structuredClone(themeData);
     cloned.name = targetName;
@@ -1383,7 +1383,7 @@ async function importThemeObject(targetName, themeData) {
         withHydratedUserSettingsPanel(async () => {
             const currentNames = readNativeThemeNames();
             if (currentNames.some(n => n.toLowerCase() === targetName.toLowerCase())) {
-                throw new Error(`已存在同名 UI 主题「${targetName}」，按酒馆原生机制拒绝导入`);
+                throw new Error(`已存在同名 UI 主题「${targetName}」，无法重复导入`);
             }
 
             const nativeInput = document.getElementById('ui_preset_import_file');
@@ -1416,7 +1416,7 @@ async function importThemeObject(targetName, themeData) {
                     existingCache?.theme?.add(targetName.toLowerCase());
                     return `已导入 UI 主题「${targetName}」（可在用户设置中切换）`;
                 }
-                throw new Error(`UI 主题「${targetName}」被酒馆原生机制拒绝或已取消导入`);
+                throw new Error(`UI 主题「${targetName}」导入失败或已取消`);
             }
 
             const puMod = await import('/scripts/power-user.js');
@@ -1437,7 +1437,7 @@ async function importThemeObject(targetName, themeData) {
                 headers: ctx.getRequestHeaders(),
                 body: JSON.stringify(payload),
             });
-            if (!res.ok) throw new Error(`保存主题失败（HTTP ${res.status}）`);
+            if (!res.ok) throw new Error(`保存主题失败（${res.status}）`);
 
             const sel = document.getElementById('themes');
             if (sel instanceof HTMLSelectElement && ![...sel.options].some(o => o.value === targetName)) {
@@ -1495,9 +1495,9 @@ async function importOneItemFast(item, batchState) {
             cache: 'no-cache',
         });
         uploadFile = null;
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(`请求失败（${res.status}）`);
         const data = await res.json();
-        if (data?.error || !data?.file_name) throw new Error(String(data?.error || '后端未返回角色文件名'));
+        if (data?.error || !data?.file_name) throw new Error(String(data?.error || '导入失败，未获取到角色信息'));
 
         let finalAvatar = `${data.file_name}.png`;
         batchState.touchedChars = true;
@@ -1645,7 +1645,7 @@ async function importOneItemFast(item, batchState) {
         const pmMod = await import('/scripts/preset-manager.js');
         const api = item.presetApi || 'openai';
         const pm = pmMod.getPresetManager(api) ?? pmMod.getPresetManager('openai');
-        if (!pm) throw new Error('无法获取酒馆预设管理器');
+        if (!pm) throw new Error('当前无法保存预设，请刷新后重试');
         const raw = await readJsonFile(item.file);
         await pm.savePreset(targetName, raw);
         existingCache?.preset?.add(targetName.toLowerCase());
@@ -1686,7 +1686,7 @@ async function importOneItemFast(item, batchState) {
         else QuickReplySet.list.push(newSet);
         await newSet.save();
         existingCache?.quickreply?.add(targetName.toLowerCase());
-        return `已导入快速回复集「${targetName}」`;
+        return `已导入快速回复「${targetName}」`;
     }
 
     if (item.type === 'theme') {
@@ -1731,7 +1731,7 @@ function renderCharacterExtraHtml(item, existingTagSet) {
                     <input type="text" class="st-imp-world-input" data-id="${item.id}" value="${esc(wName)}" placeholder="输入世界书名称…"${disabled || !item.importWorldBook ? ' disabled' : ''}>
                     ${
                         worldExists && item.importWorldBook && !disabled
-                            ? `<span class="st-imp-world-note" title="世界书库中已有同名书，直接导入将覆盖，或点自动改名">同名将覆盖</span>
+                            ? `<span class="st-imp-world-note" title="书库中已有同名世界书，直接导入将覆盖">同名将覆盖</span>
                                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename-world" data-id="${item.id}">自动改名</button>`
                             : ''
                     }
@@ -1741,7 +1741,7 @@ function renderCharacterExtraHtml(item, existingTagSet) {
         worldRowHtml = `
             <div class="st-imp-rename-row">
                 <label class="st-imp-rename-lab">绑定世界书</label>
-                <input type="text" class="st-imp-world-input" list="${WORLD_DATALIST_ID}" data-id="${item.id}" value="${esc(wName)}" placeholder="留空不修改，或输入/选择已有世界书名…"${disabled ? ' disabled' : ''}>
+                <input type="text" class="st-imp-world-input" list="${WORLD_DATALIST_ID}" data-id="${item.id}" value="${esc(wName)}" placeholder="留空不修改，或选择已有世界书…"${disabled ? ' disabled' : ''}>
             </div>`;
     }
 
@@ -1756,7 +1756,7 @@ function renderCharacterExtraHtml(item, existingTagSet) {
                 const on = selected.has(t);
                 const exists = existingTagSet.has(t.toLowerCase());
                 return `
-                    <button type="button" class="st-imp-tag-pill${on ? ' is-on' : ''}${exists ? ' is-known' : ''}" data-act="toggle-tag" data-id="${item.id}" data-tag-name="${esc(t)}"${disabled ? ' disabled' : ''} title="${exists ? '书架中已有此标签 · ' : ''}点击切换是否导入">
+                    <button type="button" class="st-imp-tag-pill${on ? ' is-on' : ''}${exists ? ' is-known' : ''}" data-act="toggle-tag" data-id="${item.id}" data-tag-name="${esc(t)}"${disabled ? ' disabled' : ''} title="${exists ? '库中已有此标签 · ' : ''}点击切换是否导入">
                         ${exists ? '<i class="st-imp-tag-dot" aria-hidden="true"></i>' : ''}
                         <span>${esc(t)}</span>
                         <i class="fa-solid ${on ? 'fa-check' : 'fa-plus'} st-imp-tag-ico"></i>
@@ -1769,7 +1769,7 @@ function renderCharacterExtraHtml(item, existingTagSet) {
                 <div class="st-imp-tags-head">
                     <label class="st-imp-chk">
                         <input type="checkbox" data-field="toggle-all-tags" data-id="${item.id}"${allChecked ? ' checked' : ''}${disabled ? ' disabled' : ''}>
-                        <span>导入作者自带标签（已选 ${checkedCount} / ${tags.length}，默认不导入）</span>
+                        <span>导入作者自带标签（已选 ${checkedCount} / ${tags.length}）</span>
                     </label>
                     ${
                         checkedCount > 0
@@ -1825,7 +1825,7 @@ function buildFullItemRowHtml(item, existingTagSet, { allowCollapseBtn = false }
                     <span class="st-imp-badge is-${meta.tone}"><i class="${meta.icon}"></i> ${meta.label}</span>
                     <span class="st-imp-file" title="${esc(item.file.name)}">${esc(item.targetName)}</span>
                     <span class="st-imp-state is-ok"><i class="fa-solid fa-circle-check"></i> ${esc(item.message || '已导入')}</span>
-                    <button type="button" class="st-icon-btn st-imp-rm" data-act="remove" data-id="${item.id}" title="从列表移除"${importing ? ' disabled' : ''}>
+                    <button type="button" class="st-icon-btn st-imp-rm" data-act="remove" data-id="${item.id}" title="移出队列"${importing ? ' disabled' : ''}>
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </div>
@@ -1916,8 +1916,8 @@ function buildCompactRowHtml(item) {
     if (isDone) return buildFullItemRowHtml(item, new Set(), { allowCollapseBtn: false });
 
     const wiBtn = item.hasCharacterBook
-        ? `<button type="button" class="st-imp-wi-pill${item.importWorldBook ? ' is-on' : ''}" data-act="toggle-world-inline" data-id="${item.id}"${importing || isSkipped ? ' disabled' : ''} title="点击快速切换是否导入内嵌世界书">
-               <i class="fa-solid fa-book-atlas"></i> ${item.bookEntryCount}条
+        ? `<button type="button" class="st-imp-wi-pill${item.importWorldBook ? ' is-on' : ''}" data-act="toggle-world-inline" data-id="${item.id}"${importing || isSkipped ? ' disabled' : ''} title="点击切换是否导入内嵌世界书">
+               <i class="fa-solid fa-book-atlas"></i> ${item.bookEntryCount} 条
            </button>`
         : '';
 
@@ -1925,12 +1925,12 @@ function buildCompactRowHtml(item) {
         hasConflict && item.status !== 'running'
             ? `${
                   item.conflict.kind !== 'empty'
-                      ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${item.id}" title="自动重命名">改名</button>`
+                      ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${item.id}" title="自动改名">改名</button>`
                       : ''
               }${
                   item.conflict.kind === 'existing' && item.type === 'character'
                       ? `<button type="button" class="st-btn ${willOverwrite ? 'st-btn-danger' : 'st-btn-ghost'} st-btn-xs" data-act="toggle-overwrite" data-id="${item.id}">${
-                            willOverwrite ? '消覆' : '覆盖'
+                            willOverwrite ? '不覆盖' : '覆盖'
                         }</button>`
                       : ''
               }`
@@ -1944,7 +1944,7 @@ function buildCompactRowHtml(item) {
                 ${wiBtn}
                 ${stateHtml}
                 ${quickConflict}
-                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-expand" data-id="${item.id}" title="展开编辑角色名、世界书名与作者标签">编辑</button>
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-expand" data-id="${item.id}" title="展开编辑">编辑</button>
                 <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-skip" data-id="${item.id}"${importing ? ' disabled' : ''}>${isSkipped ? '恢复' : '跳过'}</button>
                 <button type="button" class="st-icon-btn st-imp-rm" data-act="remove" data-id="${item.id}" title="移出队列"${importing ? ' disabled' : ''}>
                     <i class="fa-solid fa-xmark"></i>
@@ -1968,13 +1968,13 @@ function renderClassicHeroHtml() {
             </div>
             <div class="st-imp-hero-btns">
                 <button type="button" class="st-btn st-btn-primary st-imp-pick-main" data-act="pick-more">
-                    <i class="fa-solid fa-folder-open"></i> 从资源管理器选择文件（支持多选）
+                    <i class="fa-solid fa-folder-open"></i> 选择文件（支持多选）
                 </button>
                 <button type="button" class="st-btn st-btn-ghost" data-imp-tab="url">
-                    <i class="fa-solid fa-link"></i> 从 URL 链接导入
+                    <i class="fa-solid fa-link"></i> 从外部链接导入
                 </button>
             </div>
-            <div class="st-imp-hero-hint">导入角色卡前可修改卡名、编辑绑定世界书名，并自由决定是否导入作者自带标签</div>
+            <div class="st-imp-hero-hint">导入前可修改名称、绑定世界书或选择是否保留作者标签</div>
         </div>`;
 }
 
@@ -2010,17 +2010,17 @@ function updateFooterClassic() {
     }
 
     if (importing) {
-        summaryEl.textContent = `正在导入中（已完成 ${doneItems.length} / ${doneItems.length + pendingItems.length}）…`;
+        summaryEl.textContent = `正在导入（已完成 ${doneItems.length} / ${doneItems.length + pendingItems.length}）…`;
     } else if (blockingItems.length > 0) {
         const reasons = [];
-        if (blockingConflict.length > 0) reasons.push(`${blockingConflict.length} 项同名冲突（拒绝导入）`);
+        if (blockingConflict.length > 0) reasons.push(`${blockingConflict.length} 项同名冲突`);
         if (blockingEmpty.length > 0) reasons.push(`${blockingEmpty.length} 项名称为空`);
         summaryEl.textContent = `存在 ${reasons.join('、')}，请改名或跳过后再导入`;
     } else {
         const parts = [`准备导入 ${pendingItems.length} 项`];
         if (doneItems.length > 0) parts.push(`已完成 ${doneItems.length} 项`);
         if (errorItems.length > 0) parts.push(`失败 ${errorItems.length} 项`);
-        if (noticeCount > 0) parts.push(`${noticeCount} 项有同名提示（可直接忽略导入）`);
+        if (noticeCount > 0) parts.push(`${noticeCount} 项有同名提示`);
         summaryEl.textContent = parts.join(' · ');
     }
 
@@ -2091,20 +2091,20 @@ function renderModalClassic() {
     const batchRenameBar =
         pendingItems.length > 0
             ? `<div class="st-imp-batch-bar">
-                   <label class="st-imp-chk" title="开启后，队列中及后续新拖入的所有同名项将自动按 (2)、(3)… 编号重命名，便于大批量重复导入测试">
+                   <label class="st-imp-chk" title="开启后，队列中及新加入的同名项将自动按 (2)、(3)… 编号改名">
                        <input type="checkbox" data-field="auto-rename-mode"${autoRenameConflicts ? ' checked' : ''}${importing ? ' disabled' : ''}>
-                       <span>同名自动重命名（新增文件自动编号防冲突）</span>
+                       <span>同名自动改名</span>
                    </label>
                    <button type="button" class="st-btn ${totalRenameNeeded > 0 ? 'st-btn-primary' : 'st-btn-ghost'} st-btn-xs" data-act="batch-auto-rename"${importing || totalRenameNeeded === 0 ? ' disabled' : ''}>
                        <i class="fa-solid fa-wand-magic-sparkles"></i>
-                       <span>${totalRenameNeeded > 0 ? `一键自动重命名 (${totalRenameNeeded})` : '当前无同名冲突'}</span>
+                       <span>${totalRenameNeeded > 0 ? `一键自动改名 (${totalRenameNeeded})` : '无同名冲突'}</span>
                    </button>
                </div>`
             : '';
 
     const globalTagBar = hasPendingTaggedChars
         ? `<div class="st-imp-gtag-bar">
-               <span class="st-imp-gtag-lab"><i class="fa-solid fa-tags"></i> 批量处理作者自带标签：</span>
+               <span class="st-imp-gtag-lab"><i class="fa-solid fa-tags"></i> 作者自带标签：</span>
                <div class="st-seg st-imp-gtag-seg">
                    <button type="button" data-gtag-mode="none" class="${globalTagMode === 'none' ? 'is-active' : ''}"${importing ? ' disabled' : ''}>不导入（推荐）</button>
                    <button type="button" data-gtag-mode="existing" class="${globalTagMode === 'existing' ? 'is-active' : ''}"${importing ? ' disabled' : ''}>仅库中已有</button>
@@ -2229,25 +2229,25 @@ function renderProgressBarFast(stats = null) {
     if (scanning) {
         const total = Math.max(1, scanTotal);
         pct = Math.min(100, Math.round((scanDone / total) * 100));
-        labelHtml = `<i class="fa-solid fa-spinner fa-spin"></i> 正在切片扫描：<strong>${scanDone}</strong> / ${scanTotal}（跳过 IDAT 像素）`;
+        labelHtml = `<i class="fa-solid fa-spinner fa-spin"></i> 正在扫描文件：<strong>${scanDone}</strong> / ${scanTotal}`;
         actHtml = `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="cancel-scan">停止扫描</button>`;
     } else if (finishingBatch) {
         pct = 100;
-        labelHtml = `<i class="fa-solid fa-spinner fa-spin"></i> 正在统一刷新角色库与世界书索引…`;
+        labelHtml = `<i class="fa-solid fa-spinner fa-spin"></i> 正在刷新列表…`;
     } else if (importing) {
         const total = Math.max(1, batchTargetTotal);
         pct = Math.min(100, Math.round((batchDoneTotal / total) * 100));
         const curHint = batchCurrentLabel ? ` · ${esc(batchCurrentLabel)}` : '';
-        labelHtml = `<i class="fa-solid fa-spinner fa-spin"></i> 导入进度：成功 <strong>${s.ok}</strong> · 失败 <strong class="is-err">${s.error}</strong> · 跳过 ${s.skipped} / 待处理 ${total} (${pct}%)${curHint}`;
+        labelHtml = `<i class="fa-solid fa-spinner fa-spin"></i> 正在导入：${batchDoneTotal} / ${total} (${pct}%) · 成功 <strong>${s.ok}</strong> · 失败 <strong class="is-err">${s.error}</strong>${curHint}`;
         actHtml = `<button type="button" class="st-btn st-btn-danger st-btn-xs" data-act="cancel-import"${cancelImportRequested ? ' disabled' : ''}>${
-            cancelImportRequested ? '正在停稳…' : '暂停/取消剩余'
+            cancelImportRequested ? '正在停止…' : '停止导入'
         }</button>`;
     } else {
         const denom = Math.max(1, s.ok + s.pending);
         pct = Math.min(100, Math.round((s.ok / denom) * 100));
         labelHtml = `已成功 <strong>${s.ok}</strong> · 失败 <strong class="is-err">${s.error}</strong> · 待导入 ${Math.max(0, s.pending - s.error)} · 已跳过 ${s.skipped}（共 ${s.total}）`;
         if (s.error > 0 && !busy) {
-            actHtml = `<button type="button" class="st-btn st-btn-primary st-btn-xs" data-act="retry-errors">重试失败项 (${s.error})</button>`;
+            actHtml = `<button type="button" class="st-btn st-btn-primary st-btn-xs" data-act="retry-errors">重试失败项（${s.error}）</button>`;
         }
     }
 
@@ -2267,7 +2267,7 @@ function updateFooterFast(stats = null) {
 
     const busy = scanning || importing || finishingBatch;
     if (scanning) {
-        summaryEl.textContent = `正在扫描队列 (${scanDone} / ${scanTotal})…`;
+        summaryEl.textContent = `正在扫描文件（${scanDone} / ${scanTotal}）…`;
         footBtns.innerHTML = `
             <button type="button" class="st-btn st-btn-ghost" data-act="cancel-scan">停止扫描</button>
             <button type="button" class="st-btn st-btn-primary" data-act="confirm" disabled>扫描中…</button>`;
@@ -2275,7 +2275,7 @@ function updateFooterFast(stats = null) {
     }
 
     if (queue.length === 0) {
-        summaryEl.textContent = '支持拖入或选择单个 / 数百张角色卡与资源文件（实验性极速模式已启用）';
+        summaryEl.textContent = '支持拖入或选择单个 / 多个文件';
         footBtns.innerHTML = `
             <button type="button" class="st-btn st-btn-ghost" data-act="close">关闭</button>
             <button type="button" class="st-btn st-btn-primary" data-act="confirm" disabled>确认导入</button>`;
@@ -2292,12 +2292,12 @@ function updateFooterFast(stats = null) {
     }
 
     if (finishingBatch) {
-        summaryEl.textContent = '正在刷新角色库与世界书索引…';
+        summaryEl.textContent = '正在刷新列表…';
     } else if (importing) {
-        summaryEl.textContent = `正在并发导入中（成功 ${s.ok}，失败 ${s.error}，剩余 ${Math.max(0, batchTargetTotal - batchDoneTotal)}）…`;
+        summaryEl.textContent = `正在导入（成功 ${s.ok}，失败 ${s.error}，剩余 ${Math.max(0, batchTargetTotal - batchDoneTotal)}）…`;
     } else if (s.blockingTotal > 0) {
         const reasons = [];
-        if (s.blockingConflict > 0) reasons.push(`${s.blockingConflict} 项同名冲突（拒绝导入）`);
+        if (s.blockingConflict > 0) reasons.push(`${s.blockingConflict} 项同名冲突`);
         if (s.blockingEmpty > 0) reasons.push(`${s.blockingEmpty} 项名称为空`);
         summaryEl.textContent = `存在 ${reasons.join('、')}，请改名或跳过后再导入`;
     } else {
@@ -2310,7 +2310,7 @@ function updateFooterFast(stats = null) {
 
     const disabled = busy || s.pending === 0 || s.blockingTotal > 0;
     const btnText = finishingBatch
-        ? '刷新索引中…'
+        ? '正在刷新…'
         : importing
           ? '正在导入…'
           : s.error > 0 && s.pending === s.error
@@ -2319,7 +2319,7 @@ function updateFooterFast(stats = null) {
 
     const leftBtn = importing
         ? `<button type="button" class="st-btn st-btn-danger" data-act="cancel-import"${cancelImportRequested ? ' disabled' : ''}>${
-              cancelImportRequested ? '正在停止…' : '暂停/取消'
+              cancelImportRequested ? '正在停止…' : '停止导入'
           }</button>`
         : `<button type="button" class="st-btn st-btn-ghost" data-act="close">${s.ok > 0 ? '关闭' : '取消'}</button>`;
 
@@ -2346,13 +2346,13 @@ function renderControlsFast(stats = null) {
     const batchRenameBar =
         s.pending > 0
             ? `<div class="st-imp-batch-bar">
-                   <label class="st-imp-chk" title="开启后，队列中及后续新拖入的所有同名项将自动按 (2)、(3)… 编号重命名">
+                   <label class="st-imp-chk" title="开启后，队列中及新加入的同名项将自动按 (2)、(3)… 编号改名">
                        <input type="checkbox" data-field="auto-rename-mode"${autoRenameConflicts ? ' checked' : ''}${busy ? ' disabled' : ''}>
-                       <span>同名自动重命名（新增文件自动编号防冲突）</span>
+                       <span>同名自动改名</span>
                    </label>
                    <button type="button" class="st-btn ${s.totalRenameNeeded > 0 ? 'st-btn-primary' : 'st-btn-ghost'} st-btn-xs" data-act="batch-auto-rename"${busy || s.totalRenameNeeded === 0 ? ' disabled' : ''}>
                        <i class="fa-solid fa-wand-magic-sparkles"></i>
-                       <span>${s.totalRenameNeeded > 0 ? `一键自动重命名 (${s.totalRenameNeeded})` : '当前无同名冲突'}</span>
+                       <span>${s.totalRenameNeeded > 0 ? `一键自动改名 (${s.totalRenameNeeded})` : '无同名冲突'}</span>
                    </button>
                </div>`
             : '';
@@ -2360,7 +2360,7 @@ function renderControlsFast(stats = null) {
     const batchWorldBar =
         s.pendingWorldBooks > 0
             ? `<div class="st-imp-gtag-bar">
-                   <span class="st-imp-gtag-lab"><i class="fa-solid fa-book-atlas"></i> 批量内嵌世界书（已选 ${s.pendingWorldBooksOn}/${s.pendingWorldBooks}）：</span>
+                   <span class="st-imp-gtag-lab"><i class="fa-solid fa-book-atlas"></i> 内嵌世界书（已选 ${s.pendingWorldBooksOn}/${s.pendingWorldBooks}）：</span>
                    <div class="st-seg st-imp-gtag-seg">
                        <button type="button" data-act="batch-world-on" class="${s.pendingWorldBooksOn === s.pendingWorldBooks ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部导入并绑定</button>
                        <button type="button" data-act="batch-world-off" class="${s.pendingWorldBooksOn === 0 ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部不导入</button>
@@ -2370,7 +2370,7 @@ function renderControlsFast(stats = null) {
 
     const globalTagBar = s.hasPendingTaggedChars
         ? `<div class="st-imp-gtag-bar">
-               <span class="st-imp-gtag-lab"><i class="fa-solid fa-tags"></i> 批量处理作者自带标签：</span>
+               <span class="st-imp-gtag-lab"><i class="fa-solid fa-tags"></i> 作者自带标签：</span>
                <div class="st-seg st-imp-gtag-seg">
                    <button type="button" data-gtag-mode="none" class="${globalTagMode === 'none' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>不导入（推荐）</button>
                    <button type="button" data-gtag-mode="existing" class="${globalTagMode === 'existing' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>仅库中已有</button>
@@ -2393,7 +2393,7 @@ function renderControlsFast(stats = null) {
                    <div class="st-imp-qfilter-right">
                        ${
                            canCompact
-                               ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-full-view" title="在紧凑虚拟行与完整编辑卡片视图之间切换">
+                               ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-full-view" title="切换紧凑列表或完整卡片视图">
                                       <i class="fa-solid ${isCompactNow ? 'fa-expand' : 'fa-compress'}"></i>
                                       <span>${isCompactNow ? '完整卡片视图' : '紧凑列表视图'}</span>
                                   </button>`
@@ -2662,8 +2662,8 @@ function renderModalFast({ preserveScroll = false } = {}) {
         listEl.innerHTML = scanning
             ? `<div class="st-imp-hero">
                    <div class="st-imp-hero-ico"><i class="fa-solid fa-spinner fa-spin"></i></div>
-                   <div class="st-imp-hero-t">正在切片扫描文件元数据…</div>
-                   <div class="st-imp-hero-hint">已完成 ${scanDone} / ${scanTotal}（跳过 PNG 图像像素块）</div>
+                   <div class="st-imp-hero-t">正在扫描文件…</div>
+                   <div class="st-imp-hero-hint">已完成 ${scanDone} / ${scanTotal}</div>
                </div>`
             : renderClassicHeroHtml();
     } else if (filtered.length === 0) {
@@ -2676,7 +2676,7 @@ function renderModalFast({ preserveScroll = false } = {}) {
         listEl.innerHTML = `
             <div class="st-imp-empty-filter">
                 <i class="fa-regular fa-filter"></i>
-                <span>当前筛选条件下没有排队项目（队列共 ${stats.total} 项）</span>
+                <span>当前筛选下没有匹配项（共 ${stats.total} 项）</span>
                 <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-qfilter="all">查看全部</button>
             </div>`;
     } else if (filtered.length <= COMPACT_THRESHOLD) {
@@ -2731,8 +2731,8 @@ function renderUrlLog() {
     if (runBtn) {
         runBtn.disabled = urlBusy;
         runBtn.innerHTML = urlBusy
-            ? '<i class="fa-solid fa-spinner fa-spin"></i> 正在拉取导入…'
-            : '<i class="fa-solid fa-cloud-arrow-down"></i> 开始从 URL 导入';
+            ? '<i class="fa-solid fa-spinner fa-spin"></i> 正在导入…'
+            : '<i class="fa-solid fa-cloud-arrow-down"></i> 开始导入';
     }
     if (!logEl) return;
     if (urlLog.length === 0) {
@@ -2760,7 +2760,7 @@ async function runUrlImport() {
     if (rawLines.length === 0) return;
 
     urlBusy = true;
-    urlLog = rawLines.map(url => ({ url, status: 'run', message: '正在请求酒馆导入…' }));
+    urlLog = rawLines.map(url => ({ url, status: 'run', message: '正在导入…' }));
     renderUrlLog();
 
     const ctx = getCtx();
@@ -2779,7 +2779,7 @@ async function runUrlImport() {
         const utilsMod = await import('/scripts/utils.js');
         const importUrlFn = utilsMod.importFromExternalUrl ?? ctx?.importFromExternalUrl;
         if (typeof importUrlFn !== 'function') {
-            throw new Error('当前酒馆版本不支持 importFromExternalUrl');
+            throw new Error('当前酒馆版本不支持从外部链接导入');
         }
 
         let anyOk = false;
@@ -2787,7 +2787,7 @@ async function runUrlImport() {
             try {
                 await importUrlFn(rawLines[i]);
                 urlLog[i].status = 'ok';
-                urlLog[i].message = '已提交酒馆导入完成';
+                urlLog[i].message = '导入完成';
                 anyOk = true;
             } catch (err) {
                 urlLog[i].status = 'err';
@@ -3031,7 +3031,7 @@ async function runImportQueueFast() {
             onImportedCb?.();
         }
         if (cancelled) {
-            globalThis.toastr?.info?.(`已暂停批量导入：已完成 ${okCount} 项，队列剩余未导入项已保留`);
+            globalThis.toastr?.info?.(`已停止导入：已完成 ${okCount} 项，剩余项目仍保留在队列中`);
         }
     }
 }
@@ -3194,7 +3194,7 @@ export function mountImporter({ onImported } = {}) {
         <div class="st-drop-box">
             <i class="fa-solid fa-file-arrow-up"></i>
             <div class="st-drop-t">松开鼠标导入文件</div>
-            <div class="st-drop-s">自动识别角色卡（PNG / JSON / CHARX）、世界书、预设、正则、快速回复与 UI 主题，可自由改名及控制作者标签</div>
+            <div class="st-drop-s">支持角色卡、世界书、预设、正则、快速回复与 UI 主题</div>
         </div>`;
     document.body.appendChild(dropVeil);
 
@@ -3210,7 +3210,7 @@ export function mountImporter({ onImported } = {}) {
                 </div>
                 <div class="st-seg st-imp-tabs">
                     <button type="button" data-imp-tab="local" class="is-active"><i class="fa-solid fa-folder-open"></i> 本地文件</button>
-                    <button type="button" data-imp-tab="url"><i class="fa-solid fa-link"></i> URL 链接</button>
+                    <button type="button" data-imp-tab="url"><i class="fa-solid fa-link"></i> 外部链接</button>
                 </div>
                 <button type="button" class="st-btn st-btn-ghost st-btn-xs st-imp-pick-btn" data-act="pick-more">
                     <i class="fa-solid fa-plus"></i> 选择文件
@@ -3221,17 +3221,17 @@ export function mountImporter({ onImported } = {}) {
             <div class="st-imp-list"></div>
             <div class="st-imp-url-pane" hidden>
                 <div class="st-imp-url-box">
-                    <div class="st-imp-url-title">从外部链接 / 角色卡 UUID 导入</div>
-                    <p class="st-imp-url-desc">支持 Chub / CharacterAI / Pygmalion / GitHub Raw / PNG 或 JSON 直链（角色卡与世界书均自动识别）。可粘贴多行链接批量导入。</p>
-                    <textarea class="st-imp-url-input" rows="4" placeholder="粘贴一个或多个 URL（每行一个）&#10;例如：https://chub.ai/characters/... 或 https://.../card.png" spellcheck="false"></textarea>
+                    <div class="st-imp-url-title">从外部链接导入</div>
+                    <p class="st-imp-url-desc">支持 Chub、CharacterAI、Pygmalion 及角色卡/世界书直链，每行一个可批量导入。</p>
+                    <textarea class="st-imp-url-input" rows="4" placeholder="粘贴一个或多个链接（每行一个）&#10;例如：https://chub.ai/characters/... 或 https://.../card.png" spellcheck="false"></textarea>
                     <label class="st-imp-chk st-imp-url-opt">
                         <input type="checkbox" class="st-imp-url-skip-tags" checked>
-                        <span>跳过作者自带标签（取消勾选则按酒馆原设置询问或导入）</span>
+                        <span>跳过作者自带标签</span>
                     </label>
                     <div class="st-imp-url-bar">
-                        <span class="st-imp-url-note">由酒馆服务端直接拉取解析，与原生 URL 导入完全一致</span>
+                        <span class="st-imp-url-note">导入完成后自动刷新列表</span>
                         <button type="button" class="st-btn st-btn-primary" data-act="run-url">
-                            <i class="fa-solid fa-cloud-arrow-down"></i> 开始从 URL 导入
+                            <i class="fa-solid fa-cloud-arrow-down"></i> 开始导入
                         </button>
                     </div>
                 </div>
@@ -3375,9 +3375,9 @@ export function mountImporter({ onImported } = {}) {
                 renderModal({ preserveScroll: sessionFastMode });
                 if (total > 0) {
                     const parts = [];
-                    if (renamedItems > 0) parts.push(`${renamedItems} 项名称`);
-                    if (renamedWorlds > 0) parts.push(`${renamedWorlds} 本内嵌世界书`);
-                    globalThis.toastr?.success?.(`已自动重命名 ${parts.join('与')}`);
+                    if (renamedItems > 0) parts.push(`${renamedItems} 个文件`);
+                    if (renamedWorlds > 0) parts.push(`${renamedWorlds} 本世界书`);
+                    globalThis.toastr?.success?.(`已自动改名 ${parts.join('和')}`);
                 }
             }
             return;
@@ -3525,9 +3525,9 @@ export function mountImporter({ onImported } = {}) {
                     const { renamedItems, renamedWorlds } = batchAutoRenameConflicts();
                     if (renamedItems + renamedWorlds > 0) {
                         const parts = [];
-                        if (renamedItems > 0) parts.push(`${renamedItems} 项名称`);
-                        if (renamedWorlds > 0) parts.push(`${renamedWorlds} 本内嵌世界书`);
-                        globalThis.toastr?.success?.(`已开启同名自动重命名，并处理 ${parts.join('与')}`);
+                        if (renamedItems > 0) parts.push(`${renamedItems} 个文件`);
+                        if (renamedWorlds > 0) parts.push(`${renamedWorlds} 本世界书`);
+                        globalThis.toastr?.success?.(`已开启同名自动改名，并处理 ${parts.join('和')}`);
                     }
                 }
                 renderModal({ preserveScroll: sessionFastMode });

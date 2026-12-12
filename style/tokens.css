@@ -4,11 +4,11 @@
  * 关键原则：
  *   1. 全站文字严格三级字号（--st-fs-lg 15px / --st-fs-md 13px / --st-fs-sm 11.5px），
  *      控件高度统一三级（--st-ctl-sm 26px / --st-ctl-md 32px / --st-ctl-lg 36px），顶栏统一 50px。
- *   2. --sh-* 作用于非阅读页（书架/工作台/世界书/详情/导入器）及由其唤起的酒馆原生弹窗/下拉层，
- *      支持 theme / light / paper(文库纸) / dusk(暮色纸) 皮肤；
- *      同步重映射 --SmartTheme*、--black* / --grey* / --white* 与常见主题变量，彻底根治原生弹窗漏黑。
- *   3. --rd-* 仅作用于阅读页两侧控件，严格跟随当前阅读舞台（酒馆主题/社区 CSS，或按需加载的
- *      文库纸/暮色纸内置阅读主题），绝不与“仅非阅读页”皮肤串台。
+ *   2. --sh-* 作用于非阅读页（书架/工作台/世界书/详情/导入器）及由其唤起的酒馆原生弹窗/下拉层；
+ *      各内置皮肤与可换色皮肤的令牌由 themes/engine.js 动态注入至 <style id="st-modern-skin-vars">，
+ *      并自动同步重映射 --SmartTheme* 与 --black* / --grey* / --white*，彻底根治原生弹窗漏黑。
+ *   3. --rd-* 仅作用于阅读页两侧控件，严格跟随当前阅读舞台（酒馆主题/社区 CSS，或按需切换的
+ *      内置阅读主题），绝不与“仅非阅读页”皮肤串台。
  * ------------------------------------------------------------------ */
 
 /* 修复酒馆原生 style.css 在 html 上写 -webkit-transform: translateZ(0) 导致的致命问题：
@@ -113,279 +113,20 @@ body.st-modern {
 }
 
 /* 跟随酒馆主题模式时，让原生表单控件（复选框/滚动条等）自动同步明暗配色方案 */
-body.st-modern[data-st-theme-tone='dark'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
+body.st-modern[data-st-theme-tone='dark'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
     color-scheme: dark;
 }
 
-body.st-modern[data-st-theme-tone='light'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
+body.st-modern[data-st-theme-tone='light'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
     color-scheme: light;
     --sh-warn: #b8640b;
 }
 
 /* ==================================================================
- * 皮肤一：阅读器浅色（仅作用于非阅读页及由其唤起的原生弹窗/下拉层）
+ * 皮肤令牌已解耦至 themes/skins/<id>/ 并由 themes/engine.js 统一注入至
+ * <style id="st-modern-skin-vars">（同时支持静态配色与动态实时换色皮肤），
+ * 此处不再硬编码任何具体皮肤色板。
  * ================================================================== */
-
-body.st-modern[data-sh-skin='light'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
-body.st-modern[data-popup-skin='light'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
-    color-scheme: light;
-
-    --sh-bg-solid: #f7f8fa;
-    --sh-bg-rail: #eff1f5;
-    --sh-bg-side: #f5f7fa;
-    --sh-bg-main: #ffffff;
-    --sh-bg-card: #ffffff;
-    --sh-bg-card-hover: #f7f9fc;
-    --sh-bg-input: #f1f4f9;
-
-    --sh-fg: #181c24;
-    --sh-fg2: #525a68;
-    --sh-fg3: #838c9c;
-
-    --sh-line: #e3e7ef;
-    --sh-line-strong: #cdd3df;
-    --sh-hover: #eceff5;
-    --sh-inset-hi: rgba(255, 255, 255, 0.96);
-
-    --sh-accent: #0066cc;
-    --sh-accent-fg: #005bb8;
-    --sh-ring: rgba(0, 102, 204, 0.2);
-    --sh-sel-bg: #ebf3ff;
-    --sh-sel-line: #7ab3ef;
-    --sh-sel-fg: #181c24;
-
-    --sh-primary: #0066cc;
-    --sh-primary-fg: #ffffff;
-    --sh-primary-hover: #0054ad;
-
-    --sh-danger: #d9383a;
-    --sh-danger-bg: rgba(217, 56, 58, 0.09);
-    --sh-danger-line: rgba(217, 56, 58, 0.3);
-    --sh-warn: #b8640b;
-
-    --sh-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
-    --sh-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-    --sh-shadow-md: 0 10px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95);
-    --sh-backdrop: rgba(15, 23, 42, 0.28);
-
-    /* 同步重映射酒馆原生与常见第三方主题变量，杜绝托管控件与原生弹窗漏黑 */
-    --SmartThemeBodyColor: #181c24;
-    --SmartThemeEmColor: #525a68;
-    --SmartThemeUnderlineColor: #0066cc;
-    --SmartThemeQuoteColor: #005bb8;
-    --SmartThemeBorderColor: #cdd3df;
-    --SmartThemeBlurTintColor: #ffffff;
-    --SmartThemeChatTintColor: #f5f7fa;
-    --SmartThemeUserMesBlurTintColor: #f1f4f9;
-    --SmartThemeBotMesBlurTintColor: #ffffff;
-    --SmartThemeShadowColor: transparent;
-    --SmartThemeCheckboxTickColor: #ffffff;
-    --active: #0066cc;
-    --black30a: rgba(15, 23, 42, 0.045);
-    --black50a: rgba(15, 23, 42, 0.075);
-    --black70a: rgba(15, 23, 42, 0.12);
-    --black90a: rgba(15, 23, 42, 0.18);
-    --grey10: #e5e8ef;
-    --grey30: #d0d5e0;
-    --grey30a: rgba(15, 23, 42, 0.08);
-    --grey50: #9aa3b2;
-    --grey70: #6b7280;
-    --grey7070a: rgba(15, 23, 42, 0.14);
-    --greyCAIbg: #f1f4f9;
-    --white20a: rgba(15, 23, 42, 0.05);
-    --white30a: rgba(15, 23, 42, 0.09);
-    --white50a: rgba(15, 23, 42, 0.48);
-    --white70a: rgba(15, 23, 42, 0.72);
-    --white100: #181c24;
-    --main-text-color: #181c24;
-    --italics-text-color: #525a68;
-    --quote-text-color: #005bb8;
-    --code-bg-color: #f1f4f9;
-    --code-text-shadow: transparent;
-    --chat-tint-color: #ffffff;
-    --blur-tint-color: #f5f7fa;
-    --border-color: #cdd3df;
-    --button-hover-bg: #eceff5;
-    --button-hover-border: #0066cc;
-    --extensions_settings-box-shadow: transparent;
-}
-
-/* ==================================================================
- * 皮肤二：文库纸（内置自制「文库纸 / 日轻风格-日间」，支持两档作用域：仅书架 / 全开启）
- *   燕麦再生纸 #E4DFD5 · 软碳素墨 #2C3036 · 水洗绀蓝 #4A6984 · 落日杏木 #C68263
- * ================================================================== */
-
-body.st-modern[data-sh-skin='paper'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
-body.st-modern[data-popup-skin='paper'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
-    color-scheme: light;
-
-    --sh-bg-solid: #e4dfd5;
-    --sh-bg-rail: #dcd6ca;
-    --sh-bg-side: #e7e2d8;
-    --sh-bg-main: #ece8e0;
-    --sh-bg-card: #f5f2eb;
-    --sh-bg-card-hover: #ebe6dc;
-    --sh-bg-input: #e2ddd2;
-
-    --sh-fg: #2c3036;
-    --sh-fg2: #555c66;
-    --sh-fg3: #7c828c;
-
-    --sh-line: rgba(44, 48, 54, 0.14);
-    --sh-line-strong: rgba(44, 48, 54, 0.24);
-    --sh-hover: rgba(74, 105, 132, 0.085);
-    --sh-inset-hi: rgba(255, 253, 248, 0.85);
-
-    --sh-accent: #4a6984;
-    --sh-accent-fg: #3b5870;
-    --sh-ring: rgba(74, 105, 132, 0.24);
-    --sh-sel-bg: rgba(74, 105, 132, 0.12);
-    --sh-sel-line: rgba(74, 105, 132, 0.44);
-    --sh-sel-fg: #2c3036;
-
-    --sh-primary: #4a6984;
-    --sh-primary-fg: #fffdf8;
-    --sh-primary-hover: #3b5870;
-
-    --sh-danger: #b84440;
-    --sh-danger-bg: rgba(184, 68, 64, 0.1);
-    --sh-danger-line: rgba(184, 68, 64, 0.34);
-    --sh-warn: #b66c49;
-
-    --sh-shadow-xs: 0 1px 2px rgba(44, 48, 54, 0.07);
-    --sh-shadow-sm: 0 2px 8px rgba(44, 48, 54, 0.09), inset 0 1px 0 rgba(255, 253, 248, 0.8);
-    --sh-shadow-md: 0 10px 28px rgba(44, 48, 54, 0.14), inset 0 1px 0 rgba(255, 253, 248, 0.88);
-    --sh-backdrop: rgba(44, 48, 54, 0.32);
-
-    /* 同步重映射酒馆原生与第三方主题变量 */
-    --SmartThemeBodyColor: #2c3036;
-    --SmartThemeEmColor: #4a6984;
-    --SmartThemeUnderlineColor: #c68263;
-    --SmartThemeQuoteColor: #4a6984;
-    --SmartThemeBorderColor: rgba(44, 48, 54, 0.2);
-    --SmartThemeBlurTintColor: #f5f2eb;
-    --SmartThemeChatTintColor: #ece8e0;
-    --SmartThemeUserMesBlurTintColor: #e7e2d8;
-    --SmartThemeBotMesBlurTintColor: #f5f2eb;
-    --SmartThemeShadowColor: transparent;
-    --SmartThemeCheckboxTickColor: #fffdf8;
-    --active: #4a6984;
-    --black30a: rgba(44, 48, 54, 0.05);
-    --black50a: rgba(44, 48, 54, 0.085);
-    --black70a: rgba(44, 48, 54, 0.13);
-    --black90a: rgba(44, 48, 54, 0.19);
-    --grey10: #e3ded4;
-    --grey30: #cdc7ba;
-    --grey30a: rgba(44, 48, 54, 0.085);
-    --grey50: #9398a0;
-    --grey70: #606770;
-    --grey7070a: rgba(44, 48, 54, 0.15);
-    --greyCAIbg: #e2ddd2;
-    --white20a: rgba(44, 48, 54, 0.055);
-    --white30a: rgba(44, 48, 54, 0.095);
-    --white50a: rgba(44, 48, 54, 0.48);
-    --white70a: rgba(44, 48, 54, 0.72);
-    --white100: #2c3036;
-    --main-text-color: #2c3036;
-    --italics-text-color: #4a6984;
-    --quote-text-color: #4a6984;
-    --code-bg-color: #e2ddd2;
-    --code-text-shadow: transparent;
-    --chat-tint-color: #ece8e0;
-    --blur-tint-color: #f5f2eb;
-    --border-color: rgba(44, 48, 54, 0.22);
-    --button-hover-bg: #e2ddd2;
-    --button-hover-border: #4a6984;
-    --extensions_settings-box-shadow: transparent;
-}
-
-/* ==================================================================
- * 皮肤三：暮色纸（内置自制「暮色纸 / 日轻风格-深色」，支持两档作用域：仅书架 / 全开启）
- *   暮色黛蓝灰 #1A1E24 · 石膏白 #C9C5BE · 夜色绀蓝 #7395B3 · 落日杏木 #C68263
- * ================================================================== */
-
-body.st-modern[data-sh-skin='dusk'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil),
-body.st-modern[data-popup-skin='dusk'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
-    color-scheme: dark;
-
-    --sh-bg-solid: #1a1e24;
-    --sh-bg-rail: #14181e;
-    --sh-bg-side: #191d23;
-    --sh-bg-main: #1d2229;
-    --sh-bg-card: #262c34;
-    --sh-bg-card-hover: #2e3540;
-    --sh-bg-input: #15191f;
-
-    --sh-fg: #d4d0c8;
-    --sh-fg2: rgba(201, 197, 190, 0.74);
-    --sh-fg3: rgba(201, 197, 190, 0.5);
-
-    --sh-line: rgba(201, 197, 190, 0.11);
-    --sh-line-strong: rgba(201, 197, 190, 0.2);
-    --sh-hover: rgba(115, 149, 179, 0.11);
-    --sh-inset-hi: rgba(255, 255, 255, 0.045);
-
-    --sh-accent: #7395b3;
-    --sh-accent-fg: #8fb0ce;
-    --sh-ring: rgba(115, 149, 179, 0.3);
-    --sh-sel-bg: rgba(115, 149, 179, 0.16);
-    --sh-sel-line: rgba(115, 149, 179, 0.45);
-    --sh-sel-fg: #e2ded6;
-
-    --sh-primary: #6387a7;
-    --sh-primary-fg: #f6f4ef;
-    --sh-primary-hover: #7395b3;
-
-    --sh-danger: #d97875;
-    --sh-danger-bg: rgba(217, 120, 117, 0.14);
-    --sh-danger-line: rgba(217, 120, 117, 0.36);
-    --sh-warn: #c68263;
-
-    --sh-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.36);
-    --sh-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-    --sh-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-    --sh-backdrop: rgba(8, 11, 16, 0.62);
-
-    --SmartThemeBodyColor: #d4d0c8;
-    --SmartThemeEmColor: #7395b3;
-    --SmartThemeUnderlineColor: #c68263;
-    --SmartThemeQuoteColor: #7395b3;
-    --SmartThemeBorderColor: rgba(201, 197, 190, 0.18);
-    --SmartThemeBlurTintColor: #262c34;
-    --SmartThemeChatTintColor: #1a1e24;
-    --SmartThemeUserMesBlurTintColor: #262c34;
-    --SmartThemeBotMesBlurTintColor: #1d2229;
-    --SmartThemeShadowColor: transparent;
-    --SmartThemeCheckboxTickColor: #f6f4ef;
-    --active: #7395b3;
-    --black30a: rgba(0, 0, 0, 0.24);
-    --black50a: rgba(0, 0, 0, 0.42);
-    --black70a: rgba(0, 0, 0, 0.62);
-    --black90a: rgba(0, 0, 0, 0.8);
-    --grey10: #2b313a;
-    --grey30: #3d4551;
-    --grey30a: rgba(201, 197, 190, 0.1);
-    --grey50: #6e7580;
-    --grey70: #9da3ac;
-    --grey7070a: rgba(201, 197, 190, 0.16);
-    --greyCAIbg: #191d23;
-    --white20a: rgba(201, 197, 190, 0.08);
-    --white30a: rgba(201, 197, 190, 0.14);
-    --white50a: rgba(201, 197, 190, 0.5);
-    --white70a: rgba(201, 197, 190, 0.74);
-    --white100: #d4d0c8;
-    --main-text-color: #d4d0c8;
-    --italics-text-color: #7395b3;
-    --quote-text-color: #7395b3;
-    --code-bg-color: #15191f;
-    --code-text-shadow: transparent;
-    --chat-tint-color: #1a1e24;
-    --blur-tint-color: #262c34;
-    --border-color: rgba(201, 197, 190, 0.2);
-    --button-hover-bg: #2e3540;
-    --button-hover-border: #7395b3;
-    --extensions_settings-box-shadow: transparent;
-}
 
 /* ==================================================================
  * 酒馆原生弹窗 / Select2 下拉层 / 浮层皮肤统一（根治原生弹窗残留黑底）

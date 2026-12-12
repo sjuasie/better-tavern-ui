@@ -23,7 +23,7 @@ import {
 const DETAIL_ID = 'st-detail';
 const TABS = [
     { id: 'chats', label: '存档与统计' },
-    { id: 'world', label: '世界书与绑定' },
+    { id: 'world', label: '世界书' },
     { id: 'personas', label: '用户设定' },
     { id: 'overview', label: '概览' },
     { id: 'greetings', label: '开场白' },
@@ -197,7 +197,7 @@ function updateSaveStatusUI(status, errMsg = '') {
     el.className = `st-d-save-status is-${status}`;
 
     if (status === 'pending') {
-        el.innerHTML = `<i class="fa-regular fa-pen-to-square"></i><span>等待自动保存…</span>`;
+        el.innerHTML = `<i class="fa-regular fa-pen-to-square"></i><span>待保存…</span>`;
     } else if (status === 'saving') {
         el.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>正在保存…</span>`;
     } else if (status === 'saved') {
@@ -644,7 +644,7 @@ async function replaceCharWithUrl() {
     const existingUrl = getCharSourceUrl(ch);
     let url = '';
     if (typeof ctx.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
-        const res = await ctx.callGenericPopup('输入用于替换/更新此角色卡的 URL 链接（保留所有聊天记录）：', ctx.POPUP_TYPE.INPUT, existingUrl, {
+        const res = await ctx.callGenericPopup('输入用于替换或更新此角色卡的链接（保留现有聊天记录）：', ctx.POPUP_TYPE.INPUT, existingUrl, {
             okButton: '替换更新',
             cancelButton: '取消',
         });
@@ -722,10 +722,10 @@ async function toggleWelcomeAssistant() {
         const cur = accountStorage.getItem('assistant');
         if (cur === ch.avatar) {
             accountStorage.removeItem('assistant');
-            toast('info', `已取消「${ch.name}」的欢迎页面助理身份`);
+            toast('info', `已取消「${ch.name}」的欢迎页助理`);
         } else {
             accountStorage.setItem('assistant', ch.avatar);
-            toast('success', `已将「${ch.name}」设为欢迎页面助理`);
+            toast('success', `已将「${ch.name}」设为欢迎页助理`);
         }
         renderMorePopover();
     } catch (err) {
@@ -802,7 +802,7 @@ async function openNativeCharAction(actionId) {
             onOpenNativeChars?.();
         } else {
             onOpenNativeChars?.();
-            toast('info', `可在原生角色管理中点击「${ch.name}」进行完整字段编辑`);
+            toast('info', `可在角色管理中点击「${ch.name}」进行完整编辑`);
         }
         return;
     }
@@ -841,7 +841,7 @@ function updateDeleteSummaryUI() {
         opt.classList.toggle('is-checked', Boolean(cb?.checked));
     }
 
-    const scopeParts = ['角色卡本体'];
+    const scopeParts = ['角色卡'];
     if (delChats) scopeParts.push('全部聊天记录');
     if (delWorlds.length > 0) scopeParts.push(`${delWorlds.length} 本绑定世界书`);
 
@@ -900,7 +900,7 @@ function renderDeleteOverlay() {
                 <span class="st-del-ico"><i class="fa-solid fa-triangle-exclamation"></i></span>
                 <div class="st-del-head-txt">
                     <h4>删除角色卡「${esc(f.name)}」？</h4>
-                    <p>默认仅删除角色卡本体。下方<strong>聊天记录</strong>与<strong>绑定世界书</strong>为完全独立的附加清理项，按需分别勾选。</p>
+                    <p>默认仅删除角色卡。<strong>聊天记录</strong>与<strong>绑定世界书</strong>可按需分别勾选。</p>
                 </div>
             </div>
 
@@ -908,13 +908,13 @@ function renderDeleteOverlay() {
                 <div class="st-del-group">
                     <div class="st-del-group-head">
                         <span><i class="fa-regular fa-comments"></i> 聊天记录</span>
-                        <em>独立选项</em>
+                        <em>可选</em>
                     </div>
                     <label class="st-del-opt">
                         <input type="checkbox" name="del-chats">
                         <div>
                             <span class="st-del-opt-t">同步删除该角色的全部聊天记录（${cachedChats.length} 个存档）</span>
-                            <span class="st-del-opt-s">不勾选则保留所有聊天存档文件在酒馆数据目录中</span>
+                            <span class="st-del-opt-s">不勾选则保留全部聊天记录</span>
                         </div>
                     </label>
                 </div>
@@ -922,7 +922,7 @@ function renderDeleteOverlay() {
                 <div class="st-del-group">
                     <div class="st-del-group-head">
                         <span><i class="fa-solid fa-book-atlas"></i> 绑定的世界书</span>
-                        <em>独立选项 · 互不联动</em>
+                        <em>可选</em>
                     </div>
                     ${
                         worldItems.length > 0
@@ -936,7 +936,7 @@ function renderDeleteOverlay() {
                                 ${
                                     w.sharedWith.length > 0
                                         ? `<span class="st-del-opt-warn"><i class="fa-solid fa-circle-exclamation"></i> 注意：另有 ${w.sharedWith.length} 张角色卡（${esc(w.sharedWith.slice(0, 3).join('、'))}${w.sharedWith.length > 3 ? ' 等' : ''}）也绑定了此世界书</span>`
-                                        : `<span class="st-del-opt-s">仅此角色卡绑定 · 不勾选则保留在世界书库中</span>`
+                                        : `<span class="st-del-opt-s">仅此角色使用 · 不勾选则保留</span>`
                                 }
                             </div>
                         </label>`,
@@ -985,7 +985,7 @@ async function executeDeleteCharacter() {
     try {
         const { deleted, failed } = await deleteCharactersSilently([ch.avatar], { deleteChats });
         if (deleted.length === 0) {
-            throw new Error(failed[0]?.error || '服务端拒绝删除该角色卡');
+            throw new Error(failed[0]?.error || '删除失败，请稍后重试');
         }
 
         if (worldsToDelete.length > 0) {
@@ -1092,7 +1092,7 @@ function renderTagPopover() {
         <div class="st-tpop-list">
             ${
                 filtered.length === 0
-                    ? `<div class="st-tpop-empty">暂无已有标签，可直接输入名称后回车创建</div>`
+                    ? `<div class="st-tpop-empty">暂无标签，输入名称后按回车创建</div>`
                     : filtered
                           .map(t => {
                               const on = mapped.has(t.id);
@@ -1136,22 +1136,22 @@ function renderMorePopover() {
     const inChat = isCurrentActiveChar();
 
     refs.morePop.innerHTML = `
-        <button type="button" data-more-act="world-tab"><i class="fa-solid fa-globe"></i>链接到世界书 / 聊天世界书</button>
-        <button type="button" data-more-act="personas-tab"><i class="fa-regular fa-face-smile"></i>关联用户设定 (Persona)</button>
+        <button type="button" data-more-act="world-tab"><i class="fa-solid fa-globe"></i>关联世界书</button>
+        <button type="button" data-more-act="personas-tab"><i class="fa-regular fa-face-smile"></i>关联用户设定</button>
         <button type="button" data-more-act="rename"><i class="fa-solid fa-pen"></i>重命名角色卡</button>
         <button type="button" data-more-act="duplicate"><i class="fa-regular fa-clone"></i>复制角色卡</button>
         <div class="st-pop-sep"></div>
         <button type="button" data-more-act="replace-file"><i class="fa-solid fa-file-arrow-up"></i>替换 / 更新（本地文件）</button>
-        <button type="button" data-more-act="replace-url"><i class="fa-solid fa-link"></i>替换 / 更新（外部 URL）</button>
-        <button type="button" data-more-act="convert-persona"><i class="fa-solid fa-user-plus"></i>转换为用户设定 (Persona)</button>
-        <button type="button" data-more-act="import-tags"><i class="fa-solid fa-tags"></i>导入卡内嵌标签${embedTagCount > 0 ? `（${embedTagCount}）` : ''}</button>
-        ${hasEmbedLore ? `<button type="button" data-more-act="import-lore"><i class="fa-solid fa-book-bookmark"></i>导入卡内嵌世界书</button>` : ''}
-        <button type="button" data-more-act="assistant"><i class="fa-solid fa-wand-magic-sparkles"></i>设为 / 取消设为欢迎页助理</button>
+        <button type="button" data-more-act="replace-url"><i class="fa-solid fa-link"></i>替换 / 更新（外部链接）</button>
+        <button type="button" data-more-act="convert-persona"><i class="fa-solid fa-user-plus"></i>转换为用户设定</button>
+        <button type="button" data-more-act="import-tags"><i class="fa-solid fa-tags"></i>导入内嵌标签${embedTagCount > 0 ? `（${embedTagCount}）` : ''}</button>
+        ${hasEmbedLore ? `<button type="button" data-more-act="import-lore"><i class="fa-solid fa-book-bookmark"></i>导入内嵌世界书</button>` : ''}
+        <button type="button" data-more-act="assistant"><i class="fa-solid fa-wand-magic-sparkles"></i>切换欢迎页助理</button>
         ${sourceUrl ? `<button type="button" data-more-act="source"><i class="fa-solid fa-arrow-up-right-from-square"></i>打开来源链接</button>` : ''}
         <div class="st-pop-sep"></div>
         <button type="button" data-more-act="overrides"${inChat ? '' : ' title="需先进入该角色对话"'}><i class="fa-solid fa-sliders"></i>角色设置覆盖${inChat ? '' : '（对话中可用）'}</button>
         <button type="button" data-more-act="gallery"${inChat ? '' : ' title="需先进入该角色对话"'}><i class="fa-regular fa-images"></i>展示图库${inChat ? '' : '（对话中可用）'}</button>
-        <button type="button" data-more-act="native-edit"><i class="fa-solid fa-address-card"></i>打开原生完整编辑</button>`;
+        <button type="button" data-more-act="native-edit"><i class="fa-solid fa-address-card"></i>打开完整编辑</button>`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1489,7 +1489,7 @@ function tabPersonas(ch) {
     const curUserAvatar = ctx?.userAvatar || '';
 
     if (personas.length === 0) {
-        return `<div class="st-d-empty">尚未创建任何用户设定（Persona），可在酒馆「用户设定」模块中添加，或点右上角「更多操作 → 转换为用户设定」。</div>`;
+        return `<div class="st-d-empty">还没有用户设定，可在「用户设定」中添加，或点击上方「更多 → 转换为用户设定」。</div>`;
     }
 
     const rows = personas
@@ -1529,9 +1529,9 @@ function tabPersonas(ch) {
     return `
         <section class="st-d-section">
             <div class="st-chats-head">
-                <h4 class="st-d-h">关联用户设定（锁定角色后进入该角色将自动切换）</h4>
+                <h4 class="st-d-h">关联用户设定（关联后进入该角色对话将自动切换）</h4>
                 <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="convert-to-persona">
-                    <i class="fa-solid fa-user-plus"></i> 转为新 Persona
+                    <i class="fa-solid fa-user-plus"></i> 转为新用户设定
                 </button>
             </div>
             <div class="st-p-list">${rows}</div>
@@ -1656,11 +1656,11 @@ function tabNotes(ch) {
                 <textarea class="st-d-textarea" rows="4" data-edit-dp="prompt" placeholder="留空则不注入角色深度注释…">${esc(dp.prompt)}</textarea>
                 <div class="st-d-dp-row">
                     <label class="st-d-dp-item">
-                        <span>注入深度 (Depth)</span>
+                        <span>注入深度（Depth）</span>
                         <input type="number" class="st-d-input st-d-dp-num" min="0" max="999" step="1" data-edit-dp="depth" value="${esc(dp.depth)}">
                     </label>
                     <label class="st-d-dp-item">
-                        <span>消息角色 (Role)</span>
+                        <span>消息角色（Role）</span>
                         <select class="st-d-select st-d-dp-sel" data-edit-dp="role">
                             <option value="system"${dp.role === 'system' ? ' selected' : ''}>System</option>
                             <option value="user"${dp.role === 'user' ? ' selected' : ''}>User</option>
@@ -1903,7 +1903,7 @@ export function mount({
                         <i class="fa-regular fa-star"></i><span>收藏</span>
                     </button>
                     <div class="st-d-actions-main">
-                        <button type="button" class="st-d-act-btn st-d-world-btn" data-head-act="world-tab" title="世界书与聊天世界书绑定">
+                        <button type="button" class="st-d-act-btn st-d-world-btn" data-head-act="world-tab" title="管理关联世界书">
                             <i class="fa-solid fa-globe"></i><span>世界书</span>
                         </button>
                         <div class="st-d-pop-wrap">
@@ -1919,13 +1919,13 @@ export function mount({
                             <i class="fa-regular fa-clone"></i><span>复制</span>
                         </button>
                         <div class="st-d-pop-wrap">
-                            <button type="button" class="st-d-act-btn" data-head-act="more" title="更多原生角色操作">
+                            <button type="button" class="st-d-act-btn" data-head-act="more" title="更多操作">
                                 <i class="fa-solid fa-ellipsis"></i><span>更多</span><i class="fa-solid fa-chevron-down st-d-caret"></i>
                             </button>
                             <div class="st-d-pop st-d-more-pop" hidden></div>
                         </div>
                     </div>
-                    <button type="button" class="st-d-act-btn is-danger" data-head-act="delete" title="删除角色卡（可附带删除世界书与聊天记录）">
+                    <button type="button" class="st-d-act-btn is-danger" data-head-act="delete" title="删除角色卡">
                         <i class="fa-solid fa-trash-can"></i><span>删除</span>
                     </button>
                 </div>

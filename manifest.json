@@ -6,7 +6,7 @@
     "js": "index.js",
     "css": "",
     "author": "ASH",
-    "version": "0.5.8",
+    "version": "0.5.9",
     "homePage": "https://github.com/sjuasie/better-tavern-ui",
     "auto_update": true,
     "hooks": {
@@ -15,5 +15,5 @@
         "disable": "onDisable",
         "clean": "onClean"
     },
-    "description": "阅读器化双层交互工作台：首页角色卡书架与存档分支选择、游玩与字数统计、全局拖拽批量导入（同名改名）、无手风琴现代多级设置工作台与三栏世界书编辑器。"
+    "description": "面向 SillyTavern / TauriTavern 的现代书架与沉浸式阅读界面：支持角色卡书架、存档与字数统计、拖拽批量导入、统一设置页与世界书编辑器。"
 }

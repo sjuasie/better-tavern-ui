@@ -1,14 +1,22 @@
 /**
  * 界面设置页 —— 直接渲染在统一现代多级工作台（#st-workspace）中
- *   - 支持 4 套外观：跟随主题 / 阅读器浅色 / 文库纸（日间）/ 暮色纸（深色）
- *   - 文库纸 / 暮色纸支持两档生效范围：仅书架 / 全开启（全开启复用酒馆原生主题切换，不叠盖旧主题）
- *   - 电脑端 / 手机端封面墙单卡宽度独立设置
+ *   - 外观卡片与单皮肤专属选项完全由 themes/registry.js 驱动，与具体皮肤解耦
+ *   - 电脑端 / 手机端封面墙单卡宽度与阅读页工具栏布局独立设置
  */
 
-import { DEFAULTS, getPrefs, setPref, resetPrefs } from '../shelf/prefs.js';
-import { esc, syncPopupSkinState } from '../shelf/util.js';
+import {
+    DEFAULTS,
+    getPrefs,
+    setPref,
+    resetPrefs,
+    getSkinOptions,
+    patchSkinOptions,
+    resetSkinOptions,
+} from '../shelf/prefs.js';
+import { esc } from '../shelf/util.js';
 import { getUpdateState, onUpdateStateChange, checkForUpdate, openUpdateModal } from './updater.js';
-import { syncNativeBuiltinTheme } from './builtin-themes.js';
+import { getAllSkins, getSkinById, resolveSkinOptions } from '../themes/registry.js';
+import { applySkin, refreshSkinTokens } from '../themes/engine.js';
 import {
     solveMobileReaderLayout,
     solveDesktopReaderLayout,
@@ -17,49 +25,141 @@ import {
     DESKTOP_SIM_VIEWPORT,
 } from './reader-layout.js';
 
-const BUILTIN_READ_SKINS = new Set(['paper', 'dusk']);
-
-const SKIN_DESCRIPTIONS = {
-    theme: '跟随酒馆当前主题与社区自定义 CSS；自动锁定侧栏位置与盒模型，同时同步社区顶栏涂装与自定义图标并兜底修复断图/隐身图标',
-    light: '仅作用于非阅读页（书架、工作台与酒馆原生弹窗），阅读页保持酒馆主题及自定义 CSS',
-    paper: '内置「文库纸 / 日轻风格-日间」燕麦再生纸主题，可选「仅书架」或「全开启」（全开启直接切换酒馆原生主题，不叠盖旧主题）',
-    dusk: '内置「暮色纸 / 日轻风格-深色」夜色纸面主题，可选「仅书架」或「全开启」（全开启直接切换酒馆原生主题，不叠盖旧主题）',
-};
-
-export function removeBuiltinThemeStyles() {
-    for (const link of document.head.querySelectorAll('link[data-st-modern-theme]')) {
-        link.remove();
+function resolveSkinPreview(skin, opts) {
+    if (typeof skin?.getPreview === 'function') {
+        const dyn = skin.getPreview(opts);
+        if (dyn && typeof dyn === 'object') return dyn;
     }
-    delete document.body.dataset.shSkin;
-    delete document.body.dataset.rdSkin;
-    delete document.body.dataset.popupSkin;
-    document.body.classList.remove('st-skin-popup');
+    return skin?.preview || { bg: '#232630', card: '#2e3240', accent: '#4e94ff', style: 'flat' };
 }
 
-export function applySkin({ onThemeReady, syncNative = false } = {}) {
-    const { skin, skinScope } = getPrefs();
-    const scope = skinScope === 'shell' ? 'shell' : 'all';
-    const isDual = BUILTIN_READ_SKINS.has(skin);
+function buildSkinCardsHtml(skins, activeId, skinOptionsMap) {
+    return skins
+        .map(skin => {
+            const opts = resolveSkinOptions(skin, skinOptionsMap?.[skin.id]);
+            const pv = resolveSkinPreview(skin, opts);
+            const active = skin.id === activeId;
+            const styleKind = pv.style || 'flat';
+            return `
+                <button type="button" class="st-skin-card${active ? ' is-active' : ''}" data-skin="${esc(skin.id)}" aria-pressed="${active ? 'true' : 'false'}">
+                    <span class="st-skin-preview is-${esc(styleKind)}" style="--pv-bg:${esc(pv.bg || '#232630')};--pv-card:${esc(pv.card || '#ffffff')};--pv-accent:${esc(pv.accent || '#4e94ff')}" aria-hidden="true">
+                        <span class="st-skin-pv-bar"></span>
+                        <span class="st-skin-pv-body">
+                            <span class="st-skin-pv-tile"></span>
+                            <span class="st-skin-pv-tile"></span>
+                        </span>
+                    </span>
+                    <span class="st-skin-card-meta">
+                        <span class="st-skin-card-name">${esc(skin.label)}</span>
+                        ${active ? '<i class="fa-solid fa-check st-skin-card-chk" aria-hidden="true"></i>' : ''}
+                    </span>
+                </button>`;
+        })
+        .join('');
+}
 
-    // 清除旧版本可能残留的叠加式主题样式表
-    for (const link of document.head.querySelectorAll('link[data-st-modern-theme]')) {
-        link.remove();
+function buildSkinControlHtml(ctrl, curOpts) {
+    const val = curOpts[ctrl.key];
+    if (ctrl.type === 'swatches') {
+        const items = Array.isArray(ctrl.items) ? ctrl.items : [];
+        return `
+            <div class="st-set-row st-skin-ctrl-stack">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">${esc(ctrl.label)}</span>
+                    ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                </div>
+                <div class="st-skin-swatches" data-skin-ctrl-swatches="${esc(ctrl.key)}">
+                    ${items
+                        .map(item => {
+                            const isAct = val === item.id;
+                            const swBg = item.swatch || item.color || '#78b4ff';
+                            const swRing = item.accent || item.color || swBg;
+                            return `
+                                <button type="button" class="st-skin-swatch${isAct ? ' is-active' : ''}"
+                                    data-skin-swatch-key="${esc(ctrl.key)}"
+                                    data-skin-swatch-id="${esc(item.id)}"
+                                    aria-pressed="${isAct ? 'true' : 'false'}"
+                                    title="${esc(item.title || item.label)}">
+                                    <span class="st-skin-swatch-dot" style="--sw-bg:${esc(swBg)};--sw-ring:${esc(swRing)}" aria-hidden="true"></span>
+                                    <span class="st-skin-swatch-name">${esc(item.label)}</span>
+                                </button>`;
+                        })
+                        .join('')}
+                </div>
+            </div>`;
     }
 
-    const shSkin = skin === 'light' ? 'light' : isDual ? skin : '';
-    const rdSkin = isDual && scope === 'all' ? skin : '';
-
-    if (document.body.dataset.shSkin !== shSkin) document.body.dataset.shSkin = shSkin;
-    if (document.body.dataset.rdSkin !== rdSkin) document.body.dataset.rdSkin = rdSkin;
-    syncPopupSkinState();
-
-    if (syncNative) {
-        void syncNativeBuiltinTheme({ skin, skinScope: scope, userAction: true }).finally(() => {
-            onThemeReady?.();
-        });
-    } else {
-        onThemeReady?.();
+    if (ctrl.type === 'color') {
+        const hex = String(val || '#78b4ff');
+        return `
+            <div class="st-set-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">${esc(ctrl.label)}</span>
+                    ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                </div>
+                <label class="st-skin-color-wrap">
+                    <input type="color" class="st-skin-color-input" data-skin-color-key="${esc(ctrl.key)}" value="${esc(hex)}">
+                    <span class="st-skin-color-hex" data-skin-color-hex="${esc(ctrl.key)}">${esc(hex.toUpperCase())}</span>
+                </label>
+            </div>`;
     }
+
+    if (ctrl.type === 'segment') {
+        const opts = Array.isArray(ctrl.options) ? ctrl.options : [];
+        return `
+            <div class="st-set-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">${esc(ctrl.label)}</span>
+                    ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                </div>
+                <div class="st-seg">
+                    ${opts
+                        .map(
+                            opt =>
+                                `<button type="button" data-skin-seg-key="${esc(ctrl.key)}" data-skin-seg-val="${esc(opt.value)}"${val === opt.value ? ' class="is-active"' : ''}>${esc(opt.label)}</button>`,
+                        )
+                        .join('')}
+                </div>
+            </div>`;
+    }
+
+    if (ctrl.type === 'range') {
+        const num = Number(val ?? ctrl.min ?? 0);
+        const unit = ctrl.unit || '';
+        return `
+            <div class="st-set-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">${esc(ctrl.label)}</span>
+                    ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                </div>
+                <div class="st-set-range-wrap">
+                    <input type="range" class="st-skin-range-input" data-skin-range-key="${esc(ctrl.key)}" data-skin-range-unit="${esc(unit)}" min="${ctrl.min ?? 0}" max="${ctrl.max ?? 100}" step="${ctrl.step ?? 1}" value="${num}">
+                    <span class="st-set-range-val" data-skin-range-val="${esc(ctrl.key)}">${num}${esc(unit)}</span>
+                </div>
+            </div>`;
+    }
+
+    if (ctrl.type === 'toggle') {
+        return `
+            <label class="st-set-row st-set-check-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">${esc(ctrl.label)}</span>
+                    ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                </div>
+                <input type="checkbox" class="st-skin-toggle-input" data-skin-toggle-key="${esc(ctrl.key)}"${val ? ' checked' : ''}>
+            </label>`;
+    }
+
+    return '';
+}
+
+function hasSkinOptionOverrides(skin, rawStored) {
+    if (!skin || !rawStored || typeof rawStored !== 'object') return false;
+    const defaults = skin.defaultOptions || {};
+    for (const [k, v] of Object.entries(rawStored)) {
+        if (Object.hasOwn(defaults, k) && v !== defaults[k]) return true;
+    }
+    return false;
 }
 
 const MOB_LAYOUT_PREF_KEYS = [
@@ -168,7 +268,7 @@ function buildTabOffsetSectionHtml(p) {
 
     return `
         <div class="st-phone-ctrl-row">
-            <span class="st-phone-ctrl-label">停靠边（上下左右）</span>
+            <span class="st-phone-ctrl-label">停靠边</span>
             <div class="st-seg">
                 ${[
                     ['left', '左侧'],
@@ -191,7 +291,7 @@ function buildTabOffsetSectionHtml(p) {
             </div>
         </div>
         <div class="st-phone-ctrl-row">
-            <span class="st-phone-ctrl-label">快捷微调</span>
+            <span class="st-phone-ctrl-label">快捷位置</span>
             <div class="st-phone-presets">
                 ${presets
                     .map(
@@ -222,17 +322,17 @@ function initReaderLayoutCard(card, isMobDevice) {
             <div class="st-phone-card-head-row">
                 <div class="st-set-card-title-row">
                     <i class="fa-solid fa-sliders" aria-hidden="true"></i>
-                    <h3 class="st-set-card-h">阅读页工具栏布局与快捷操作</h3>
+                    <h3 class="st-set-card-h">阅读页工具栏布局</h3>
                 </div>
                 <button type="button" class="st-btn st-btn-ghost st-phone-reset-btn">
-                    <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复当前端默认
+                    <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认
                 </button>
             </div>
-            <p class="st-set-card-desc">分别自定义电脑端与手机/窄屏阅读页的导航栏、设置栏位置与横纵排布，内建实时预览与防重叠避让</p>
+            <p class="st-set-card-desc">分别调整电脑端与手机/窄屏阅读页的导航栏、设置栏位置与排布</p>
         </header>
 
         <div class="st-rl-dev-bar">
-            <div class="st-seg st-rl-dev-tabs" role="tablist" aria-label="选择配置设备端">
+            <div class="st-seg st-rl-dev-tabs" role="tablist" aria-label="选择设备端">
                 <button type="button" role="tab" data-rl-tab="pc">
                     <i class="fa-solid fa-desktop" aria-hidden="true"></i>
                     <span>电脑端</span>
@@ -250,12 +350,12 @@ function initReaderLayoutCard(card, isMobDevice) {
         <div class="st-rl-pane st-rl-pane-pc">
             <div class="st-pc-editor">
                 <div class="st-pc-sim-col">
-                    <div class="st-pc-frame" aria-label="电脑端阅读页布局模拟器">
+                    <div class="st-pc-frame" aria-label="电脑端阅读页布局预览">
                         <div class="st-pc-topbar" aria-hidden="true">
                             <span class="st-pc-dot"></span>
                             <span class="st-pc-dot"></span>
                             <span class="st-pc-dot"></span>
-                            <span class="st-pc-bar-title">桌面阅读页实时预览</span>
+                            <span class="st-pc-bar-title">电脑端预览</span>
                         </div>
                         <div class="st-pc-screen">
                             <div class="st-pc-sheld" style="left:${pcSheldLeftPct};width:${pcSheldWidthPct}" aria-hidden="true">
@@ -275,23 +375,23 @@ function initReaderLayoutCard(card, isMobDevice) {
                                     </div>
                                 </div>
                                 <div class="st-phone-input is-desktop">
-                                    <span class="st-phone-input-field">输入避让区…</span>
+                                    <span class="st-phone-input-field">输入框区域</span>
                                     <span class="st-phone-input-btn"><i class="fa-solid fa-paper-plane"></i></span>
                                 </div>
                             </div>
-                            <div class="st-phone-nav st-pc-nav" title="导航栏（角色卡 / 详情 / 消息顶 / 底部）">
+                            <div class="st-phone-nav st-pc-nav" title="导航栏">
                                 <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-left"></i></span>
                                 <span class="st-phone-nav-chip"><i class="fa-regular fa-id-card"></i></span>
                                 <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-up"></i></span>
                                 <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-down"></i></span>
                             </div>
-                            <div class="st-phone-set st-pc-set" title="酒馆设置与工具栏"></div>
+                            <div class="st-phone-set st-pc-set" title="设置栏"></div>
                         </div>
                     </div>
                     <div class="st-phone-legend">
                         <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-nav"></span>导航栏</span>
                         <span class="st-phone-legend-item"><span class="st-phone-legend-swatch"></span>设置栏</span>
-                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-sheld"></span>阅读正文区</span>
+                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-sheld"></span>聊天区域</span>
                     </div>
                     <div class="st-phone-sim-status st-pc-sim-status"></div>
                 </div>
@@ -299,13 +399,13 @@ function initReaderLayoutCard(card, isMobDevice) {
                 <div class="st-phone-ctrl-col">
                     <div class="st-phone-sec" data-sec="pc-nav">
                         <div class="st-phone-sec-head">
-                            <span class="st-phone-sec-title">导航栏（返回 / 详情 / 跳顶 / 底部）</span>
+                            <span class="st-phone-sec-title">导航栏（返回 / 详情 / 跳转）</span>
                         </div>
                         <div class="st-phone-sec-body st-pc-nav-body"></div>
                     </div>
                     <div class="st-phone-sec" data-sec="pc-set">
                         <div class="st-phone-sec-head">
-                            <span class="st-phone-sec-title">设置栏（预设 / API / 世界书 / 扩展等）</span>
+                            <span class="st-phone-sec-title">设置栏（预设 / API / 世界书等）</span>
                         </div>
                         <div class="st-phone-sec-body st-pc-set-body"></div>
                     </div>
@@ -317,8 +417,8 @@ function initReaderLayoutCard(card, isMobDevice) {
             <div class="st-set-group-list st-rl-mob-opts">
                 <label class="st-set-row st-set-check-row">
                     <div class="st-set-row-info">
-                        <span class="st-set-row-t">双击阅读区展开设置</span>
-                        <span class="st-set-row-s">收起状态下快速双击聊天阅读区即可展开工具栏（已自动避开按钮、输入框与文本选区）</span>
+                        <span class="st-set-row-t">双击聊天区展开工具栏</span>
+                        <span class="st-set-row-s">收起时双击聊天空白处即可快速展开</span>
                     </div>
                     <input type="checkbox" class="st-set-mob-dbltap">
                 </label>
@@ -327,10 +427,10 @@ function initReaderLayoutCard(card, isMobDevice) {
             <div class="st-phone-editor">
                 <div class="st-phone-sim-col">
                     <div class="st-seg st-phone-sim-tabs">
-                        <button type="button" data-sim-mode="expanded">展开态（两栏）</button>
-                        <button type="button" data-sim-mode="collapsed">收起态（耳标）</button>
+                        <button type="button" data-sim-mode="expanded">展开态</button>
+                        <button type="button" data-sim-mode="collapsed">收起态</button>
                     </div>
-                    <div class="st-phone-frame" aria-label="手机阅读页布局模拟器">
+                    <div class="st-phone-frame" aria-label="手机阅读页布局预览">
                         <div class="st-phone-notch" aria-hidden="true"></div>
                         <div class="st-phone-screen">
                             <div class="st-phone-safe-top" aria-hidden="true"></div>
@@ -350,47 +450,47 @@ function initReaderLayoutCard(card, isMobDevice) {
                                 </div>
                             </div>
                             <div class="st-phone-input" aria-hidden="true">
-                                <span class="st-phone-input-field">输入避让区…</span>
+                                <span class="st-phone-input-field">输入框区域</span>
                                 <span class="st-phone-input-btn"><i class="fa-solid fa-paper-plane"></i></span>
                             </div>
-                            <button type="button" class="st-phone-ear" title="点击模拟展开工具栏" aria-label="模拟耳标">
+                            <button type="button" class="st-phone-ear" title="点击预览展开" aria-label="贴边按钮">
                                 <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
                                 <span class="st-phone-ear-bar"></span>
                             </button>
-                            <div class="st-phone-nav st-mob-nav" title="导航栏（角色卡 / 详情 / 消息顶 / 底部 / 收起）">
+                            <div class="st-phone-nav st-mob-nav" title="导航栏">
                                 <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-left"></i></span>
                                 <span class="st-phone-nav-chip"><i class="fa-regular fa-id-card"></i></span>
                                 <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-up"></i></span>
                                 <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-down"></i></span>
-                                <span class="st-phone-nav-chip is-collapse" title="点击模拟收起"><i class="fa-solid fa-angles-left"></i></span>
+                                <span class="st-phone-nav-chip is-collapse" title="点击预览收起"><i class="fa-solid fa-angles-left"></i></span>
                             </div>
-                            <div class="st-phone-set st-mob-set" title="酒馆设置与工具栏"></div>
+                            <div class="st-phone-set st-mob-set" title="设置栏"></div>
                         </div>
                     </div>
                     <div class="st-phone-legend">
-                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-nav"></span>耳标 / 导航栏</span>
+                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-nav"></span>贴边按钮 / 导航栏</span>
                         <span class="st-phone-legend-item"><span class="st-phone-legend-swatch"></span>设置栏</span>
                     </div>
                     <div class="st-phone-sim-status st-mob-sim-status"></div>
-                    <div class="st-phone-sim-tip">可点耳标或屏幕测试收起/展开效果</div>
+                    <div class="st-phone-sim-tip">可点击预览中的按钮或屏幕测试展开/收起</div>
                 </div>
 
                 <div class="st-phone-ctrl-col">
                     <div class="st-phone-sec" data-sec="ear">
                         <div class="st-phone-sec-head">
-                            <span class="st-phone-sec-title">耳标位置（收起态触发条）</span>
+                            <span class="st-phone-sec-title">贴边按钮（收起时显示）</span>
                         </div>
                         <div class="st-phone-sec-body st-phone-ear-body"></div>
                     </div>
                     <div class="st-phone-sec" data-sec="mob-nav">
                         <div class="st-phone-sec-head">
-                            <span class="st-phone-sec-title">导航栏（返回 / 详情 / 跳顶 / 底部）</span>
+                            <span class="st-phone-sec-title">导航栏（返回 / 详情 / 跳转）</span>
                         </div>
                         <div class="st-phone-sec-body st-phone-nav-body"></div>
                     </div>
                     <div class="st-phone-sec" data-sec="mob-set">
                         <div class="st-phone-sec-head">
-                            <span class="st-phone-sec-title">设置栏（预设 / API / 世界书 / 扩展等）</span>
+                            <span class="st-phone-sec-title">设置栏（预设 / API / 世界书等）</span>
                         </div>
                         <div class="st-phone-sec-body st-phone-set-body"></div>
                     </div>
@@ -438,8 +538,8 @@ function initReaderLayoutCard(card, isMobDevice) {
         if (devHintEl) {
             devHintEl.textContent =
                 activeDev === 'pc'
-                    ? '桌面宽屏常驻显示两栏；若窗口过窄或全屏主题无留白，自动启用窄屏耳标折叠'
-                    : '手机或窄屏默认收起为边缘耳标，点击耳标同步展开导航栏与设置栏';
+                    ? '宽屏时工具栏常驻显示，窗口较窄时自动收起'
+                    : '手机或窄屏默认收起为贴边按钮，点击即可展开';
         }
 
         // 1. 电脑端模拟器
@@ -463,7 +563,7 @@ function initReaderLayoutCard(card, isMobDevice) {
             pcStatusEl.classList.toggle('is-adjusted', pcLayout.adjusted);
             pcStatusEl.innerHTML = pcLayout.adjusted
                 ? `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(pcLayout.conflictNote)}`
-                : '<i class="fa-solid fa-check" aria-hidden="true"></i> 无重叠冲突 · 纵向磁吸贴靠正文外沿，横向底部自动避让输入区';
+                : '<i class="fa-solid fa-check" aria-hidden="true"></i> 布局正常，无重叠';
         }
 
         // 2. 手机端模拟器
@@ -505,20 +605,20 @@ function initReaderLayoutCard(card, isMobDevice) {
             if (isCollapsed) {
                 mobStatusEl.classList.remove('is-adjusted');
                 const sideName = TAB_SIDE_LABELS[mobLayout.ear.side] || '左侧';
-                mobStatusEl.innerHTML = `<i class="fa-solid fa-eye-slash" aria-hidden="true"></i> 收起态预览：耳标停靠「${sideName} · ${mobLayout.ear.offset}%」，点击耳标可展开两栏`;
+                mobStatusEl.innerHTML = `<i class="fa-solid fa-eye-slash" aria-hidden="true"></i> 收起态：贴边按钮位于${sideName}（${mobLayout.ear.offset}%）`;
             } else {
                 mobStatusEl.classList.toggle('is-adjusted', mobLayout.adjusted);
                 mobStatusEl.innerHTML = mobLayout.adjusted
                     ? `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(mobLayout.conflictNote)}`
-                    : '<i class="fa-solid fa-check" aria-hidden="true"></i> 无重叠冲突 · 已自动避让底部输入区';
+                    : '<i class="fa-solid fa-check" aria-hidden="true"></i> 布局正常，无重叠';
             }
         }
         if (tipEl) {
             tipEl.textContent = isCollapsed
                 ? p.mobReadDoubleTap
-                    ? '当前为收起态：点击边缘耳标或双击屏幕可预览展开'
-                    : '当前为收起态：点击边缘耳标可预览展开两栏'
-                : '当前为展开态：点击空白处或导航栏末尾收起键可切换收起态';
+                    ? '点击贴边按钮或双击屏幕可预览展开'
+                    : '点击贴边按钮可预览展开'
+                : '点击空白处或收起按钮可预览收起';
         }
     };
 
@@ -688,12 +788,17 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
     if (!host) return;
     const p = getPrefs();
     const isMob = window.innerWidth <= 768;
-    const isDual = BUILTIN_READ_SKINS.has(p.skin);
+    const allSkins = getAllSkins();
+    const activeSkin = getSkinById(p.skin);
+    const activeSkinOpts = resolveSkinOptions(activeSkin, p.skinOptions?.[activeSkin.id]);
+    const hasSkinControls = Array.isArray(activeSkin.controls) && activeSkin.controls.length > 0;
+    const skinModified = hasSkinControls && hasSkinOptionOverrides(activeSkin, p.skinOptions?.[activeSkin.id]);
+    const isDual = Boolean(activeSkin?.capabilities?.reader);
     const scope = p.skinScope === 'shell' ? 'shell' : 'all';
     const wsLayoutMode = p.wsLayoutMode === 'paged' ? 'paged' : 'scroll';
     const mobHubLayout = p.mobHubLayout === 'list' ? 'list' : 'grid';
-    const skinDesc = SKIN_DESCRIPTIONS[p.skin] ?? SKIN_DESCRIPTIONS.theme;
-    const skinTitle = p.skin === 'dusk' ? '暮色纸' : '文库纸';
+    const skinDesc = activeSkin?.description || '跟随酒馆当前主题与自定义样式';
+    const skinTitle = activeSkin?.label || '当前主题';
 
     host.innerHTML = `
         <div class="st-set-page">
@@ -701,41 +806,57 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                 <header class="st-set-card-head">
                     <div class="st-set-card-title-row">
                         <i class="fa-solid fa-palette" aria-hidden="true"></i>
-                        <h3 class="st-set-card-h">外观与内置主题</h3>
+                        <h3 class="st-set-card-h">外观与主题</h3>
                     </div>
-                    <p class="st-set-card-desc">选择书架与工作台皮肤，或启用内置「文库纸 / 暮色纸」直切酒馆原生主题</p>
+                    <p class="st-set-card-desc">选择书架与界面外观，部分主题支持自定义配色或同步至聊天页</p>
                 </header>
                 <div class="st-set-group-list">
-                    <div class="st-set-row">
+                    <div class="st-set-row st-skin-ctrl-stack">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">界面主题皮肤</span>
-                            <span class="st-set-row-s">${skinDesc}</span>
+                            <span class="st-set-row-t">界面主题</span>
+                            <span class="st-set-row-s">${esc(skinDesc)}</span>
                         </div>
-                        <div class="st-seg">
-                            <button type="button" data-skin="theme"${p.skin === 'theme' ? ' class="is-active"' : ''}>跟随主题</button>
-                            <button type="button" data-skin="light"${p.skin === 'light' ? ' class="is-active"' : ''}>阅读器浅色</button>
-                            <button type="button" data-skin="paper"${p.skin === 'paper' ? ' class="is-active"' : ''}>文库纸</button>
-                            <button type="button" data-skin="dusk"${p.skin === 'dusk' ? ' class="is-active"' : ''}>暮色纸</button>
+                        <div class="st-skin-grid" role="group" aria-label="选择界面主题">
+                            ${buildSkinCardsHtml(allSkins, activeSkin.id, p.skinOptions)}
                         </div>
                     </div>
                     ${
                         isDual
                             ? `<div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">${skinTitle}生效范围</span>
-                            <span class="st-set-row-s">「仅书架」只影响书架/工作台外壳；「全开启」将直接切换酒馆原生主题，不与旧主题叠盖</span>
+                            <span class="st-set-row-t">${esc(skinTitle)}生效范围</span>
+                            <span class="st-set-row-s">选择仅应用于书架与设置页，或同时应用于聊天页</span>
                         </div>
                         <div class="st-seg">
                             <button type="button" data-skin-scope="shell"${scope === 'shell' ? ' class="is-active"' : ''}>仅书架</button>
-                            <button type="button" data-skin-scope="all"${scope === 'all' ? ' class="is-active"' : ''}>全开启</button>
+                            <button type="button" data-skin-scope="all"${scope === 'all' ? ' class="is-active"' : ''}>全部界面</button>
+                        </div>
+                    </div>`
+                            : ''
+                    }
+                    ${
+                        hasSkinControls
+                            ? `<div class="st-skin-opts-box">
+                        <div class="st-skin-opts-head">
+                            <span class="st-skin-opts-title">${esc(skinTitle)}个性配色</span>
+                            ${
+                                skinModified
+                                    ? `<button type="button" class="st-btn st-btn-ghost st-skin-opts-reset">
+                                           <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认
+                                       </button>`
+                                    : ''
+                            }
+                        </div>
+                        <div class="st-set-group-list">
+                            ${activeSkin.controls.map(ctrl => buildSkinControlHtml(ctrl, activeSkinOpts)).join('')}
                         </div>
                     </div>`
                             : ''
                     }
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">同步社区主题边栏样式与图标</span>
-                            <span class="st-set-row-s">开启时仅锁定侧栏位置与尺寸，放行社区主题的顶栏涂装与自定义图标（断图或漏配时自动回退原生图标）；关闭后完全退回插件统一原生图标</span>
+                            <span class="st-set-row-t">同步当前主题的边栏样式与图标</span>
+                            <span class="st-set-row-s">保留当前酒馆主题的边栏外观与自定义图标</span>
                         </div>
                         <input type="checkbox" class="st-set-sync-theme-chrome"${p.syncThemeChrome !== false ? ' checked' : ''}>
                     </label>
@@ -746,30 +867,30 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                 <header class="st-set-card-head">
                     <div class="st-set-card-title-row">
                         <i class="fa-solid fa-table-columns" aria-hidden="true"></i>
-                        <h3 class="st-set-card-h">工作台与导航交互</h3>
+                        <h3 class="st-set-card-h">设置页与导航</h3>
                     </div>
-                    <p class="st-set-card-desc">调整设置工作台的分组浏览方式，以及手机端底栏「酒馆」菜单的弹出样式</p>
+                    <p class="st-set-card-desc">调整设置页浏览方式与手机端底栏菜单样式</p>
                 </header>
                 <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">设置页分组浏览模式</span>
-                            <span class="st-set-row-s">「全量平铺」一次纵向展开并支持目录滚动联动；「每页一组」按所选分组单独聚焦显示（亦可在工作台右上角一键切换）</span>
+                            <span class="st-set-row-t">设置页浏览方式</span>
+                            <span class="st-set-row-s">选择整页滚动浏览，或每次仅显示一个分组</span>
                         </div>
                         <div class="st-seg">
-                            <button type="button" data-ws-layout="scroll"${wsLayoutMode === 'scroll' ? ' class="is-active"' : ''}>全量平铺</button>
-                            <button type="button" data-ws-layout="paged"${wsLayoutMode === 'paged' ? ' class="is-active"' : ''}>每页一组</button>
+                            <button type="button" data-ws-layout="scroll"${wsLayoutMode === 'scroll' ? ' class="is-active"' : ''}>平铺滚动</button>
+                            <button type="button" data-ws-layout="paged"${wsLayoutMode === 'paged' ? ' class="is-active"' : ''}>分页浏览</button>
                         </div>
                     </div>
 
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">手机端底栏「酒馆」弹窗样式</span>
-                            <span class="st-set-row-s">「多行网格」一屏平铺全部模块与插件图标；「竖向列表」按完整名称纵向排列</span>
+                            <span class="st-set-row-t">手机端「酒馆」菜单样式</span>
+                            <span class="st-set-row-s">选择底栏「酒馆」按钮展开后的排布方式</span>
                         </div>
                         <div class="st-seg">
-                            <button type="button" data-mob-hub="grid"${mobHubLayout === 'grid' ? ' class="is-active"' : ''}>多行网格</button>
-                            <button type="button" data-mob-hub="list"${mobHubLayout === 'list' ? ' class="is-active"' : ''}>竖向列表</button>
+                            <button type="button" data-mob-hub="grid"${mobHubLayout === 'grid' ? ' class="is-active"' : ''}>网格图标</button>
+                            <button type="button" data-mob-hub="list"${mobHubLayout === 'list' ? ' class="is-active"' : ''}>纵向列表</button>
                         </div>
                     </div>
                 </div>
@@ -779,16 +900,16 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                 <header class="st-set-card-head">
                     <div class="st-set-card-title-row">
                         <i class="fa-solid fa-book-open" aria-hidden="true"></i>
-                        <h3 class="st-set-card-h">角色卡书架显示</h3>
+                        <h3 class="st-set-card-h">角色卡书架</h3>
                     </div>
-                    <p class="st-set-card-desc">自定义首页书架的默认视图、双端封面卡宽、点击动作与卡片附属信息</p>
+                    <p class="st-set-card-desc">自定义书架默认视图、卡片大小与显示内容</p>
                 </header>
-                <div class="st-set-subhead">视图与卡片尺寸</div>
+                <div class="st-set-subhead">视图与卡片大小</div>
                 <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">默认视图模式</span>
-                            <span class="st-set-row-s">可在角色卡页右上角随时切换</span>
+                            <span class="st-set-row-t">默认视图</span>
+                            <span class="st-set-row-s">可在书架右上角随时切换</span>
                         </div>
                         <div class="st-seg">
                             <button type="button" data-view="cover"${p.view === 'cover' ? ' class="is-active"' : ''}>封面墙</button>
@@ -800,10 +921,10 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                     <div class="st-set-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">
-                                电脑端封面墙单卡宽度
+                                电脑端卡片宽度
                                 ${!isMob ? '<span class="st-set-badge-now">当前设备</span>' : ''}
                             </span>
-                            <span class="st-set-row-s">桌面与宽屏设备（&gt; 768px）下每张角色卡的最小宽度</span>
+                            <span class="st-set-row-s">宽屏下封面墙每张卡片的最小宽度</span>
                         </div>
                         <div class="st-set-range-wrap">
                             <input type="range" class="st-set-width-pc" min="124" max="260" step="4" value="${p.cardWidthDesktop}">
@@ -814,10 +935,10 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                     <div class="st-set-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">
-                                手机端封面墙单卡宽度
+                                手机端卡片宽度
                                 ${isMob ? '<span class="st-set-badge-now">当前设备</span>' : ''}
                             </span>
-                            <span class="st-set-row-s">手机与窄屏设备（≤ 768px）下每张角色卡的最小宽度（默认约一行 3 张）</span>
+                            <span class="st-set-row-s">手机与窄屏下封面墙每张卡片的最小宽度</span>
                         </div>
                         <div class="st-set-range-wrap">
                             <input type="range" class="st-set-width-mob" min="86" max="186" step="4" value="${p.cardWidthMobile}">
@@ -826,23 +947,23 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                     </div>
                 </div>
 
-                <div class="st-set-subhead">交互与卡片信息</div>
+                <div class="st-set-subhead">点击与显示</div>
                 <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">单击角色卡行为</span>
-                            <span class="st-set-row-s">「直接进入阅读」会打开默认最新存档；历史分支与详情可点卡面右上角或底部存档按钮</span>
+                            <span class="st-set-row-t">点击角色卡</span>
+                            <span class="st-set-row-s">选择点击卡片时直接进入对话，或先查看存档与详情</span>
                         </div>
                         <div class="st-seg">
-                            <button type="button" data-click="open"${p.clickAction === 'open' ? ' class="is-active"' : ''}>直接进入阅读</button>
-                            <button type="button" data-click="detail"${p.clickAction === 'detail' ? ' class="is-active"' : ''}>先看存档/详情</button>
+                            <button type="button" data-click="open"${p.clickAction === 'open' ? ' class="is-active"' : ''}>直接进入对话</button>
+                            <button type="button" data-click="detail"${p.clickAction === 'detail' ? ' class="is-active"' : ''}>打开详情与存档</button>
                         </div>
                     </div>
 
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">显示角色标签胶囊</span>
-                            <span class="st-set-row-s">在封面墙与卡片底部展示角色绑定的标签</span>
+                            <span class="st-set-row-t">显示角色标签</span>
+                            <span class="st-set-row-s">在书架卡片上显示角色绑定的标签</span>
                         </div>
                         <input type="checkbox" class="st-set-badge"${p.showBadge ? ' checked' : ''}>
                     </label>
@@ -850,7 +971,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">显示最近阅读时间</span>
-                            <span class="st-set-row-s">在卡底信息栏展示最近一次进入对话的时间</span>
+                            <span class="st-set-row-s">在卡片底部显示上次聊天时间</span>
                         </div>
                         <input type="checkbox" class="st-set-time"${p.showTime ? ' checked' : ''}>
                     </label>
@@ -861,34 +982,34 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                 <header class="st-set-card-head">
                     <div class="st-set-card-title-row">
                         <i class="fa-solid fa-book-atlas" aria-hidden="true"></i>
-                        <h3 class="st-set-card-h">世界书书库与编辑器</h3>
+                        <h3 class="st-set-card-h">世界书</h3>
                     </div>
-                    <p class="st-set-card-desc">配置两层世界书工作室的默认展示形态、条目分组与长正文展开行为</p>
+                    <p class="st-set-card-desc">设置世界书书库与编辑器的默认显示方式</p>
                 </header>
                 <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">书库默认展示模式</span>
-                            <span class="st-set-row-s">可在世界书顶栏随时切换卡片平铺或紧凑列表视图</span>
+                            <span class="st-set-row-t">书库默认视图</span>
+                            <span class="st-set-row-s">可在世界书顶栏随时切换</span>
                         </div>
                         <div class="st-seg">
-                            <button type="button" data-wiview="grid"${p.wiBookView !== 'list' ? ' class="is-active"' : ''}>卡片平铺</button>
+                            <button type="button" data-wiview="grid"${p.wiBookView !== 'list' ? ' class="is-active"' : ''}>卡片网格</button>
                             <button type="button" data-wiview="list"${p.wiBookView === 'list' ? ' class="is-active"' : ''}>紧凑列表</button>
                         </div>
                     </div>
 
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">默认隐藏已绑定角色卡的世界书</span>
-                            <span class="st-set-row-s">方便在书库中快速挑选独立全局世界书</span>
+                            <span class="st-set-row-t">默认隐藏角色绑定世界书</span>
+                            <span class="st-set-row-s">打开书库时优先显示未绑定角色的独立世界书</span>
                         </div>
                         <input type="checkbox" class="st-set-wi-hide-bound"${p.wiHideBound ? ' checked' : ''}>
                     </label>
 
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">条目总览按注入位置分组显示</span>
-                            <span class="st-set-row-s">默认关闭以与酒馆原版条目顺序 1:1 对齐；开启后按角色定义前/后、@D 指定深度等注入槽位分组浏览</span>
+                            <span class="st-set-row-t">按注入位置分组显示条目</span>
+                            <span class="st-set-row-s">按条目在提示词中的注入位置分类显示</span>
                         </div>
                         <input type="checkbox" class="st-set-wi-group-pos"${p.wiGroupByPos ? ' checked' : ''}>
                     </label>
@@ -896,7 +1017,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">默认展开长条目正文</span>
-                            <span class="st-set-row-s">打开或切换长条目时不折叠截断，直接完整展示正文（仍可随时手动收起）</span>
+                            <span class="st-set-row-s">打开长条目时直接显示完整正文</span>
                         </div>
                         <input type="checkbox" class="st-set-wi-expand-default"${p.wiExpandContentByDefault ? ' checked' : ''}>
                     </label>
@@ -907,15 +1028,15 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                 <header class="st-set-card-head">
                     <div class="st-set-card-title-row">
                         <i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i>
-                        <h3 class="st-set-card-h">阅读页与社区扩展兼容</h3>
+                        <h3 class="st-set-card-h">扩展兼容</h3>
                     </div>
-                    <p class="st-set-card-desc">管理社区扩展悬浮球与阅读页兼容策略，保持界面整洁且不干扰扩展原生功能</p>
+                    <p class="st-set-card-desc">管理其他扩展在阅读页中的显示方式</p>
                 </header>
                 <div class="st-set-group-list">
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">自动收纳管理社区工具悬浮按钮</span>
-                            <span class="st-set-row-s">互不重叠停靠，首页隐藏、窄屏阅读页随耳标同步显隐；如已用其他悬浮窗管理插件可关闭</span>
+                            <span class="st-set-row-t">自动整理扩展悬浮按钮</span>
+                            <span class="st-set-row-s">将其他扩展的悬浮按钮整齐停靠在阅读页边缘，避免遮挡内容</span>
                         </div>
                         <input type="checkbox" class="st-set-manage-floats"${p.manageFloatingWidgets !== false ? ' checked' : ''}>
                     </label>
@@ -930,16 +1051,16 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                         <i class="fa-solid fa-flask" aria-hidden="true"></i>
                         <h3 class="st-set-card-h">实验性功能</h3>
                     </div>
-                    <p class="st-set-card-desc">默认关闭；仅针对极端大批量操作（数百至上千张大卡）开启体验优化</p>
+                    <p class="st-set-card-desc">适合需要大批量导入角色卡时按需开启</p>
                 </header>
                 <div class="st-set-group-list">
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">
-                                极速大批量导入引擎
+                                极速批量导入
                                 <span class="st-set-badge-now">实验性</span>
                             </span>
-                            <span class="st-set-row-s">开启后对本地拖入启用 PNG 跳过图像切片解析（百卡内存直降）、3 路并发导入、整批结束统一刷新及进度条/暂停控制，队列超 50 项时默认以紧凑虚拟列表呈现（可随时切换完整视图）；关闭则保持原版经典逐卡完整交互方式</span>
+                            <span class="st-set-row-s">大幅加快大批量导入角色卡的速度</span>
                         </div>
                         <input type="checkbox" class="st-set-exp-batch-importer"${p.experimentalBatchImporter ? ' checked' : ''}>
                     </label>
@@ -959,27 +1080,27 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
         const curVerLabel = `v${String(upd.localVersion || '0.5.1').replace(/^v/i, '')}`;
         const updStatusText =
             upd.status === 'checking'
-                ? '正在检查远端版本…'
+                ? '正在检查更新…'
                 : upd.hasUpdate
-                  ? `发现新版本 ${upd.remoteVersion === '新提交' ? '（远端最新提交）' : `v${String(upd.remoteVersion).replace(/^v/i, '')}`}，可点击右侧按钮确认更新`
+                  ? `发现新版本 ${upd.remoteVersion === '新提交' ? '（最新版）' : `v${String(upd.remoteVersion).replace(/^v/i, '')}`}`
                   : upd.status === 'latest'
-                    ? '当前已是最新版本（每 6 小时自动静默检查一次）'
+                    ? '当前已是最新版本'
                     : upd.status === 'error'
-                      ? upd.error || '检查更新失败，可稍后重试'
-                      : '每 6 小时自动静默检查一次更新（需点击确认才会执行）';
+                      ? upd.error || '检查更新失败，请稍后重试'
+                      : '定期自动检查更新';
         updCard.innerHTML = `
             <header class="st-set-card-head">
                 <div class="st-set-card-title-row">
                     <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
-                    <h3 class="st-set-card-h">版本与数据同步</h3>
+                    <h3 class="st-set-card-h">版本与同步</h3>
                 </div>
-                <p class="st-set-card-desc">界面设定与世界书分组已自动写入酒馆原生设置，支持 VPS / 局域网 / TT 双端同步</p>
+                <p class="st-set-card-desc">界面设置与世界书分组会随酒馆配置自动跨设备同步</p>
             </header>
             <div class="st-set-group-list">
                 <div class="st-set-row">
                     <div class="st-set-row-info">
                         <span class="st-set-row-t">
-                            BetterTavern UI · 当前 ${esc(curVerLabel)}
+                            BetterTavern UI · ${esc(curVerLabel)}
                             ${upd.hasUpdate ? '<span class="st-set-badge-now">有新版本</span>' : ''}
                         </span>
                         <span class="st-set-row-s">${esc(updStatusText)}</span>
@@ -987,7 +1108,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                     <div class="st-set-upd-acts">
                         <button type="button" class="st-btn st-btn-ghost st-set-check-upd"${upd.status === 'checking' ? ' disabled' : ''}>
                             <i class="fa-solid ${upd.status === 'checking' ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i>
-                            ${upd.status === 'checking' ? '检测中…' : '检查更新'}
+                            ${upd.status === 'checking' ? '检查中…' : '检查更新'}
                         </button>
                         ${
                             upd.hasUpdate
@@ -1001,9 +1122,9 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                 <div class="st-set-row">
                     <div class="st-set-row-info">
                         <span class="st-set-row-t">恢复默认设置</span>
-                        <span class="st-set-row-s">将外观皮肤、卡宽、世界书视图与工作台浏览模式重置为出厂默认值</span>
+                        <span class="st-set-row-s">将本插件的所有界面设置重置为默认值</span>
                     </div>
-                    <button type="button" class="st-btn st-btn-ghost st-set-reset">恢复默认设置</button>
+                    <button type="button" class="st-btn st-btn-ghost st-set-reset">恢复默认</button>
                 </div>
             </div>`;
         updCard.querySelector('.st-set-check-upd')?.addEventListener('click', () => {
@@ -1059,6 +1180,117 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
         btn.addEventListener('click', () => {
             setPref('skinScope', btn.dataset.skinScope);
             commitSkin();
+        });
+    }
+
+    if (hasSkinControls) {
+        const ctrlByKey = new Map(activeSkin.controls.map(c => [c.key, c]));
+
+        const syncActiveCardPreview = nextOpts => {
+            const pv = resolveSkinPreview(activeSkin, nextOpts);
+            const pvEl = host.querySelector(`.st-skin-card[data-skin='${activeSkin.id}'] .st-skin-preview`);
+            if (pvEl instanceof HTMLElement) {
+                pvEl.style.setProperty('--pv-bg', pv.bg || '#232630');
+                pvEl.style.setProperty('--pv-card', pv.card || '#ffffff');
+                pvEl.style.setProperty('--pv-accent', pv.accent || '#4e94ff');
+            }
+        };
+
+        for (const btn of host.querySelectorAll('[data-skin-swatch-key]')) {
+            btn.addEventListener('click', () => {
+                const key = btn.dataset.skinSwatchKey;
+                const itemId = btn.dataset.skinSwatchId;
+                const ctrl = ctrlByKey.get(key);
+                const item = ctrl?.items?.find(it => it.id === itemId);
+                if (!item) return;
+                const patch =
+                    item.patch && typeof item.patch === 'object'
+                        ? { [key]: item.id, ...item.patch }
+                        : { [key]: item.id };
+                patchSkinOptions(activeSkin.id, patch);
+                refreshSkinTokens(activeSkin.id);
+                onSkinChange?.();
+                rerender();
+            });
+        }
+
+        for (const btn of host.querySelectorAll('[data-skin-seg-key]')) {
+            btn.addEventListener('click', () => {
+                const key = btn.dataset.skinSegKey;
+                const val = btn.dataset.skinSegVal;
+                const ctrl = ctrlByKey.get(key);
+                const extra = typeof ctrl?.onChangePatch === 'function' ? ctrl.onChangePatch(val, activeSkinOpts) : null;
+                patchSkinOptions(activeSkin.id, { [key]: val, ...(extra || null) });
+                refreshSkinTokens(activeSkin.id);
+                onSkinChange?.();
+                rerender();
+            });
+        }
+
+        for (const input of host.querySelectorAll('.st-skin-color-input')) {
+            const key = input.dataset.skinColorKey;
+            const ctrl = ctrlByKey.get(key);
+            const hexEl = host.querySelector(`[data-skin-color-hex='${key}']`);
+            const buildPatch = val => {
+                const extra =
+                    typeof ctrl?.onChangePatch === 'function' ? ctrl.onChangePatch(val, getSkinOptions(activeSkin.id)) : null;
+                return { [key]: val, ...(extra || null) };
+            };
+            input.addEventListener('input', () => {
+                const val = String(input.value || '').toLowerCase();
+                if (hexEl) hexEl.textContent = val.toUpperCase();
+                const patch = buildPatch(val);
+                const previewOpts = resolveSkinOptions(activeSkin, { ...getSkinOptions(activeSkin.id), ...patch });
+                refreshSkinTokens(activeSkin.id, previewOpts);
+                syncActiveCardPreview(previewOpts);
+                for (const sw of host.querySelectorAll('.st-skin-swatch.is-active')) {
+                    if (patch.preset && sw.dataset.skinSwatchId !== patch.preset) {
+                        sw.classList.remove('is-active');
+                        sw.setAttribute('aria-pressed', 'false');
+                    }
+                }
+            });
+            input.addEventListener('change', () => {
+                const val = String(input.value || '').toLowerCase();
+                patchSkinOptions(activeSkin.id, buildPatch(val));
+                refreshSkinTokens(activeSkin.id);
+                onSkinChange?.();
+                rerender();
+            });
+        }
+
+        for (const range of host.querySelectorAll('.st-skin-range-input')) {
+            const key = range.dataset.skinRangeKey;
+            const unit = range.dataset.skinRangeUnit || '';
+            const valEl = host.querySelector(`[data-skin-range-val='${key}']`);
+            range.addEventListener('input', () => {
+                const num = Number(range.value);
+                if (valEl) valEl.textContent = `${num}${unit}`;
+                const previewOpts = resolveSkinOptions(activeSkin, { ...getSkinOptions(activeSkin.id), [key]: num });
+                refreshSkinTokens(activeSkin.id, previewOpts);
+                syncActiveCardPreview(previewOpts);
+            });
+            range.addEventListener('change', () => {
+                patchSkinOptions(activeSkin.id, { [key]: Number(range.value) });
+                refreshSkinTokens(activeSkin.id);
+                onSkinChange?.();
+            });
+        }
+
+        for (const chk of host.querySelectorAll('.st-skin-toggle-input')) {
+            chk.addEventListener('change', () => {
+                const key = chk.dataset.skinToggleKey;
+                patchSkinOptions(activeSkin.id, { [key]: chk.checked });
+                refreshSkinTokens(activeSkin.id);
+                onSkinChange?.();
+            });
+        }
+
+        host.querySelector('.st-skin-opts-reset')?.addEventListener('click', () => {
+            resetSkinOptions(activeSkin.id);
+            refreshSkinTokens(activeSkin.id);
+            onSkinChange?.();
+            rerender();
         });
     }
     for (const btn of host.querySelectorAll('[data-view]')) {

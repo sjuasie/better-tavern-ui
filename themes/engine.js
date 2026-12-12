@@ -1,0 +1,366 @@
+/**
+ * 主题生命周期引擎 —— 彻底解耦核心程序与具体皮肤
+ *
+ * 职责：
+ *   1. 读取当前激活皮肤描述符与单皮肤配置（prefs.skinOptions[id]）；
+ *   2. 统一通过单一 <style data-st-modern-skin-vars> 注入外壳与原生弹窗的 --sh-* / 皮肤扩展变量，
+ *      并自动补齐 38 项酒馆原生 --SmartTheme* / --black* / --grey* / --white* 防漏黑映射；
+ *   3. 按需加载/切换/卸载皮肤专属材质样式表（shellCss -> <link data-st-modern-skin-css>），零闲置开销；
+ *   4. 规范管理 body[data-sh-skin] / body[data-rd-skin] / body[data-skin-*] 与 body.st-skin-popup 门控；
+ *   5. 提供实时局部刷新 refreshSkinTokens()，支持取色器拖动时 <1ms 实时换色；
+ *   6. 委托 native-bridge.js 同步具备阅读页能力的内置主题。
+ */
+
+import { getPrefs, getSkinOptions } from '../shelf/prefs.js';
+import { syncPopupSkinState } from '../shelf/util.js';
+import { getSkinById, resolveSkinOptions } from './registry.js';
+import { syncNativeBuiltinTheme } from './native-bridge.js';
+
+const PLUGIN_ROOT_URL = new URL('../', import.meta.url);
+const VARS_STYLE_ID = 'st-modern-skin-vars';
+
+const SHELL_CONTAINERS =
+    ':is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-import-modal, #st-update-modal, #st-drop-veil)';
+
+const POPUP_CONTAINERS =
+    ':is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal)';
+
+let cssLoadSeq = 0;
+let activeCssSkinId = '';
+let activeCssHref = '';
+let appliedBodyAttrKeys = new Set();
+
+function buildNativeCompatVars(tone, vars, overrides = {}) {
+    const isLight = tone === 'light';
+    const fg = vars['--sh-fg'] || (isLight ? '#181c24' : '#ececf2');
+    const fg2 = vars['--sh-fg2'] || (isLight ? '#525a68' : 'rgba(236, 236, 242, 0.72)');
+    const accent = vars['--sh-accent'] || (isLight ? '#0066cc' : '#4e94ff');
+    const accentFg = vars['--sh-accent-fg'] || accent;
+    const primaryFg = vars['--sh-primary-fg'] || '#ffffff';
+    const lineStrong = vars['--sh-line-strong'] || (isLight ? '#cdd3df' : 'rgba(255, 255, 255, 0.16)');
+    const bgSolid = vars['--sh-bg-solid'] || (isLight ? '#f7f8fa' : '#1f2027');
+    const bgSide = vars['--sh-bg-side'] || bgSolid;
+    const bgMain = vars['--sh-bg-main'] || bgSolid;
+    const bgCard = vars['--sh-bg-card'] || bgSolid;
+    const bgCardHover = vars['--sh-bg-card-hover'] || bgCard;
+    const bgInput = vars['--sh-bg-input'] || bgSide;
+    const hover = vars['--sh-hover'] || (isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(255, 255, 255, 0.07)');
+
+    const base = isLight
+        ? {
+              '--SmartThemeBodyColor': fg,
+              '--SmartThemeEmColor': fg2,
+              '--SmartThemeUnderlineColor': accent,
+              '--SmartThemeQuoteColor': accentFg,
+              '--SmartThemeBorderColor': lineStrong,
+              '--SmartThemeBlurTintColor': bgCard,
+              '--SmartThemeChatTintColor': bgSide,
+              '--SmartThemeUserMesBlurTintColor': bgInput,
+              '--SmartThemeBotMesBlurTintColor': bgCard,
+              '--SmartThemeShadowColor': 'transparent',
+              '--SmartThemeCheckboxTickColor': primaryFg,
+              '--active': accent,
+              '--black30a': 'rgba(15, 23, 42, 0.045)',
+              '--black50a': 'rgba(15, 23, 42, 0.075)',
+              '--black70a': 'rgba(15, 23, 42, 0.12)',
+              '--black90a': 'rgba(15, 23, 42, 0.18)',
+              '--grey10': '#e5e8ef',
+              '--grey30': '#d0d5e0',
+              '--grey30a': 'rgba(15, 23, 42, 0.08)',
+              '--grey50': '#9aa3b2',
+              '--grey70': '#6b7280',
+              '--grey7070a': 'rgba(15, 23, 42, 0.14)',
+              '--greyCAIbg': bgInput,
+              '--white20a': 'rgba(15, 23, 42, 0.05)',
+              '--white30a': 'rgba(15, 23, 42, 0.09)',
+              '--white50a': 'rgba(15, 23, 42, 0.48)',
+              '--white70a': 'rgba(15, 23, 42, 0.72)',
+              '--white100': fg,
+              '--main-text-color': fg,
+              '--italics-text-color': fg2,
+              '--quote-text-color': accentFg,
+              '--code-bg-color': bgInput,
+              '--code-text-shadow': 'transparent',
+              '--chat-tint-color': bgMain,
+              '--blur-tint-color': bgSide,
+              '--border-color': lineStrong,
+              '--button-hover-bg': hover,
+              '--button-hover-border': accent,
+              '--extensions_settings-box-shadow': 'transparent',
+          }
+        : {
+              '--SmartThemeBodyColor': fg,
+              '--SmartThemeEmColor': accent,
+              '--SmartThemeUnderlineColor': accentFg,
+              '--SmartThemeQuoteColor': accent,
+              '--SmartThemeBorderColor': lineStrong,
+              '--SmartThemeBlurTintColor': bgCard,
+              '--SmartThemeChatTintColor': bgSolid,
+              '--SmartThemeUserMesBlurTintColor': bgCard,
+              '--SmartThemeBotMesBlurTintColor': bgMain,
+              '--SmartThemeShadowColor': 'transparent',
+              '--SmartThemeCheckboxTickColor': primaryFg,
+              '--active': accent,
+              '--black30a': 'rgba(0, 0, 0, 0.24)',
+              '--black50a': 'rgba(0, 0, 0, 0.42)',
+              '--black70a': 'rgba(0, 0, 0, 0.62)',
+              '--black90a': 'rgba(0, 0, 0, 0.8)',
+              '--grey10': '#2b313a',
+              '--grey30': '#3d4551',
+              '--grey30a': 'rgba(220, 226, 238, 0.1)',
+              '--grey50': '#6e7580',
+              '--grey70': '#9da3ac',
+              '--grey7070a': 'rgba(220, 226, 238, 0.16)',
+              '--greyCAIbg': bgSide,
+              '--white20a': 'rgba(220, 226, 238, 0.08)',
+              '--white30a': 'rgba(220, 226, 238, 0.14)',
+              '--white50a': 'rgba(220, 226, 238, 0.5)',
+              '--white70a': 'rgba(220, 226, 238, 0.74)',
+              '--white100': fg,
+              '--main-text-color': fg,
+              '--italics-text-color': accent,
+              '--quote-text-color': accent,
+              '--code-bg-color': bgInput,
+              '--code-text-shadow': 'transparent',
+              '--chat-tint-color': bgSolid,
+              '--blur-tint-color': bgCard,
+              '--border-color': lineStrong,
+              '--button-hover-bg': bgCardHover,
+              '--button-hover-border': accent,
+              '--extensions_settings-box-shadow': 'transparent',
+          };
+
+    return { ...base, ...(overrides && typeof overrides === 'object' ? overrides : null) };
+}
+
+function ensureVarsStyleEl() {
+    let el = document.getElementById(VARS_STYLE_ID);
+    if (el instanceof HTMLStyleElement) return el;
+    el = document.createElement('style');
+    el.id = VARS_STYLE_ID;
+    el.dataset.stModernSkinVars = '1';
+    // 插入到最后一份核心样式表之后、专属皮肤材质样式表之前，确保级联顺序稳定
+    const skinLink = document.head.querySelector('link[data-st-modern-skin-css]');
+    if (skinLink) {
+        document.head.insertBefore(el, skinLink);
+    } else {
+        document.head.appendChild(el);
+    }
+    return el;
+}
+
+function writeSkinVarRule(skinId, resolved) {
+    if (!skinId || !resolved?.vars) {
+        document.getElementById(VARS_STYLE_ID)?.remove();
+        return;
+    }
+    const tone = resolved.tone === 'light' ? 'light' : 'dark';
+    const allVars = {
+        ...resolved.vars,
+        ...buildNativeCompatVars(tone, resolved.vars, resolved.nativeOverrides),
+    };
+    const decls = [`    color-scheme: ${tone};`];
+    for (const [key, val] of Object.entries(allVars)) {
+        if (!key.startsWith('--') || val === undefined || val === null || val === '') continue;
+        decls.push(`    ${key}: ${val};`);
+    }
+    const css = [
+        `body.st-modern[data-sh-skin='${skinId}'] ${SHELL_CONTAINERS},`,
+        `body.st-modern[data-popup-skin='${skinId}'] ${POPUP_CONTAINERS} {`,
+        ...decls,
+        '}',
+    ].join('\n');
+
+    const el = ensureVarsStyleEl();
+    if (el.textContent !== css) {
+        el.textContent = css;
+    }
+}
+
+function clearCustomBodyAttrs() {
+    const body = document.body;
+    if (!body) return;
+    for (const attr of appliedBodyAttrKeys) {
+        body.removeAttribute(attr);
+    }
+    appliedBodyAttrKeys.clear();
+}
+
+function syncCustomBodyAttrs(skinDesc, options) {
+    const body = document.body;
+    if (!body) return;
+    const raw = typeof skinDesc?.getBodyAttrs === 'function' ? skinDesc.getBodyAttrs(options) : null;
+    const nextAttrs = new Map();
+    if (raw && typeof raw === 'object') {
+        for (const [k, v] of Object.entries(raw)) {
+            if (!k || v === undefined || v === null || v === '') continue;
+            const attrName = k.startsWith('data-') ? k : `data-skin-${k}`;
+            nextAttrs.set(attrName, String(v));
+        }
+    }
+    for (const oldAttr of [...appliedBodyAttrKeys]) {
+        if (!nextAttrs.has(oldAttr)) {
+            body.removeAttribute(oldAttr);
+            appliedBodyAttrKeys.delete(oldAttr);
+        }
+    }
+    for (const [attr, val] of nextAttrs) {
+        if (body.getAttribute(attr) !== val) {
+            body.setAttribute(attr, val);
+        }
+        appliedBodyAttrKeys.add(attr);
+    }
+}
+
+function removeSkinStylesheets(exceptLink = null) {
+    for (const link of document.head.querySelectorAll('link[data-st-modern-skin-css], link[data-st-modern-theme]')) {
+        if (link === exceptLink) continue;
+        link.remove();
+    }
+}
+
+function syncSkinStylesheet(skinDesc, { forceReload = false, cacheBust = '' } = {}) {
+    const seq = ++cssLoadSeq;
+    const relPath = skinDesc?.capabilities?.shell && skinDesc.shellCss ? String(skinDesc.shellCss) : '';
+
+    if (!relPath) {
+        activeCssSkinId = '';
+        activeCssHref = '';
+        removeSkinStylesheets();
+        return Promise.resolve();
+    }
+
+    const baseHref = new URL(relPath, PLUGIN_ROOT_URL).href;
+    const existing = document.head.querySelector(`link[data-st-modern-skin-css='${skinDesc.id}']`);
+    if (!forceReload && existing && activeCssSkinId === skinDesc.id && activeCssHref === baseHref) {
+        removeSkinStylesheets(existing);
+        return Promise.resolve();
+    }
+
+    const bust = cacheBust || Date.now().toString(36);
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.dataset.stModernSkinCss = skinDesc.id;
+    link.href = `${baseHref}?b=${encodeURIComponent(bust)}`;
+
+    return new Promise(resolve => {
+        const finalize = ok => {
+            if (seq !== cssLoadSeq) {
+                link.remove();
+                resolve();
+                return;
+            }
+            if (ok) {
+                activeCssSkinId = skinDesc.id;
+                activeCssHref = baseHref;
+                removeSkinStylesheets(link);
+            }
+            resolve();
+        };
+        link.onload = () => finalize(true);
+        link.onerror = () => {
+            console.warn('[BetterTavern UI] 皮肤样式表加载失败:', relPath);
+            finalize(false);
+        };
+        document.head.appendChild(link);
+    });
+}
+
+/**
+ * 同步计算首帧遮罩底色（由 index.js mountBootVeil 调用，不再硬编码任何皮肤名）。
+ */
+export function getBootVeilBg(prefs = getPrefs()) {
+    try {
+        const skinDesc = getSkinById(prefs?.skin);
+        if (skinDesc?.capabilities?.shell && typeof skinDesc.getBootBg === 'function') {
+            const opts = resolveSkinOptions(skinDesc, prefs?.skinOptions?.[skinDesc.id]);
+            const bg = skinDesc.getBootBg(opts);
+            if (bg) return bg;
+        }
+        const bodyBg = getComputedStyle(document.body).backgroundColor;
+        if (bodyBg && bodyBg !== 'rgba(0, 0, 0, 0)' && bodyBg !== 'transparent') return bodyBg;
+    } catch {
+        /* 忽略 */
+    }
+    return '#1e1f22';
+}
+
+/**
+ * 卸载全部皮肤注入样式与状态属性（用于 onDisable / reloadStyles，确保 100% 还原原生酒馆）。
+ */
+export function unmountSkin() {
+    cssLoadSeq += 1;
+    activeCssSkinId = '';
+    activeCssHref = '';
+    document.getElementById(VARS_STYLE_ID)?.remove();
+    removeSkinStylesheets();
+    clearCustomBodyAttrs();
+    if (document.body) {
+        delete document.body.dataset.shSkin;
+        delete document.body.dataset.rdSkin;
+        delete document.body.dataset.popupSkin;
+        document.body.classList.remove('st-skin-popup');
+    }
+}
+
+/**
+ * 极速局部刷新当前皮肤动态变量与属性（拖动取色器/滑块时调用，零样式表重载、零闪屏）。
+ */
+export function refreshSkinTokens(skinId = getPrefs().skin, overrideOptions = null) {
+    const skinDesc = getSkinById(skinId);
+    if (!skinDesc?.capabilities?.shell) return;
+    const rawOpts = overrideOptions ?? getSkinOptions(skinDesc.id);
+    const options = resolveSkinOptions(skinDesc, rawOpts);
+    const resolved = typeof skinDesc.resolveTokens === 'function' ? skinDesc.resolveTokens(options) : null;
+    writeSkinVarRule(skinDesc.id, resolved);
+    syncCustomBodyAttrs(skinDesc, options);
+}
+
+/**
+ * 应用当前偏好中的皮肤（同步更新变量与属性，异步等待专属材质 CSS 与可选原生主题同步）。
+ */
+export function applySkin({ onThemeReady, syncNative = false, forceReloadCss = false, cacheBust = '' } = {}) {
+    const prefs = getPrefs();
+    const skinDesc = getSkinById(prefs.skin);
+    const scope = prefs.skinScope === 'shell' ? 'shell' : 'all';
+    const hasShell = Boolean(skinDesc?.capabilities?.shell);
+    const hasReader = Boolean(skinDesc?.capabilities?.reader);
+
+    const shSkin = hasShell ? skinDesc.id : '';
+    const rdSkin = hasReader && scope === 'all' ? skinDesc.id : '';
+
+    if (document.body) {
+        if (shSkin) {
+            if (document.body.dataset.shSkin !== shSkin) document.body.dataset.shSkin = shSkin;
+        } else if ('shSkin' in document.body.dataset) {
+            delete document.body.dataset.shSkin;
+        }
+
+        if (rdSkin) {
+            if (document.body.dataset.rdSkin !== rdSkin) document.body.dataset.rdSkin = rdSkin;
+        } else if ('rdSkin' in document.body.dataset) {
+            delete document.body.dataset.rdSkin;
+        }
+    }
+
+    if (hasShell) {
+        const options = resolveSkinOptions(skinDesc, getSkinOptions(skinDesc.id));
+        const resolved = typeof skinDesc.resolveTokens === 'function' ? skinDesc.resolveTokens(options) : null;
+        writeSkinVarRule(skinDesc.id, resolved);
+        syncCustomBodyAttrs(skinDesc, options);
+    } else {
+        writeSkinVarRule('', null);
+        clearCustomBodyAttrs();
+    }
+
+    syncPopupSkinState();
+
+    const cssReady = syncSkinStylesheet(skinDesc, { forceReload: forceReloadCss, cacheBust });
+    const nativeReady = syncNative
+        ? syncNativeBuiltinTheme({ skin: skinDesc.id, skinScope: scope, userAction: true })
+        : Promise.resolve();
+
+    return Promise.all([cssReady, nativeReady]).finally(() => {
+        onThemeReady?.();
+    });
+}

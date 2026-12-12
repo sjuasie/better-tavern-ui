@@ -600,7 +600,7 @@ export async function deleteCharactersSilently(avatars, { deleteChats = false, o
     if (uniqueAvatars.length === 0) return { deleted: [], failed: [] };
 
     const ctx = getCtx();
-    if (!ctx) throw new Error('未获取到 SillyTavern 上下文');
+    if (!ctx) throw new Error('酒馆尚未就绪，请刷新后重试');
 
     const list = Array.isArray(ctx.characters) ? ctx.characters : [];
     const byAvatar = new Map();
@@ -645,7 +645,7 @@ export async function deleteCharactersSilently(avatars, { deleteChats = false, o
             });
 
             if (!res.ok) {
-                failed.push({ avatar: av, error: `HTTP ${res.status}` });
+                failed.push({ avatar: av, error: `请求失败（${res.status}）` });
                 continue;
             }
 

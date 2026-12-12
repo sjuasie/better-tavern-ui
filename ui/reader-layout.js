@@ -208,7 +208,7 @@ export function solveMobileReaderLayout(prefs = {}, viewport = {}, measures = {}
                 set.y = Math.max(minY, maxY - set.h);
                 nav.y = Math.max(minY, set.y - nav.h - GAP);
             }
-            conflictNote = '两栏均为横向且位于同侧，已自动错行上下排布';
+            conflictNote = '两栏位置重叠，已自动上下错开';
         } else if (nav.dir !== set.dir) {
             const horiz = nav.dir === 'horizontal' ? nav : set;
             const vertIsNav = nav.dir === 'vertical';
@@ -243,7 +243,7 @@ export function solveMobileReaderLayout(prefs = {}, viewport = {}, measures = {}
                     }
                 }
             }
-            conflictNote = '横向栏与纵向栏位置交叉，已自动收缩纵向安全区防重叠';
+            conflictNote = '两栏区域交叉，已自动调整高度避免重叠';
         } else {
             // 两栏均为纵向且位于同一侧（左/右）
             const minSetKeepH = Math.min(set.natH, 136);
@@ -296,14 +296,14 @@ export function solveMobileReaderLayout(prefs = {}, viewport = {}, measures = {}
                         nav.y = clamp(idealMid, Math.min(maxY - nextNavH, minY + topSetH + GAP), maxY - nextNavH);
                     }
                 }
-                conflictNote = '两栏同在单侧纵向排布，已自动上下分段防重叠';
+                conflictNote = '两栏位于同侧，已自动上下分段排布';
             } else {
                 // 横屏/矮屏纵向空间不够，设置栏内移一列
                 const sameLeft = nav.hAlign === 'left';
                 set.x = sameLeft
                     ? Math.min(maxX - set.w, nav.x + nav.w + GAP)
                     : Math.max(minX, nav.x - set.w - GAP);
-                conflictNote = '可用高度有限且两栏同侧纵向，已自动并列错开';
+                conflictNote = '屏幕高度有限，已自动并列错开';
             }
         }
     }
@@ -445,7 +445,7 @@ export function solveDesktopReaderLayout(prefs = {}, viewport = {}, measures = {
                 set.y = Math.max(minY, baseBottom - set.h);
                 nav.y = Math.max(minY, set.y - nav.h - GAP);
             }
-            conflictNote = '两栏均为横向且位置重合，已自动错行上下排布';
+            conflictNote = '两栏位置重叠，已自动上下错开';
         } else if (nav.dir !== set.dir) {
             const horiz = nav.dir === 'horizontal' ? nav : set;
             const vertIsNav = nav.dir === 'vertical';
@@ -463,7 +463,7 @@ export function solveDesktopReaderLayout(prefs = {}, viewport = {}, measures = {
             vert.y = clamp(nextY, vBox.minY, Math.max(vBox.minY, vBox.maxY - nextH));
             vert.h = nextH;
             vert.maxH = maxVertH;
-            conflictNote = '横向栏与纵向栏区域交叉，已自动收缩纵向安全区防重叠';
+            conflictNote = '两栏区域交叉，已自动调整高度避免重叠';
         } else {
             // 两栏均为纵向且同侧：优先上下分段，高度紧张时并列错开
             const minSetKeepH = Math.min(set.natH, 160);
@@ -515,7 +515,7 @@ export function solveDesktopReaderLayout(prefs = {}, viewport = {}, measures = {
                         nav.y = clamp(idealMid, Math.min(maxY - nextNavH, minY + topSetH + GAP), maxY - nextNavH);
                     }
                 }
-                conflictNote = '两栏同在单侧纵向排布，已自动上下分段防重叠';
+                conflictNote = '两栏位于同侧，已自动上下分段排布';
             } else {
                 const sameLeft = nav.hAlign === 'left';
                 const outerX = sameLeft ? nav.x - set.w - GAP : nav.x + nav.w + GAP;
@@ -526,7 +526,7 @@ export function solveDesktopReaderLayout(prefs = {}, viewport = {}, measures = {
                         ? Math.min(maxX - set.w, nav.x + nav.w + GAP)
                         : Math.max(minX, nav.x - set.w - GAP);
                 }
-                conflictNote = '窗口高度有限且两栏同侧纵向，已自动并列错开';
+                conflictNote = '窗口高度有限，已自动并列错开';
             }
         }
     }

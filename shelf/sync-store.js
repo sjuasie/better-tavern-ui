@@ -108,20 +108,39 @@ export function isSyncStoreReady() {
     return Boolean(ctx && ctx.extensionSettings && typeof ctx.extensionSettings === 'object');
 }
 
+function clonePlainPrefs(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+        if (k === 'skinOptions' && v && typeof v === 'object' && !Array.isArray(v)) {
+            const skinMap = {};
+            for (const [sid, bag] of Object.entries(v)) {
+                if (bag && typeof bag === 'object' && !Array.isArray(bag)) {
+                    skinMap[sid] = { ...bag };
+                }
+            }
+            out[k] = skinMap;
+        } else {
+            out[k] = v;
+        }
+    }
+    return out;
+}
+
 /** 读取跨设备同步的界面偏好覆盖项（尚未初始化时返回 null，便于首次自动迁移 localStorage） */
 export function getSyncedPrefs() {
     const bucket = ensureBucket({ createIfMissing: false });
     if (!bucket || !bucket.prefs || typeof bucket.prefs !== 'object' || Array.isArray(bucket.prefs)) {
         return null;
     }
-    return { ...bucket.prefs };
+    return clonePlainPrefs(bucket.prefs);
 }
 
 /** 将界面偏好覆盖项写入酒馆原生 extensionSettings 并触发跨设备落盘 */
 export function writeSyncedPrefs(overrides) {
     const bucket = ensureBucket({ createIfMissing: true });
     if (!bucket) return false;
-    bucket.prefs = overrides && typeof overrides === 'object' ? { ...overrides } : {};
+    bucket.prefs = clonePlainPrefs(overrides);
     persistBucket(bucket, { notify: false });
     return true;
 }

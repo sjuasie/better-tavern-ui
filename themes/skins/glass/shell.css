@@ -1,0 +1,938 @@
+/* ------------------------------------------------------------------
+ * BetterTavern UI · 液态玻璃材质层（仅书架与设置工作台外壳，按需加载）
+ *
+ * 视觉与工程红线：
+ *   1. 全部规则严格限定在 body.st-modern[data-sh-skin='glass'] 与
+ *      body.st-modern.st-skin-popup[data-popup-skin='glass'] 作用域下，不触碰阅读页；
+ *   2. 严格遵守社区兼容契约 #2：绝不对 #st-rail / .st-rail-drawers / #top-settings-holder
+ *      本体施加 backdrop-filter / filter / transform / contain；左侧/底部导航栏的毛玻璃
+ *      与折光完全承载在独立伪元素 #st-rail::before 上；
+ *   3. 绝不覆写 input[type='checkbox'] 的 display（保护正则等扩展隐藏复选框）；
+ *   4. 大卡库滚动性能保护：高频虚拟列表项（.st-book / .st-gcard / .st-row / .st-wi-bcard / .st-wi-eitem）
+ *      仅使用零开销纯光学双向折射 box-shadow 与 45° 光泽层，不逐卡开启 backdrop-filter。
+ * ------------------------------------------------------------------ */
+
+/* ==================================================================
+ * 一、雕塑感液态光池 + 清晰建筑网格底板（书架与设置工作台共用）
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='glass'] #st-shelf,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-shell {
+    background-color: var(--gl-canvas-base);
+    background-image:
+        linear-gradient(128deg, var(--gl-beam) 0%, transparent 36%, var(--gl-beam) 68%, transparent 100%),
+        radial-gradient(58% 50% at 12% 10%, var(--gl-orb-1) 0%, transparent 68%),
+        radial-gradient(52% 48% at 88% 18%, var(--gl-orb-2) 0%, transparent 66%),
+        radial-gradient(58% 54% at 48% 96%, var(--gl-orb-3) 0%, transparent 70%),
+        linear-gradient(0deg, transparent 47%, var(--gl-grid-line) 49%, var(--gl-grid-hi) 51%, transparent 53%),
+        linear-gradient(90deg, transparent 47%, var(--gl-grid-line) 49%, var(--gl-grid-hi) 51%, transparent 53%),
+        linear-gradient(160deg, var(--gl-canvas-base) 0%, var(--gl-canvas-deep) 100%);
+    background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, 44px 44px, 44px 44px, 100% 100%;
+    background-attachment: fixed;
+}
+
+body.st-modern[data-sh-skin='glass'][data-glass-backdrop='aurora'] #st-shelf,
+body.st-modern[data-sh-skin='glass'][data-glass-backdrop='aurora'] #st-workspace .st-ws-shell {
+    background-color: var(--gl-canvas-base);
+    background-image:
+        linear-gradient(128deg, var(--gl-beam) 0%, transparent 38%, var(--gl-beam) 70%, transparent 100%),
+        radial-gradient(62% 54% at 12% 10%, var(--gl-orb-1) 0%, transparent 70%),
+        radial-gradient(54% 50% at 88% 18%, var(--gl-orb-2) 0%, transparent 68%),
+        radial-gradient(60% 56% at 50% 96%, var(--gl-orb-3) 0%, transparent 72%),
+        linear-gradient(160deg, var(--gl-canvas-base) 0%, var(--gl-canvas-deep) 100%);
+    background-size: 100% 100%;
+    background-attachment: fixed;
+}
+
+body.st-modern[data-sh-skin='glass'][data-glass-backdrop='wallpaper'] #st-shelf,
+body.st-modern[data-sh-skin='glass'][data-glass-backdrop='wallpaper'] #st-workspace .st-ws-shell {
+    background-color: var(--gl-canvas-wallpaper-veil);
+    background-image:
+        radial-gradient(56% 48% at 16% 12%, var(--gl-orb-1) 0%, transparent 72%),
+        radial-gradient(52% 46% at 88% 84%, var(--gl-orb-2) 0%, transparent 72%);
+    background-size: 100% 100%;
+    background-attachment: fixed;
+}
+
+/* 主区透明，让底层光池与建筑网格自然透出供上方玻璃折射 */
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-main,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-main,
+body.st-modern[data-sh-skin='glass'] .st-wi-studio,
+body.st-modern[data-sh-skin='glass'] .st-wi-hub-main {
+    background: transparent;
+}
+
+/* ==================================================================
+ * 二、结构性高通透玻璃壳层（顶栏 / 左栏 ::before / 侧栏 / 主区顶条）
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-topbar {
+    background:
+        linear-gradient(135deg, var(--gl-sheen-hi) 0%, transparent 26%, transparent 74%, var(--gl-sheen-mid) 100%),
+        var(--gl-surface-rail);
+    border-bottom: 1px solid var(--gl-border-outer);
+    box-shadow:
+        inset 0 1.5px 0 var(--gl-border),
+        inset 0 -1.5px 0 var(--gl-sheen-soft),
+        0 8px 24px rgba(0, 0, 0, 0.11);
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-brand-mark {
+    border-radius: 11px;
+    box-shadow: var(--gl-refract-primary);
+}
+
+/* 兼容契约 #2：#st-rail 本体透明且零 backdrop-filter，全部玻璃光学层由 ::before 承载 */
+body.st-modern[data-sh-skin='glass'] #st-rail {
+    background: transparent;
+    border-right: 1px solid var(--gl-border-outer);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+        linear-gradient(165deg, var(--gl-sheen-hi) 0%, transparent 28%, transparent 76%, var(--gl-sheen-mid) 100%),
+        var(--gl-surface-rail);
+    box-shadow:
+        inset -1.5px 0 0 var(--gl-border),
+        inset 1.5px 0 0 var(--gl-sheen-soft),
+        4px 0 22px rgba(0, 0, 0, 0.08);
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item {
+    border-radius: 14px;
+    border: 1px solid transparent;
+    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item:hover {
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 32%, transparent 70%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-bg);
+    border-color: var(--gl-border);
+    box-shadow: var(--sh-shadow-xs);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item.is-active {
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 28%, transparent 72%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-active);
+    border-color: var(--gl-border);
+    box-shadow: var(--gl-refract-pill);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
+    border-radius: 13px !important;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover {
+    background-color: var(--gl-pill-hover) !important;
+    box-shadow: var(--sh-shadow-xs) !important;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
+    background-color: var(--gl-pill-active) !important;
+    box-shadow: var(--gl-refract-pill) !important;
+}
+
+/* 左侧分类与标签玻璃栏 + 主区顶条 */
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-col {
+    background:
+        linear-gradient(155deg, var(--gl-sheen-mid) 0%, transparent 28%, transparent 78%, var(--gl-sheen-soft) 100%),
+        var(--gl-surface);
+    border-right: 1px solid var(--gl-border-outer);
+    box-shadow:
+        inset -1.5px 0 0 var(--gl-border),
+        inset 1px 0 0 var(--gl-sheen-soft);
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-main-head {
+    background:
+        linear-gradient(135deg, var(--gl-sheen-mid) 0%, transparent 32%, transparent 76%, var(--gl-sheen-soft) 100%),
+        var(--gl-surface-sub);
+    border-bottom: 1px solid var(--gl-border-outer);
+    box-shadow:
+        inset 0 1px 0 var(--gl-sheen-soft),
+        inset 0 -1px 0 var(--gl-border);
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat));
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat));
+}
+
+/* ==================================================================
+ * 三、标志性 yzrt 液态玻璃胶囊控件（搜索栏 / 续读条 / 分段开关 / 按钮）
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-top-search {
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--gl-border-outer);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 22%, transparent 78%, var(--gl-sheen-hi) 100%),
+        var(--gl-pill-bg);
+    box-shadow: var(--gl-refract-pill);
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-top-search:focus-within {
+    border-color: var(--sh-accent);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 24%, transparent 76%, var(--gl-sheen-hi) 100%),
+        var(--gl-pill-active);
+    box-shadow: 0 0 0 3px var(--sh-ring), var(--gl-refract-pill-hover);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-resume-btn {
+    border: 1px solid var(--sh-sel-line);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 24%, transparent 76%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-bg);
+    box-shadow: var(--gl-refract-pill);
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-resume-btn:hover {
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 22%, transparent 78%, var(--gl-sheen-hi) 100%),
+        var(--gl-pill-hover);
+    border-color: var(--sh-accent);
+    box-shadow: var(--gl-refract-pill-hover);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-top-icon-btn,
+body.st-modern[data-sh-skin='glass'] .st-icon-btn {
+    border-radius: var(--st-r-pill);
+    border: 1px solid transparent;
+    transition: background-color 130ms ease, border-color 130ms ease, box-shadow 130ms ease, color 130ms ease, transform 110ms ease;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-top-icon-btn:hover,
+body.st-modern[data-sh-skin='glass'] .st-icon-btn:hover {
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 32%, transparent 70%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-hover);
+    border-color: var(--gl-border);
+    box-shadow: var(--gl-refract-pill);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-top-icon-btn:active,
+body.st-modern[data-sh-skin='glass'] .st-icon-btn:active {
+    transform: scale(0.94);
+}
+
+body.st-modern[data-sh-skin='glass'] :is(
+    #st-shelf .st-temp-chat-btn,
+    #st-shelf .st-width-btn,
+    #st-shelf .st-sort-btn,
+    #st-shelf .st-col-add,
+    .st-btn-ghost,
+    #st-detail .st-d-act-btn,
+    .st-wi-head-pill,
+    .st-wi-mini-btn,
+    .st-wi-bound-chip,
+    .st-wi-edb-global,
+    .st-wi-ed-enable
+) {
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--gl-border-outer);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 24%, transparent 76%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-bg);
+    box-shadow: var(--gl-refract-pill);
+    transition: border-color 130ms ease, background-color 130ms ease, box-shadow 130ms ease, transform 120ms ease, color 120ms ease;
+}
+
+body.st-modern[data-sh-skin='glass'] :is(
+    #st-shelf .st-temp-chat-btn,
+    #st-shelf .st-width-btn,
+    #st-shelf .st-sort-btn,
+    #st-shelf .st-col-add,
+    .st-btn-ghost,
+    #st-detail .st-d-act-btn,
+    .st-wi-head-pill,
+    .st-wi-mini-btn:not(:disabled),
+    .st-wi-bound-chip,
+    .st-wi-edb-global,
+    .st-wi-ed-enable
+):hover {
+    border-color: var(--sh-accent);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 22%, transparent 78%, var(--gl-sheen-hi) 100%),
+        var(--gl-pill-hover);
+    box-shadow: var(--gl-refract-pill-hover);
+    transform: translateY(-1px);
+}
+
+body.st-modern[data-sh-skin='glass'] :is(
+    #st-shelf .st-temp-chat-btn,
+    #st-shelf .st-width-btn,
+    #st-shelf .st-sort-btn,
+    #st-shelf .st-col-add,
+    .st-btn-ghost,
+    .st-btn-primary,
+    #st-detail .st-d-act-btn,
+    .st-wi-head-pill,
+    .st-wi-mini-btn:not(:disabled)
+):active {
+    transform: scale(0.97);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-split-btn,
+body.st-modern[data-sh-skin='glass'] .st-btn-primary,
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-col-add.is-active,
+body.st-modern[data-sh-skin='glass'] .st-wi-head-pill.is-active {
+    border-radius: var(--st-r-pill);
+    background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.34) 0%, transparent 42%, rgba(0, 0, 0, 0.12) 100%);
+    box-shadow: var(--gl-refract-primary);
+}
+
+body.st-modern[data-sh-skin='glass'] .st-btn-danger,
+body.st-modern[data-sh-skin='glass'] #st-detail .st-d-act-btn.is-danger {
+    border-radius: var(--st-r-pill);
+    background:
+        linear-gradient(45deg, rgba(255, 255, 255, 0.28) 0%, transparent 30%, transparent 72%, rgba(255, 255, 255, 0.16) 100%),
+        var(--sh-danger-bg);
+    border-color: var(--sh-danger-line);
+    box-shadow: var(--sh-shadow-xs);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-view-seg,
+body.st-modern[data-sh-skin='glass'] .st-seg {
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--gl-border-outer);
+    background: var(--gl-surface-sub);
+    box-shadow: var(--gl-refract-inset);
+    padding: 3px;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-view-seg button,
+body.st-modern[data-sh-skin='glass'] .st-seg button {
+    border-radius: var(--st-r-pill);
+    transition: background-color 130ms ease, box-shadow 130ms ease, color 120ms ease;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-view-seg button.is-active,
+body.st-modern[data-sh-skin='glass'] .st-seg button.is-active {
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 28%, transparent 72%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-active);
+    box-shadow: var(--gl-refract-pill);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-shelf-item {
+    border-radius: 13px;
+    border: 1px solid transparent;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-shelf-item:hover {
+    background: var(--gl-pill-bg);
+    border-color: var(--gl-border);
+    box-shadow: var(--sh-shadow-xs);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-shelf-item.is-active {
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 26%, transparent 74%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-active);
+    border-color: var(--sh-sel-line);
+    box-shadow: var(--gl-refract-pill);
+}
+
+/* ==================================================================
+ * 四、书架三视图卡片（零逐卡 blur，纯光学双向折射边缘保持 60fps 流畅）
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-book {
+    border-radius: 15px;
+    border: 1.5px solid var(--gl-border);
+    box-shadow: var(--gl-refract-card);
+    transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-book::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.44) 0%,
+        transparent 22%,
+        transparent 80%,
+        rgba(255, 255, 255, 0.28) 100%
+    );
+    box-shadow:
+        inset 2px -2px 1.5px -0.5px rgba(255, 255, 255, 0.7),
+        inset -2px 2px 1.5px -0.5px rgba(255, 255, 255, 0.46);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-book-card:hover .st-book {
+    border-color: var(--sh-accent);
+    box-shadow: var(--gl-refract-card-hover);
+    transform: translateY(-3px);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-bf-world,
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-bf-stat,
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-gcard-world,
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-row-world {
+    border-radius: var(--st-r-pill);
+    background: var(--gl-pill-bg);
+    border: 1px solid var(--gl-border-outer);
+    box-shadow: var(--sh-shadow-xs);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-gcard {
+    border-radius: 16px;
+    border: 1px solid var(--gl-border-outer);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-mid) 0%, transparent 26%, transparent 74%, var(--gl-sheen-soft) 100%),
+        var(--gl-surface);
+    box-shadow: var(--gl-refract-card);
+    transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease, background-color 140ms ease;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-gcard:hover {
+    border-color: var(--sh-accent);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 24%, transparent 76%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-hover);
+    box-shadow: var(--gl-refract-card-hover);
+    transform: translateY(-2px);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-row {
+    border-radius: 14px;
+    border: 1px solid transparent;
+    transition: background-color 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-row:hover {
+    background: var(--gl-pill-bg);
+    border-color: var(--gl-border-outer);
+    box-shadow: var(--gl-refract-card);
+}
+
+/* ==================================================================
+ * 五、设置工作台、全部 9 个酒馆寄宿设置面板与社区级玻璃控件全套涂装
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='glass']:not(.st-shelf-open) #st-workspace .st-ws-shell {
+    border-radius: 20px;
+    border: 1px solid var(--gl-border-outer);
+    box-shadow: var(--gl-refract-panel);
+    backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-sub,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-head,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-mrail {
+    background:
+        linear-gradient(155deg, var(--gl-sheen-mid) 0%, transparent 30%, transparent 76%, var(--gl-sheen-soft) 100%),
+        var(--gl-surface-rail);
+    border-color: var(--gl-border-outer);
+    box-shadow: inset 0 1px 0 var(--gl-border);
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-sub-search {
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--gl-border-outer);
+    background: var(--gl-input-bg);
+    box-shadow: var(--gl-refract-inset);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-sub-search:focus {
+    background: var(--gl-input-focus);
+    border-color: var(--sh-accent);
+    box-shadow: 0 0 0 3px var(--sh-ring), var(--gl-refract-pill);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-sub-item,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-mbtn {
+    border-radius: 12px;
+    border: 1px solid transparent;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-sub-item:hover,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-mbtn:hover {
+    background: var(--gl-pill-bg);
+    border-color: var(--gl-border);
+    box-shadow: var(--sh-shadow-xs);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-sub-item.is-active,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-mbtn.is-active {
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 28%, transparent 72%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-active);
+    border-color: var(--sh-sel-line);
+    box-shadow: var(--gl-refract-pill);
+}
+
+/* 插件设置卡片 + 全部酒馆寄宿设置分组卡 / 折叠抽屉（全面液态玻璃化） */
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-set-card,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-sec-block,
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted .inline-drawer {
+    border-radius: 18px !important;
+    border: 1px solid var(--gl-border-outer) !important;
+    background:
+        linear-gradient(135deg, var(--gl-sheen-hi) 0%, transparent 24%, transparent 78%, var(--gl-sheen-mid) 100%),
+        var(--gl-surface) !important;
+    box-shadow: var(--gl-refract-panel) !important;
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+/* 嵌套子卡片与内层抽屉采用内凹玻璃舱，避免多层嵌套模糊卡顿并拉开视觉层次 */
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-skin-opts-box,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-sec-block .inline-drawer,
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted .inline-drawer .inline-drawer {
+    border-radius: 14px !important;
+    border: 1px solid var(--gl-border-outer) !important;
+    background:
+        linear-gradient(145deg, var(--gl-sheen-soft) 0%, transparent 32%, transparent 78%, var(--gl-sheen-soft) 100%),
+        var(--gl-surface-sub) !important;
+    box-shadow: var(--gl-refract-inset) !important;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-set-card-head,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-sec-block[data-btu-sec-title]::before {
+    border-bottom: 1px solid var(--gl-border-outer);
+    box-shadow: 0 1px 0 var(--gl-sheen-soft);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-set-check-row {
+    padding-left: 8px;
+    padding-right: 8px;
+    margin-left: -8px;
+    margin-right: -8px;
+    border-radius: 12px;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-set-check-row:hover {
+    background: var(--gl-pill-bg);
+}
+
+/* 主题选择卡、色板胶囊与取色器 */
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-skin-card {
+    border-radius: 14px;
+    border-color: var(--gl-border-outer);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-mid) 0%, transparent 28%, transparent 74%, var(--gl-sheen-soft) 100%),
+        var(--gl-pill-bg);
+    box-shadow: var(--gl-refract-card);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-skin-card:hover {
+    border-color: var(--sh-accent);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 24%, transparent 76%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-hover);
+    box-shadow: var(--gl-refract-pill-hover);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-skin-swatch,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-skin-color-wrap {
+    border-color: var(--gl-border-outer);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 28%, transparent 74%, var(--gl-sheen-soft) 100%),
+        var(--gl-pill-bg);
+    box-shadow: var(--gl-refract-pill);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-skin-card.is-active,
+body.st-modern[data-sh-skin='glass'] #st-workspace .st-skin-swatch.is-active {
+    border-color: var(--sh-accent);
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 24%, transparent 76%, var(--gl-sheen-hi) 100%),
+        var(--gl-pill-active);
+    box-shadow: 0 0 0 2px var(--sh-ring), var(--gl-refract-pill-hover);
+}
+
+/* 寄宿酒馆原生输入凹槽（文本框 / 下拉框 / 文本域 / Select2） */
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted :is(
+    .text_pole,
+    input[type='text'],
+    input[type='number'],
+    input[type='password'],
+    input[type='search'],
+    input[type='url'],
+    textarea,
+    select,
+    .neo-range-input
+),
+body.st-modern[data-sh-skin='glass'] #st-workspace :is(
+    .select2-container--default .select2-selection--single,
+    .select2-container--default .select2-selection--multiple
+),
+body.st-modern[data-sh-skin='glass'] :is(
+    .st-wi-entry-search,
+    .st-wi-pos-sel,
+    .st-wi-sort-sel,
+    .st-wi-field input[type='text'],
+    .st-wi-field input[type='number'],
+    .st-wi-field select,
+    .st-wi-field textarea
+) {
+    background-color: var(--gl-input-bg) !important;
+    background-image: linear-gradient(180deg, transparent 0%, var(--gl-sheen-soft) 100%) !important;
+    border: 1px solid var(--gl-border-outer) !important;
+    border-radius: 12px !important;
+    box-shadow: var(--gl-refract-inset) !important;
+    color: var(--sh-fg) !important;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted :is(
+    .text_pole,
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    textarea,
+    select
+):focus,
+body.st-modern[data-sh-skin='glass'] :is(
+    .st-wi-entry-search,
+    .st-wi-pos-sel,
+    .st-wi-sort-sel,
+    .st-wi-field input,
+    .st-wi-field select,
+    .st-wi-field textarea
+):focus {
+    background-color: var(--gl-input-focus) !important;
+    border-color: var(--sh-accent) !important;
+    box-shadow: 0 0 0 3px var(--sh-ring), var(--gl-refract-pill) !important;
+}
+
+/* 寄宿酒馆原生按钮全面液态玻璃胶囊化 */
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted :is(
+    .menu_button,
+    button.menu_button,
+    .right_menu_button,
+    .custom-button
+) {
+    background-color: var(--gl-pill-bg) !important;
+    background-image: linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 25%, transparent 75%, var(--gl-sheen-mid) 100%) !important;
+    border: 1px solid var(--gl-border-outer) !important;
+    border-radius: var(--st-r-pill) !important;
+    box-shadow: var(--gl-refract-pill) !important;
+    color: var(--sh-fg) !important;
+    transition: background-color 130ms ease, border-color 130ms ease, box-shadow 130ms ease, transform 110ms ease !important;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted :is(
+    .menu_button,
+    button.menu_button,
+    .right_menu_button,
+    .custom-button
+):hover {
+    background-color: var(--gl-pill-hover) !important;
+    background-image: linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 22%, transparent 78%, var(--gl-sheen-hi) 100%) !important;
+    border-color: var(--sh-accent) !important;
+    box-shadow: var(--gl-refract-pill-hover) !important;
+    transform: translateY(-1px);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted :is(
+    .menu_button,
+    button.menu_button,
+    .right_menu_button,
+    .custom-button
+):active {
+    transform: scale(0.97);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted :is(.menu_button.red_button, .redWarningBG) {
+    background-color: var(--sh-danger-bg) !important;
+    border-color: var(--sh-danger-line) !important;
+    color: var(--sh-danger) !important;
+}
+
+/* 寄宿酒馆提示词条、标题栏与信息块 */
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted :is(
+    .standoutHeader,
+    .info-block,
+    .completion_prompt_manager_prompt
+) {
+    background-color: var(--gl-pill-bg) !important;
+    background-image: linear-gradient(135deg, var(--gl-sheen-mid) 0%, transparent 32%, transparent 74%, var(--gl-sheen-soft) 100%) !important;
+    border: 1px solid var(--gl-border-outer) !important;
+    border-radius: 13px !important;
+    box-shadow: var(--sh-shadow-xs) !important;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted .completion_prompt_manager_prompt:hover {
+    background-color: var(--gl-pill-hover) !important;
+    border-color: var(--sh-accent) !important;
+    box-shadow: var(--gl-refract-card) !important;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted :is(code, pre) {
+    background-color: var(--gl-surface-sub) !important;
+    border-color: var(--gl-border-outer) !important;
+    border-radius: 10px !important;
+    box-shadow: var(--gl-refract-inset);
+}
+
+/* 模拟器框（阅读页工具栏布局预览）同步液态玻璃外框 */
+body.st-modern[data-sh-skin='glass'] #st-workspace :is(.st-pc-frame, .st-phone-frame, .st-phone-sim-status) {
+    border-color: var(--gl-border-outer);
+    background: var(--gl-surface);
+    box-shadow: var(--gl-refract-panel);
+}
+
+/* 水滴质感液态玻璃滑块（仅作用于可见 range，绝不触碰 checkbox display） */
+body.st-modern[data-sh-skin='glass'] :is(#st-workspace, #st-shelf, #st-detail, #st-import-modal) input[type='range'] {
+    -webkit-appearance: none !important;
+    appearance: none !important;
+    height: 7px !important;
+    border-radius: var(--st-r-pill) !important;
+    background: var(--gl-track-bg) !important;
+    background-size: 100% 100% !important;
+    border: 1px solid var(--gl-border-outer) !important;
+    box-shadow: var(--gl-refract-inset) !important;
+    cursor: pointer;
+}
+
+body.st-modern[data-sh-skin='glass'] :is(#st-workspace, #st-shelf, #st-detail, #st-import-modal) input[type='range']::-webkit-slider-thumb {
+    -webkit-appearance: none !important;
+    appearance: none !important;
+    width: 18px !important;
+    height: 18px !important;
+    border-radius: 50% !important;
+    border: 1.5px solid var(--gl-border) !important;
+    background:
+        radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.45) 36%, var(--gl-thumb-core) 100%),
+        var(--gl-pill-active) !important;
+    box-shadow: var(--gl-refract-pill) !important;
+    cursor: pointer;
+    transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+body.st-modern[data-sh-skin='glass'] :is(#st-workspace, #st-shelf, #st-detail, #st-import-modal) input[type='range']::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+    border-color: var(--sh-accent) !important;
+    box-shadow: 0 0 0 3px var(--sh-ring), var(--gl-refract-pill-hover) !important;
+}
+
+body.st-modern[data-sh-skin='glass'] :is(#st-workspace, #st-shelf, #st-detail, #st-import-modal) input[type='range']::-moz-range-thumb {
+    width: 18px !important;
+    height: 18px !important;
+    border-radius: 50% !important;
+    border: 1.5px solid var(--gl-border) !important;
+    background:
+        radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.45) 36%, var(--gl-thumb-core) 100%),
+        var(--gl-pill-active) !important;
+    box-shadow: var(--gl-refract-pill) !important;
+    cursor: pointer;
+}
+
+/* ==================================================================
+ * 六、世界书工作室玻璃化
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='glass'] :is(.st-wi-gcol, .st-wi-col-entries, .st-wi-ed-banner, .st-wi-hub-head) {
+    background:
+        linear-gradient(155deg, var(--gl-sheen-mid) 0%, transparent 28%, transparent 78%, var(--gl-sheen-soft) 100%),
+        var(--gl-surface);
+    border-color: var(--gl-border-outer);
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+body.st-modern[data-sh-skin='glass'] .st-wi-entry-tools {
+    background: var(--gl-surface-sub);
+    border-bottom-color: var(--gl-border-outer);
+}
+
+body.st-modern[data-sh-skin='glass'] :is(.st-wi-bcard, .st-wi-card) {
+    border-radius: 16px;
+    border: 1px solid var(--gl-border-outer);
+    background:
+        linear-gradient(135deg, var(--gl-sheen-mid) 0%, transparent 28%, transparent 76%, var(--gl-sheen-soft) 100%),
+        var(--gl-surface);
+    box-shadow: var(--gl-refract-card);
+}
+
+body.st-modern[data-sh-skin='glass'] .st-wi-bcard:hover {
+    border-color: var(--sh-accent);
+    background:
+        linear-gradient(135deg, var(--gl-sheen-hi) 0%, transparent 26%, transparent 76%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-hover);
+    box-shadow: var(--gl-refract-card-hover);
+}
+
+body.st-modern[data-sh-skin='glass'] :is(.st-wi-nav-item, .st-wi-gitem, .st-wi-eitem) {
+    border-radius: 12px;
+    border: 1px solid transparent;
+}
+
+body.st-modern[data-sh-skin='glass'] :is(.st-wi-nav-item, .st-wi-gitem, .st-wi-eitem).is-active {
+    background:
+        linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 28%, transparent 74%, var(--gl-sheen-mid) 100%),
+        var(--gl-pill-active);
+    border-color: var(--sh-sel-line);
+    box-shadow: var(--gl-refract-pill);
+}
+
+/* ==================================================================
+ * 七、弹出菜单 / 详情弹窗 / 导入中心 / 原生弹窗玻璃层
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='glass'] :is(#st-shelf .st-search-pop, #st-shelf .st-pop-menu, #st-rail-menu, #st-detail .st-d-pop) {
+    border-radius: 18px;
+    border: 1px solid var(--gl-border-outer);
+    background:
+        linear-gradient(135deg, var(--gl-sheen-hi) 0%, transparent 26%, transparent 76%, var(--gl-sheen-mid) 100%),
+        var(--gl-surface-strong);
+    box-shadow: var(--gl-refract-panel);
+    backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+body.st-modern[data-sh-skin='glass'] :is(
+    #st-detail .st-d-modal,
+    #st-import-modal .st-imp-card,
+    #st-update-modal .st-upd-card,
+    #st-tag-manager .st-tm-card,
+    #st-batch-tag-modal .st-bt-card,
+    #st-batch-del-modal .st-bd-card,
+    #st-wi-group-modal .st-wigm-card,
+    #st-wi-transfer-modal .st-wigm-card,
+    #st-wi-apply-order-modal .st-wigm-card
+) {
+    border-radius: 20px;
+    border: 1px solid var(--gl-border-outer);
+    background:
+        linear-gradient(135deg, var(--gl-sheen-hi) 0%, transparent 24%, transparent 78%, var(--gl-sheen-mid) 100%),
+        var(--gl-surface-modal);
+    box-shadow: var(--gl-refract-panel);
+    backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+    -webkit-backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) brightness(var(--gl-bright));
+}
+
+body.st-modern[data-sh-skin='glass'] #st-detail .st-d-head {
+    background: var(--gl-surface);
+    border-bottom-color: var(--gl-border-outer);
+}
+
+/* 酒馆原生弹窗与 Select2 同步液态玻璃外观 */
+body.st-modern.st-skin-popup[data-popup-skin='glass'] :is(dialog.popup:not(.transparent_dialogue_popup), .popup:not(.transparent_dialogue_popup), #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
+    background: var(--gl-surface-modal) !important;
+    background-image: linear-gradient(135deg, var(--gl-sheen-hi) 0%, transparent 26%, transparent 76%, var(--gl-sheen-mid) 100%) !important;
+    border: 1px solid var(--gl-border-outer) !important;
+    border-radius: 18px !important;
+    box-shadow: var(--gl-refract-panel) !important;
+    backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) brightness(var(--gl-bright)) !important;
+    -webkit-backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) brightness(var(--gl-bright)) !important;
+}
+
+body.st-modern.st-skin-popup[data-popup-skin='glass'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #options, #extensionsMenu, .list-group) :is(.menu_button, button.menu_button) {
+    background-color: var(--gl-pill-bg) !important;
+    background-image: linear-gradient(45deg, var(--gl-sheen-hi) 0%, transparent 26%, transparent 74%, var(--gl-sheen-mid) 100%) !important;
+    border-color: var(--gl-border-outer) !important;
+    border-radius: var(--st-r-pill) !important;
+    box-shadow: var(--gl-refract-pill) !important;
+}
+
+body.st-modern.st-skin-popup[data-popup-skin='glass'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup) :is(.text_pole, input[type='text'], input[type='number'], input[type='password'], input[type='search'], input[type='url'], textarea, select) {
+    background-color: var(--gl-input-bg) !important;
+    border-color: var(--gl-border-outer) !important;
+    border-radius: 12px !important;
+    box-shadow: var(--gl-refract-inset) !important;
+}
+
+body.st-modern.st-skin-popup[data-popup-skin='glass'] .select2-dropdown {
+    background-color: var(--gl-surface-strong) !important;
+    background-image: linear-gradient(135deg, var(--gl-sheen-mid) 0%, transparent 32%, transparent 74%, var(--gl-sheen-soft) 100%) !important;
+    border: 1px solid var(--gl-border-outer) !important;
+    border-radius: 16px !important;
+    box-shadow: var(--gl-refract-panel) !important;
+    backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) brightness(var(--gl-bright)) !important;
+    -webkit-backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) brightness(var(--gl-bright)) !important;
+}
+
+/* ==================================================================
+ * 八、手机端适配（严守兼容契约 #2：绝不对 .st-rail-drawers 加 backdrop-filter）
+ * ================================================================== */
+
+@media (max-width: 768px) {
+    body.st-modern[data-sh-skin='glass'] #st-rail {
+        border-right: 0;
+        border-top: 1px solid var(--gl-border-outer);
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-rail::before {
+        box-shadow:
+            inset 0 1.5px 0 var(--gl-border),
+            0 -8px 24px rgba(0, 0, 0, 0.14);
+    }
+
+    /* 手机「酒馆」弹层使用高质感折光半透实底，严禁施加 backdrop-filter/filter/transform 以防裁切第三方原生抽屉 */
+    body.st-modern[data-sh-skin='glass'] #st-rail.is-mob-hub-open .st-rail-drawers {
+        background:
+            linear-gradient(135deg, var(--gl-sheen-hi) 0%, transparent 28%, transparent 74%, var(--gl-sheen-mid) 100%),
+            var(--gl-surface-mob-hub);
+        border-color: var(--gl-border-outer);
+        box-shadow: var(--gl-refract-panel);
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-shelf .st-col {
+        background: var(--gl-surface-modal);
+    }
+}
+
+/* ==================================================================
+ * 九、响应酒馆原生「禁用模糊（body.no-blur）」性能与无障碍开关
+ * ================================================================== */
+
+body.st-modern.no-blur[data-sh-skin='glass'] :is(
+    #st-shelf .st-topbar,
+    #st-rail::before,
+    #st-shelf .st-col,
+    #st-shelf .st-main-head,
+    #st-shelf .st-top-search,
+    #st-shelf .st-resume-btn,
+    #st-shelf .st-search-pop,
+    #st-shelf .st-pop-menu,
+    #st-rail-menu,
+    #st-detail .st-d-pop,
+    #st-workspace .st-ws-shell,
+    #st-workspace .st-ws-sub,
+    #st-workspace .st-ws-head,
+    #st-workspace .st-ws-mrail,
+    #st-workspace .st-set-card,
+    #st-workspace .st-ws-sec-block,
+    #st-workspace .drawer-content.st-ws-hosted .inline-drawer,
+    .st-wi-gcol,
+    .st-wi-col-entries,
+    .st-wi-ed-banner,
+    .st-wi-hub-head,
+    #st-detail .st-d-modal,
+    #st-import-modal .st-imp-card,
+    #st-update-modal .st-upd-card,
+    #st-tag-manager .st-tm-card,
+    #st-batch-tag-modal .st-bt-card,
+    #st-batch-del-modal .st-bd-card,
+    #st-wi-group-modal .st-wigm-card,
+    #st-wi-transfer-modal .st-wigm-card,
+    #st-wi-apply-order-modal .st-wigm-card
+),
+body.st-modern.no-blur.st-skin-popup[data-popup-skin='glass'] :is(dialog.popup, .popup, .select2-dropdown) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}

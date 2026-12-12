@@ -1114,8 +1114,8 @@ async function toggleGroupGlobal(groupId, forceState = null) {
         toast(
             'success',
             targetEnabled
-                ? `已一键开启分组「${group.name}」（新开启 ${changed} 本，共 ${stats.total} 本）`
-                : `已一键关闭分组「${group.name}」（关闭 ${changed} 本）`,
+                ? `已开启分组「${group.name}」（新开启 ${changed} 本，共 ${stats.total} 本）`
+                : `已关闭分组「${group.name}」（关闭 ${changed} 本）`,
         );
     } else {
         toast('info', targetEnabled ? `分组「${group.name}」已全部开启` : `分组「${group.name}」已全部关闭`);
@@ -1127,7 +1127,7 @@ async function closeAllGlobalBooks() {
     if (active.length === 0) return;
     state.lastClosedGlobalBooks = [...active];
     await setGlobalBooks(active, false, { silentToast: true });
-    toast('info', `已关闭全部 ${active.length} 本全局世界书（可点击顶条「撤销恢复」）`);
+    toast('info', `已关闭全部 ${active.length} 本全局世界书（可点击「撤销关闭」恢复）`);
     renderActiveStrip();
 }
 
@@ -1306,7 +1306,7 @@ function updateSaveIndicator() {
     if (state.saveStatus === 'saving') el.textContent = '保存中…';
     else if (state.saveStatus === 'dirty') el.textContent = '未保存';
     else if (state.saveStatus === 'error') el.textContent = '保存失败';
-    else el.textContent = '已同步';
+    else el.textContent = '已保存';
     el.dataset.state = state.saveStatus;
 }
 
@@ -1361,7 +1361,7 @@ async function exportBooks(bookNames) {
             }
         }
         if (count > 0) {
-            toast('success', count === 1 ? `已导出「${list[0]}.json」` : `已依次导出 ${count} 本世界书 JSON`);
+            toast('success', count === 1 ? `已导出「${list[0]}.json」` : `已导出 ${count} 本世界书`);
         }
     } catch (err) {
         toast('error', `导出世界书失败：${err.message}`);
@@ -1695,7 +1695,7 @@ async function backfillEmptyMemos() {
     renderEntries();
     renderEditor();
     await flushSave();
-    toast('success', `已用主关键词补全 ${count} 条条目的标题`);
+    toast('success', `已用主关键词补全 ${count} 个条目的标题`);
 }
 
 async function applyEntryDragReorder(draggedUids, targetUid, position = 'before') {
@@ -1832,12 +1832,12 @@ async function batchSetEntriesMode(mode) {
         await flushSave();
         const labelMap = {
             enable: '开启',
-            disable: '设为未开启',
+            disable: '关闭',
             constant: '设为蓝灯常驻',
             keyword: '设为绿灯关键词',
             vectorized: '设为紫灯向量化',
         };
-        toast('success', `已将 ${changed} 条条目${labelMap[mode] || '更新'}`);
+        toast('success', `已将 ${changed} 个条目${labelMap[mode] || '更新'}`);
     }
 }
 
@@ -1878,7 +1878,7 @@ async function batchApplyEntriesPlacement({ position, depth, role, order }) {
         renderEntries();
         renderEditor();
         await flushSave();
-        toast('success', `已批量更新 ${changed} 条条目的注入位置与参数`);
+        toast('success', `已更新 ${changed} 个条目的注入位置与参数`);
     }
 }
 
@@ -1902,7 +1902,7 @@ async function batchDuplicateEntries() {
         renderEditorBanner();
         renderEntries();
         await flushSave();
-        toast('success', `已批量复制 ${created} 条条目`);
+        toast('success', `已复制 ${created} 个条目`);
     }
 }
 
@@ -1910,7 +1910,7 @@ async function batchDeleteEntries() {
     if (!state.bookData?.entries) return;
     const uids = [...state.selectedEntryUids].filter(uid => Boolean(state.bookData.entries[uid]));
     if (uids.length === 0) return;
-    if (!(await askConfirm(`确定批量删除选中的 ${uids.length} 条条目吗？此操作不可撤销。`, `删除 ${uids.length} 条`))) {
+    if (!(await askConfirm(`确定删除选中的 ${uids.length} 个条目吗？此操作不可撤销。`, `删除 ${uids.length} 条`))) {
         return;
     }
     const mod = await getWiMod();
@@ -1929,7 +1929,7 @@ async function batchDeleteEntries() {
     renderEntries();
     renderEditor();
     await flushSave();
-    toast('success', `已批量删除 ${uids.length} 条条目`);
+    toast('success', `已删除 ${uids.length} 个条目`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2228,7 +2228,7 @@ function renderGroupAssignModal() {
                 const metaBadge =
                     boundChars.length > 0
                         ? `<span class="st-wigm-diff is-mix" title="绑定角色：${esc(boundChars.map(c => c.name).join('、'))}"><i class="fa-solid fa-link"></i> ${esc(boundChars[0].name)}${boundChars.length > 1 ? ` +${boundChars.length - 1}` : ''}</span>`
-                        : `<span class="st-wigm-diff is-done">独立书</span>`;
+                        : `<span class="st-wigm-diff is-done">独立世界书</span>`;
                 return `
                     <button type="button" class="st-wigm-row${checked ? ' is-all' : ''}" data-wigm-book="${esc(name)}">
                         <span class="st-wigm-box">${checked ? '<i class="fa-solid fa-check"></i>' : ''}</span>
@@ -2316,7 +2316,7 @@ function buildGroupModalDom() {
             </header>
             <div class="st-wigm-toolbar">
                 <div class="st-wigm-create-row">
-                    <input type="text" class="st-wigm-new-in" placeholder="输入新分组名，回车创建并勾选…" autocomplete="off" spellcheck="false">
+                    <input type="text" class="st-wigm-new-in" placeholder="输入新分组名，按回车创建…" autocomplete="off" spellcheck="false">
                     <button type="button" class="st-btn st-btn-primary st-btn-xs" data-wigm="create">
                         <i class="fa-solid fa-plus"></i> 新建
                     </button>
@@ -2326,7 +2326,7 @@ function buildGroupModalDom() {
             </div>
             <div class="st-wigm-list"></div>
             <footer class="st-wigm-foot">
-                <span class="st-wigm-hint">分组自动写入酒馆设置，支持跨设备同步</span>
+                <span class="st-wigm-hint">分组设置会自动跨设备同步</span>
                 <div class="st-wigm-foot-ops">
                     <button type="button" class="st-btn st-btn-ghost" data-wigm="close">取消</button>
                     <button type="button" class="st-btn st-btn-primary" data-wigm="apply" disabled>应用更改</button>
@@ -2393,7 +2393,7 @@ function buildGroupModalDom() {
                 const g = getWorldInfoGroupById(gid);
                 const changed = setBooksInWorldInfoGroup(gid, [...state.groupModalPickSet]);
                 closeGroupAssignModal();
-                if (changed) toast('success', `已更新分组「${g?.name ?? ''}」成员并同步保存`);
+                if (changed) toast('success', `已更新分组「${g?.name ?? ''}」的书目`);
                 renderAll();
                 return;
             }
@@ -2408,7 +2408,7 @@ function buildGroupModalDom() {
                 removeGroupIds: rmIds,
             });
             closeGroupAssignModal();
-            if (ok) toast('success', '世界书分组已更新并同步保存');
+            if (ok) toast('success', '世界书分组已更新');
             renderAll();
             return;
         }
@@ -2466,7 +2466,7 @@ function openTransferModal(mode, uids) {
 
     const candidates = state.books.filter(b => b !== state.selectedBook);
     if (candidates.length === 0) {
-        toast('info', '目前没有其他世界书可作为目标，请先返回书库新建一本世界书');
+        toast('info', '当前没有其他世界书，请先新建一本再操作');
         return;
     }
 
@@ -2537,15 +2537,15 @@ function renderTransferModal() {
     if (subEl) {
         if (uids.length === 1) {
             const entry = state.bookData?.entries?.[uids[0]];
-            subEl.textContent = entry ? `「${entryDisplayName(entry)}」` : `1 条条目`;
+            subEl.textContent = entry ? `「${entryDisplayName(entry)}」` : '1 个条目';
         } else {
-            subEl.textContent = `已选 ${uids.length} 条条目`;
+            subEl.textContent = `已选 ${uids.length} 个条目`;
         }
     }
     if (hintEl) {
         hintEl.textContent = isMove
-            ? '先确认目标世界书写入成功后再移除源条目，防止异常丢数据'
-            : '保留当前世界书中的原条目，在目标世界书中创建独立副本';
+            ? '移动后将从当前世界书移除原条目'
+            : '复制后当前世界书中的原条目保持不变';
     }
     if (applyBtn) {
         const target = state.transferTargetBook;
@@ -2556,9 +2556,7 @@ function renderTransferModal() {
                 : '正在复制…'
             : target
               ? `${isMove ? '移动到' : '复制到'}「${target}」`
-              : isMove
-                ? '请选择目标世界书'
-                : '请选择目标世界书';
+              : '请选择目标世界书';
     }
     if (cancelBtn) cancelBtn.disabled = state.transferBusy;
 
@@ -2678,7 +2676,7 @@ async function executeEntryTransfer() {
         closeTransferModal();
         toast(
             'success',
-            `${mode === 'move' ? '已移动' : '已复制'} ${transferred} 条条目到「${targetBook}」`,
+            `${mode === 'move' ? '已移动' : '已复制'} ${transferred} 个条目到「${targetBook}」`,
         );
     } catch (err) {
         log('跨书传输条目失败:', err);
@@ -2828,7 +2826,7 @@ function renderApplyOrderModal() {
         if (!asc && rawLast < 0) {
             const minStart = (n - 1) * step;
             warnEl.hidden = false;
-            warnEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i><span>部分末尾条目将被钳制为 <strong>0</strong> 并导致顺序碰撞（理论末值 ${rawLast}，共 ${n} 条，步长 ${step}）。建议将起始值调至至少 <strong>${minStart}</strong>。</span>`;
+            warnEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i><span>按当前设置，部分末尾条目的顺序值会降为 <strong>0</strong> 并产生重复。建议将起始值调至至少 <strong>${minStart}</strong>。</span>`;
         } else {
             warnEl.hidden = true;
             warnEl.innerHTML = '';
@@ -2895,7 +2893,7 @@ async function executeApplyCurrentOrder() {
         renderEntries();
         renderEditor();
         await flushSave();
-        toast('success', `已更新 ${updated} 条条目的顺序 (Order)`);
+        toast('success', `已更新 ${updated} 个条目的顺序 (Order)`);
     } else {
         toast('info', '所有条目的顺序 (Order) 已是最新，无需修改');
     }
@@ -2920,8 +2918,8 @@ function buildApplyOrderModalDom() {
                 <div class="st-wiao-danger-note">
                     <i class="fa-solid fa-circle-info"></i>
                     <div>
-                        <strong>注意：此操作会批量改写全部条目的 Order，直接改变提示词注入顺序与 Token 预算优先级。</strong>
-                        <span>默认降序排列（首条获得最大 Order 值并最先插入提示词），与酒馆原版逻辑一致。</span>
+                        <strong>此操作会改写全部条目的 Order 值，影响提示词注入顺序与预算优先级。</strong>
+                        <span>默认降序排列，排在前面的条目将获得更大的 Order 值。</span>
                     </div>
                 </div>
                 <div class="st-wiao-mode"></div>
@@ -2946,7 +2944,7 @@ function buildApplyOrderModalDom() {
                 </div>
             </div>
             <footer class="st-wigm-foot">
-                <span class="st-wigm-hint">未确认前不会修改任何条目的 Order</span>
+                <span class="st-wigm-hint">确认后才会修改条目的 Order 值</span>
                 <div class="st-wigm-foot-ops">
                     <button type="button" class="st-btn st-btn-ghost" data-wiao="close">取消</button>
                     <button type="button" class="st-btn st-btn-primary" data-wiao="apply">确认写入 Order</button>
@@ -3017,7 +3015,7 @@ function bindEntryPointerDrag(listEl) {
         const grouped = Boolean(getPrefs().wiGroupByPos);
         const sourceGroups = new Set(draggedUids.map(u => entryGroupInfo(state.bookData.entries[u]).key));
         if (grouped && sourceGroups.size > 1) {
-            toast('info', '分组模式下多选拖拽仅支持同一位置组内的条目，关闭位置分组后可全局自由排序');
+            toast('info', '按位置分组时仅支持同组内拖拽排序，关闭分组后可自由排序');
             return;
         }
         const sourceGroupKey = grouped ? [...sourceGroups][0] : null;
@@ -3132,7 +3130,7 @@ function bindEntryPointerDrag(listEl) {
             ghost.className = 'st-wi-edrag-ghost';
             const label =
                 draggedUids.length > 1
-                    ? `拖动 ${draggedUids.length} 条条目`
+                    ? `拖动 ${draggedUids.length} 个条目`
                     : entryDisplayName(state.bookData.entries[uid]);
             ghost.innerHTML = `<i class="fa-solid fa-grip-vertical"></i><span>${esc(label)}</span>`;
             document.body.appendChild(ghost);
@@ -3169,7 +3167,7 @@ function bindEntryPointerDrag(listEl) {
             if (!didStart) return;
             state.suppressEntryClickUntil = Date.now() + 260;
             if (wasBlocked) {
-                toast('info', '已开启「按位置分组」，仅支持同组内拖拽排序；关闭分组后可全局自由排序');
+                toast('info', '按位置分组时仅支持同组内拖拽排序，关闭分组后可自由排序');
                 return;
             }
             if (tUid !== null && dropPos) {
@@ -3313,10 +3311,10 @@ function renderGroupSidebar() {
             <div class="st-wi-zone-head">
                 <span class="st-wi-zone-label">${state.groupSelectMode ? `已选 ${state.selectedGroupIds.size} 个` : '世界书分组'}</span>
                 <div class="st-wi-zone-ops">
-                    <button type="button" class="st-wi-head-pill st-wi-gselect-btn${state.groupSelectMode ? ' is-active' : ''}" data-act="toggle-group-select" title="${state.groupSelectMode ? '退出分组多选' : '多选分组（也可长按分组进入）'}">
+                    <button type="button" class="st-wi-head-pill st-wi-gselect-btn${state.groupSelectMode ? ' is-active' : ''}" data-act="toggle-group-select" title="${state.groupSelectMode ? '退出分组多选' : '多选分组'}">
                         <i class="fa-regular fa-square-check"></i><span>${state.groupSelectMode ? '退出' : '多选'}</span>
                     </button>
-                    <button type="button" class="st-wi-head-pill" data-act="new-group" data-drop-wi-create-group="1" title="新建世界书分组（也可拖入世界书直接创建）">
+                    <button type="button" class="st-wi-head-pill" data-act="new-group" data-drop-wi-create-group="1" title="新建分组">
                         <i class="fa-solid fa-plus"></i><span>新建</span>
                     </button>
                 </div>
@@ -3331,8 +3329,8 @@ function renderGroupSidebar() {
             const stats = getGroupActiveStats(g, bookSet);
             const swTitle =
                 stats.status === 'all'
-                    ? `分组「${g.name}」已全部开启（${stats.activeCount}/${stats.total}），点击一键全部关闭`
-                    : `分组「${g.name}」当前开启 ${stats.activeCount}/${stats.total}，点击一键全部开启`;
+                    ? `分组「${g.name}」已全部开启（${stats.activeCount}/${stats.total}），点击全部关闭`
+                    : `分组「${g.name}」已开启 ${stats.activeCount}/${stats.total}，点击全部开启`;
 
             const rightControl =
                 stats.total === 0
@@ -3346,7 +3344,7 @@ function renderGroupSidebar() {
                        </button>`;
 
             html += `
-                <div class="st-wi-gitem${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}" role="button" tabindex="0" draggable="true" data-hub-group="${esc(g.id)}" data-drop-wi-group="${esc(g.id)}" data-drop-wi-group-order="${esc(g.id)}" title="${esc(g.name)}（点击查看；可拖入世界书入组、长按多选、拖动排序）">
+                <div class="st-wi-gitem${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}" role="button" tabindex="0" draggable="true" data-hub-group="${esc(g.id)}" data-drop-wi-group="${esc(g.id)}" data-drop-wi-group-order="${esc(g.id)}" title="${esc(g.name)}">
                     <span class="st-wi-chkbox st-wi-gchk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
                     <span class="st-wi-gdot-color"${g.color ? ` style="background:${esc(g.color)}"` : ''}></span>
                     <span class="st-wi-nav-name">${esc(g.name)}</span>
@@ -3359,7 +3357,7 @@ function renderGroupSidebar() {
         html += `
             <button type="button" class="st-wi-drop-empty" data-act="new-group" data-drop-wi-create-group="1">
                 <i class="fa-solid fa-plus"></i>
-                <span>还没有分组，点击新建或把世界书拖到这里分组（跨设备自动同步）</span>
+                <span>还没有分组，点击新建或拖入世界书创建</span>
             </button>`;
     }
 
@@ -3405,8 +3403,8 @@ function renderPresetStrip(groups = getWorldInfoGroups()) {
             <div class="st-wi-guide-info">
                 <span class="st-wi-guide-ico"><i class="fa-solid fa-layer-group"></i></span>
                 <div class="st-wi-guide-copy">
-                    <strong>创建世界书分组（批量开启）</strong>
-                    <span>把常用的文风、世界观或玩法世界书打包成组，支持一键全开 / 全关并自动跨设备同步</span>
+                    <strong>使用分组管理世界书</strong>
+                    <span>将常用的世界书归入同一分组，方便一键全部开启或关闭</span>
                 </div>
             </div>
             <div class="st-wi-guide-acts">
@@ -3441,9 +3439,9 @@ function renderGroupBatchBar(groups = getWorldInfoGroups()) {
         state.groupBatchColorOpen && selCount > 0
             ? `<div class="st-wi-gpalette">
                    ${WI_GROUP_COLORS.map(
-                       c => `<button type="button" class="st-wi-gswatch" data-gbar-color="${c}" style="background:${c}" title="${c}"></button>`,
+                       c => `<button type="button" class="st-wi-gswatch" data-gbar-color="${c}" style="background:${c}" title="选择颜色"></button>`,
                    ).join('')}
-                   <button type="button" class="st-wi-gclear-color" data-gbar-color="">无色</button>
+                   <button type="button" class="st-wi-gclear-color" data-gbar-color="">清除颜色</button>
                </div>`
             : '';
 
@@ -3497,7 +3495,7 @@ function renderActiveStrip() {
 
     // 手机端单栏整合：「批量开启」按钮打开左侧分组边栏进行批量开关
     const presetBtnHtml = `
-        <button type="button" class="st-wi-preset-open-btn${activeGroups.length > 0 ? ' is-on' : ''}" data-act="toggle-gside" title="打开左侧分组边栏，管理分组或批量开启世界书">
+        <button type="button" class="st-wi-preset-open-btn${activeGroups.length > 0 ? ' is-on' : ''}" data-act="toggle-gside" title="打开分组列表，批量开启或管理分组">
             <i class="fa-solid fa-layer-group"></i>
             <span>批量开启${groups.length > 0 ? ` (${activeGroups.length}/${groups.length})` : ''}</span>
         </button>`;
@@ -3506,10 +3504,10 @@ function renderActiveStrip() {
         strip.classList.add('is-empty');
         strip.innerHTML = `
             ${presetBtnHtml}
-            <button type="button" class="st-wi-active-jump${inActiveView ? ' is-current' : ''}" data-hub-filter="active" title="点击查看侧边栏「已全局开启」世界书页面">
+            <button type="button" class="st-wi-active-jump${inActiveView ? ' is-current' : ''}" data-hub-filter="active" title="查看已全局开启的世界书">
                 <span class="st-wi-nav-lamp"></span>
                 <span class="st-wi-active-label">未开启全局世界书</span>
-                <span class="st-wi-active-hint">点击查看已开启页面</span>
+                <span class="st-wi-active-hint">点击查看</span>
                 <i class="fa-solid fa-chevron-right st-wi-active-arrow" aria-hidden="true"></i>
             </button>
             ${
@@ -3525,13 +3523,13 @@ function renderActiveStrip() {
     strip.classList.remove('is-empty');
     strip.innerHTML = `
         ${presetBtnHtml}
-        <button type="button" class="st-wi-active-jump is-on${inActiveView ? ' is-current' : ''}" data-hub-filter="active" title="点击进入「已全局开启」页面管理这 ${activeBooks.length} 本世界书">
+        <button type="button" class="st-wi-active-jump is-on${inActiveView ? ' is-current' : ''}" data-hub-filter="active" title="查看已全局开启的世界书">
             <span class="st-wi-nav-lamp is-on"></span>
             <span class="st-wi-active-label">已开启 <strong>${activeBooks.length}</strong> 本<span class="st-wi-active-sub">全局世界书</span></span>
             <span class="st-wi-active-hint">${activeGroups.length > 0 ? `含 ${activeGroups.length} 个开启分组 · ` : ''}点击查看</span>
             <i class="fa-solid fa-chevron-right st-wi-active-arrow" aria-hidden="true"></i>
         </button>
-        <button type="button" class="st-btn st-btn-ghost st-btn-xs st-wi-clear-global-btn" data-act="close-all-global" title="一键关闭全部正在开启的全局世界书">
+        <button type="button" class="st-btn st-btn-ghost st-btn-xs st-wi-clear-global-btn" data-act="close-all-global" title="关闭全部全局世界书">
             <i class="fa-solid fa-power-off"></i><span>全关</span>
         </button>`;
 }
@@ -3587,7 +3585,7 @@ function renderGroupContextBanner() {
             state.hubGroupColorOpen
                 ? `<div class="st-wi-gb-palette">
                        ${WI_GROUP_COLORS.map(
-                           c => `<button type="button" class="st-wi-gswatch${group.color === c ? ' is-active' : ''}" data-hub-group-color="${c}" style="background:${c}" title="${c}"></button>`,
+                           c => `<button type="button" class="st-wi-gswatch${group.color === c ? ' is-active' : ''}" data-hub-group-color="${c}" style="background:${c}" title="选择颜色"></button>`,
                        ).join('')}
                        <button type="button" class="st-wi-gclear-color" data-hub-group-color="">清除颜色</button>
                    </div>`
@@ -3652,8 +3650,8 @@ function renderBookDragTrashDock() {
     }
     const label =
         count === 1
-            ? `松手删除世界书「${state.draggingBooks[0]}」（支持二次确认）`
-            : `松手删除已拖动的 ${count} 本世界书（支持二次确认）`;
+            ? `松手删除世界书「${state.draggingBooks[0]}」（需确认）`
+            : `松手删除已拖动的 ${count} 本世界书（需确认）`;
     dock.innerHTML = `
         <span class="st-wi-trash-dock-ico"><i class="fa-solid fa-trash-can"></i></span>
         <span class="st-wi-trash-dock-txt">${esc(label)}</span>`;
@@ -3691,8 +3689,8 @@ function renderHubMain() {
         els.hideBoundBtn.title = disabledByBoundView
             ? '当前正在查看「角色已绑定」视图'
             : state.hideBound
-              ? '已隐藏绑定角色卡的世界书（点击恢复显示全部）'
-              : '隐藏已绑定角色卡的世界书，只看独立全局世界书';
+              ? '已隐藏绑定角色卡的世界书，点击显示全部'
+              : '隐藏已绑定角色卡的世界书，仅显示独立世界书';
         const badgeHtml =
             state.hideBound && !disabledByBoundView && hiddenBoundCount > 0
                 ? `<em class="st-wi-hb-cnt">${hiddenBoundCount}</em>`
@@ -3735,7 +3733,7 @@ function renderHubMain() {
                 : isAllHiddenByBound
                   ? '你已开启「隐藏角色绑定」，关闭该筛选即可查看这些角色绑定世界书。'
                   : isGroupEmpty
-                    ? '点击下方按钮直接从书库勾选加入，或切到「全部世界书」拖拽至左侧分组。'
+                    ? '点击下方按钮从书库选择世界书加入此分组。'
                     : '换个搜索词，或在左侧切换其他分组查看。';
         const emptyAction = isGroupEmpty
             ? `<button type="button" class="st-btn st-btn-primary st-wi-empty-cta" data-act="pick-group-books" data-group-id="${esc(activeGroup.id)}">
@@ -3835,7 +3833,7 @@ function renderHubMain() {
                         </div>
 
                         <div class="st-wi-bcard-foot">
-                            <span class="st-wi-bcard-hint">${isGlobal ? '全局激活中 · ' : ''}点击进入条目编辑</span>
+                            <span class="st-wi-bcard-hint">${isGlobal ? '已全局开启 · ' : ''}点击编辑条目</span>
                             <div class="st-wi-bcard-ops">
                                 ${
                                     inCustomGroup
@@ -3884,7 +3882,7 @@ function renderBookBatchBar(visibleBooks = getVisibleHubBooks()) {
             <button type="button" class="st-wi-link-btn" data-bbar="select-all">${allVisSelected ? '取消全选' : `全选(${visibleBooks.length})`}</button>
             <button type="button" class="st-wi-link-btn" data-bbar="invert">反选</button>
             ${selCount > 0 ? `<button type="button" class="st-wi-link-btn" data-bbar="clear">清空</button>` : ''}
-            <span class="st-wi-bbar-hint"><i class="fa-solid fa-up-down-left-right"></i> 拖动已选世界书到左侧分组/已开启区或上方红框删除</span>
+            <span class="st-wi-bbar-hint"><i class="fa-solid fa-up-down-left-right"></i> 可拖动世界书到左侧分组、已开启列表或上方删除区</span>
         </div>
         <div class="st-wi-bbar-ops">
             <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-bbar="global-on"${selCount === 0 ? ' disabled' : ''}>
@@ -3943,7 +3941,7 @@ function renderEditorBanner() {
             <span class="st-wi-edb-cnt">${totalEntries} 条</span>
             ${
                 book
-                    ? `<label class="st-wi-edb-global${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '当前已全局开启（点击设为未开启）' : '点击全局开启此世界书'}">
+                    ? `<label class="st-wi-edb-global${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '当前已全局开启，点击关闭' : '点击全局开启此世界书'}">
                            <input type="checkbox" data-act="toggle-global-chk" data-book="${esc(book)}"${isGlobal ? ' checked' : ''}>
                            <span class="st-wi-edb-gdot"></span>
                            <span>${isGlobal ? '全局已开' : '未开启'}</span>
@@ -3979,7 +3977,7 @@ function renderEditorBanner() {
         <div class="st-wi-edb-ops">
             ${
                 book
-                    ? `<button type="button" class="st-icon-btn" data-act="refresh-book" title="刷新重载当前世界书"><i class="fa-solid fa-arrows-rotate"></i></button>
+                    ? `<button type="button" class="st-icon-btn" data-act="refresh-book" title="重新加载当前世界书"><i class="fa-solid fa-arrows-rotate"></i></button>
                        <button type="button" class="st-icon-btn" data-act="rename-book" title="重命名此世界书"><i class="fa-solid fa-pen"></i></button>
                        <button type="button" class="st-icon-btn" data-act="dup-book" title="复制整本世界书"><i class="fa-regular fa-clone"></i></button>
                        <button type="button" class="st-icon-btn" data-act="export-book" title="导出 JSON"><i class="fa-solid fa-download"></i></button>
@@ -4008,10 +4006,10 @@ function entryCardHtml(entry, { sortId = 'priority', isCustomSort = false } = {}
     const probNum = entryNum(entry.probability, 100);
     const showProb = (entry.useProbability !== false && probNum < 100) || sortId === 'prob_asc' || sortId === 'prob_desc';
     const showUid = sortId === 'uid_asc' || sortId === 'uid_desc';
-    const lampTitle = `${strat.label}${entry.disable ? '（当前未开启）' : ''} · 点击切换蓝/绿/紫策略`;
+    const lampTitle = `${strat.label}${entry.disable ? '（未开启）' : ''} · 点击切换触发方式`;
     const dragTitle = isCustomSort
-        ? '按住拖动调整自定义顺序（不改变 Order）'
-        : '按住拖动排序（将自动切换为「自定义（拖拽）」排序，不改变 Order）';
+        ? '拖动调整顺序'
+        : '拖动调整顺序（将切换为自定义排序）';
 
     return `
         <div class="st-wi-eitem${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}${entry.disable ? ' is-disabled' : ''}" data-uid="${uid}">
@@ -4023,7 +4021,7 @@ function entryCardHtml(entry, { sortId = 'priority', isCustomSort = false } = {}
                 </button>
                 <span class="st-wi-ename">${esc(entryDisplayName(entry))}</span>
                 <span class="st-wi-eorder" title="顺序 (Order) #${orderNum}">#${orderNum}</span>
-                <label class="st-wi-switch" title="${entry.disable ? '点击开启' : '点击设为未开启'}">
+                <label class="st-wi-switch" title="${entry.disable ? '点击开启' : '点击关闭'}">
                     <input type="checkbox" data-act="toggle-entry" data-uid="${uid}"${entry.disable ? '' : ' checked'}>
                     <span></span>
                 </label>
@@ -4095,13 +4093,13 @@ function renderEntryBatchBar(visibleEntries) {
         </div>
         <div class="st-wi-ebar-ops">
             <button type="button" class="st-wi-mini-btn is-on" data-ebar="enable"${selCount === 0 ? ' disabled' : ''}>开启</button>
-            <button type="button" class="st-wi-mini-btn" data-ebar="disable"${selCount === 0 ? ' disabled' : ''}>未开启</button>
+            <button type="button" class="st-wi-mini-btn" data-ebar="disable"${selCount === 0 ? ' disabled' : ''}>关闭</button>
             <button type="button" class="st-wi-mini-btn" data-ebar="constant"${selCount === 0 ? ' disabled' : ''} title="设为蓝灯常驻"><i class="st-wi-lamp is-blue"></i>蓝灯</button>
             <button type="button" class="st-wi-mini-btn" data-ebar="keyword"${selCount === 0 ? ' disabled' : ''} title="设为绿灯关键词"><i class="st-wi-lamp is-green"></i>绿灯</button>
             <button type="button" class="st-wi-mini-btn" data-ebar="vectorized"${selCount === 0 ? ' disabled' : ''} title="设为紫灯向量化"><i class="st-wi-lamp is-purple"></i>紫灯</button>
             <button type="button" class="st-wi-mini-btn${state.entryBatchPosOpen ? ' is-active' : ''}" data-ebar="pos"${selCount === 0 ? ' disabled' : ''}>位置/深度</button>
-            <button type="button" class="st-wi-mini-btn" data-ebar="copy-to-book"${selCount === 0 ? ' disabled' : ''} title="复制到其他世界书">复制到书</button>
-            <button type="button" class="st-wi-mini-btn" data-ebar="move-to-book"${selCount === 0 ? ' disabled' : ''} title="移动到其他世界书">移动到书</button>
+            <button type="button" class="st-wi-mini-btn" data-ebar="copy-to-book"${selCount === 0 ? ' disabled' : ''} title="复制到其他世界书">复制到…</button>
+            <button type="button" class="st-wi-mini-btn" data-ebar="move-to-book"${selCount === 0 ? ' disabled' : ''} title="移动到其他世界书">移动到…</button>
             <button type="button" class="st-wi-mini-btn" data-ebar="duplicate"${selCount === 0 ? ' disabled' : ''} title="在本书内复制">复制</button>
             <button type="button" class="st-wi-mini-btn is-danger" data-ebar="delete"${selCount === 0 ? ' disabled' : ''}>删除</button>
         </div>`;
@@ -4118,7 +4116,7 @@ function syncSortSelectLabels(grouped) {
             if (opt.textContent !== want) opt.textContent = want;
         }
     }
-    sel.title = grouped ? '当前已开启位置分组：排序作用于各位置分组内部' : '条目排序方式（与酒馆原版一致）';
+    sel.title = grouped ? '排序仅作用于各位置分组内部' : '条目排序方式';
 }
 
 function renderEntries() {
@@ -4133,7 +4131,7 @@ function renderEntries() {
     syncSortSelectLabels(grouped);
     els.sortSelect.value = sortId;
     els.groupToggle.classList.toggle('is-active', grouped);
-    els.groupToggle.title = grouped ? '已开启按位置分组显示（点击切回原版平铺列表）' : '按注入位置分组显示（关闭时与原版顺序 1:1 一致）';
+    els.groupToggle.title = grouped ? '当前按注入位置分组，点击切换为列表显示' : '按注入位置分组显示';
     els.studio.classList.toggle('is-wi-entry-selecting', state.entrySelectMode);
     els.studio.classList.toggle('is-wi-custom-sort', isCustomSort);
     if (els.entrySelectBtn) {
@@ -4245,7 +4243,7 @@ function renderEditor() {
         <div class="st-wi-ed-top">
             <input type="text" class="st-wi-title-in" data-field="comment" value="${esc(entry.comment ?? '')}" placeholder="条目名称 / 备注…">
             <span class="st-wi-uid-pill" title="条目唯一编号 (UID)">UID #${entry.uid}</span>
-            <label class="st-wi-ed-enable${enabled ? ' is-on' : ''}" title="${enabled ? '当前已开启（点击设为未开启）' : '当前未开启（点击开启）'}">
+            <label class="st-wi-ed-enable${enabled ? ' is-on' : ''}" title="${enabled ? '当前已开启，点击关闭' : '当前未开启，点击开启'}">
                 <input type="checkbox" data-act="toggle-entry" data-uid="${entry.uid}"${enabled ? ' checked' : ''}>
                 <span class="st-wi-ed-edot"></span>
                 <span>${enabled ? '已开启' : '未开启'}</span>
@@ -4256,7 +4254,7 @@ function renderEditor() {
                 <button type="button" data-strategy="vectorized"${strat === 'vectorized' ? ' class="is-active"' : ''} title="紫灯 · 向量检索触发"><i class="st-wi-lamp is-purple"></i>向量</button>
             </div>
             <div class="st-wi-ed-ops">
-                <span class="st-wi-save-status" data-state="${state.saveStatus}">自动保存</span>
+                <span class="st-wi-save-status" data-state="${state.saveStatus}">已保存</span>
                 <button type="button" class="st-icon-btn" data-act="copy-entry-to-book" title="复制到其他世界书"><i class="fa-solid fa-file-export"></i></button>
                 <button type="button" class="st-icon-btn" data-act="move-entry-to-book" title="移动到其他世界书"><i class="fa-solid fa-right-from-bracket"></i></button>
                 <button type="button" class="st-icon-btn" data-act="dup-entry" title="在本书内复制条目"><i class="fa-regular fa-copy"></i></button>
@@ -4284,7 +4282,7 @@ function renderEditor() {
 
                 <div class="st-wi-props-grid">
                     <label class="st-wi-field">
-                        <span>插入位置</span>
+                        <span>注入位置</span>
                         <select data-field="position">
                             ${POSITIONS.map(p => `<option value="${p.value}"${pos === p.value ? ' selected' : ''}>${p.label}</option>`).join('')}
                         </select>
@@ -4317,7 +4315,7 @@ function renderEditor() {
                 </div>
 
                 <details class="st-wi-adv">
-                    <summary><i class="fa-solid fa-sliders"></i> 高级触发参数（分组 / 黏性 / 冷却 / 延迟 / 递归与覆盖匹配）</summary>
+                    <summary><i class="fa-solid fa-sliders"></i> 高级触发参数（分组 / 黏性 / 冷却 / 延迟 / 递归等）</summary>
                     <div class="st-wi-adv-body">
                         <div class="st-wi-props-grid">
                             <label class="st-wi-field">
@@ -4515,7 +4513,7 @@ export async function mountWorldInfoView(
                     <div class="st-wi-gcol-batch-bar" hidden></div>
                     <div class="st-wi-col-foot">
                         <button type="button" class="st-btn st-btn-ghost st-wi-legacy-btn" data-act="legacy-wi">
-                            <i class="fa-solid fa-sliders"></i> 原生全局扫描设置
+                            <i class="fa-solid fa-sliders"></i> 全局扫描设置
                         </button>
                     </div>
                     <div class="st-col-resizer st-wi-resizer-books" title="拖动调整分组栏宽度" aria-hidden="true"><span></span></div>
@@ -4531,7 +4529,7 @@ export async function mountWorldInfoView(
                             </button>
                             <h2 class="st-wi-hub-title">全部世界书</h2>
                             <span class="st-wi-hub-count"></span>
-                            <button type="button" class="st-wi-select-btn" data-act="toggle-book-select" title="多选世界书（也可长按卡片进入）">
+                            <button type="button" class="st-wi-select-btn" data-act="toggle-book-select" title="多选世界书">
                                 <i class="fa-regular fa-square-check"></i><span>多选</span>
                             </button>
                         </div>
@@ -4539,11 +4537,11 @@ export async function mountWorldInfoView(
                         <div class="st-wi-hub-tools-wrap">
                             <input type="search" class="st-wi-book-search" placeholder="搜索世界书、分组或角色…" autocomplete="off" spellcheck="false">
                             <div class="st-wi-hub-tools">
-                                <button type="button" class="st-wi-filter-pill st-wi-hidebound-btn" data-act="toggle-hide-bound" title="隐藏已绑定角色卡的世界书，方便挑选独立世界书">
+                                <button type="button" class="st-wi-filter-pill st-wi-hidebound-btn" data-act="toggle-hide-bound" title="隐藏已绑定角色卡的世界书，仅显示独立世界书">
                                     <i class="fa-solid fa-link-slash"></i><span>隐藏角色绑定</span>
                                 </button>
                                 <div class="st-wi-view-seg" role="group" aria-label="世界书展示模式">
-                                    <button type="button" data-wi-view="grid" title="卡片平铺"><i class="fa-solid fa-table-cells-large"></i></button>
+                                    <button type="button" data-wi-view="grid" title="卡片网格"><i class="fa-solid fa-table-cells-large"></i></button>
                                     <button type="button" data-wi-view="list" title="紧凑列表"><i class="fa-solid fa-bars-staggered"></i></button>
                                 </div>
                                 <select class="st-wi-book-sort" title="世界书排序">
@@ -4579,7 +4577,7 @@ export async function mountWorldInfoView(
             <div class="st-wi-editor-layer">
                 <header class="st-wi-ed-banner"></header>
 
-                <nav class="st-wi-ed-mob-bar" aria-label="世界书条目手机切换">
+                <nav class="st-wi-ed-mob-bar" aria-label="世界书导航">
                     <button type="button" class="st-btn st-btn-ghost st-wi-mob-back" data-act="back-hub">
                         <i class="fa-solid fa-arrow-left"></i> 书库
                     </button>
@@ -4606,7 +4604,7 @@ export async function mountWorldInfoView(
                                 <button type="button" class="st-icon-btn st-wi-etool-btn" data-act="apply-order" title="应用当前排序为顺序 (Order)">
                                     <i class="fa-solid fa-arrow-down-9-1"></i>
                                 </button>
-                                <button type="button" class="st-wi-head-pill st-wi-eselect-btn" data-act="toggle-entry-select" title="多选条目（也可长按条目进入）">
+                                <button type="button" class="st-wi-head-pill st-wi-eselect-btn" data-act="toggle-entry-select" title="多选条目">
                                     <i class="fa-regular fa-square-check"></i><span>多选</span>
                                 </button>
                                 <button type="button" class="st-btn st-btn-primary st-btn-xs" data-act="new-entry">
@@ -5094,7 +5092,7 @@ export async function mountWorldInfoView(
                 const enable = gbarAct === 'open-all';
                 void setGlobalBooks(books, enable).then(n => {
                     if (n > 0) {
-                        toast('success', enable ? `已一键开启所选分组共 ${n} 本世界书` : `已一键关闭所选分组共 ${n} 本世界书`);
+                        toast('success', enable ? `已开启所选分组共 ${n} 本世界书` : `已关闭所选分组共 ${n} 本世界书`);
                     }
                 });
                 return;

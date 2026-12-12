@@ -1106,6 +1106,284 @@ body.st-modern #st-workspace .st-set-upd-acts {
     flex-wrap: wrap;
 }
 
+/* ---------- 主题选择器卡片网格与单皮肤声明式配置区 ---------- */
+
+body.st-modern #st-workspace .st-skin-ctrl-stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+}
+
+body.st-modern #st-workspace .st-skin-ctrl-stack .st-set-row-info {
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-workspace .st-skin-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 9px;
+    width: 100%;
+}
+
+body.st-modern #st-workspace .st-skin-card {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 7px;
+    border-radius: var(--st-r-md);
+    border: 1.5px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+    color: var(--sh-fg);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    box-sizing: border-box;
+    box-shadow: var(--sh-shadow-xs);
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+}
+
+body.st-modern #st-workspace .st-skin-card:hover {
+    border-color: var(--sh-accent);
+    background: var(--sh-bg-card-hover);
+    transform: translateY(-1px);
+}
+
+body.st-modern #st-workspace .st-skin-card.is-active {
+    border-color: var(--sh-accent);
+    background: var(--sh-sel-bg);
+    box-shadow: 0 0 0 2px var(--sh-ring), var(--sh-shadow-xs);
+}
+
+body.st-modern #st-workspace .st-skin-preview {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    height: 46px;
+    padding: 6px;
+    border-radius: calc(var(--st-r-sm) - 1px);
+    background: var(--pv-bg, #232630);
+    border: 1px solid rgba(128, 138, 156, 0.24);
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace .st-skin-preview.is-split {
+    background: linear-gradient(125deg, var(--pv-bg, #232630) 0 50%, var(--pv-card, #f4f6fa) 50% 100%);
+}
+
+body.st-modern #st-workspace .st-skin-preview.is-glass {
+    background:
+        radial-gradient(circle at 18% 20%, color-mix(in srgb, var(--pv-accent, #5ea8ff) 48%, transparent), transparent 62%),
+        radial-gradient(circle at 86% 84%, color-mix(in srgb, var(--pv-accent, #5ea8ff) 34%, transparent), transparent 58%),
+        linear-gradient(0deg, transparent 48%, rgba(128, 140, 160, 0.16) 49% 51%, transparent 52%),
+        linear-gradient(90deg, transparent 48%, rgba(128, 140, 160, 0.16) 49% 51%, transparent 52%),
+        var(--pv-bg, #eef4fb);
+    background-size: 100% 100%, 100% 100%, 14px 14px, 14px 14px, 100% 100%;
+    box-shadow:
+        inset 1.5px -1.5px 1px -0.5px rgba(255, 255, 255, 0.72),
+        inset -1.5px 1.5px 1px -0.5px rgba(255, 255, 255, 0.72);
+}
+
+body.st-modern #st-workspace .st-skin-pv-bar {
+    height: 6px;
+    width: 66%;
+    border-radius: var(--st-r-pill);
+    background: var(--pv-accent, #4e94ff);
+    opacity: 0.92;
+}
+
+body.st-modern #st-workspace .st-skin-pv-body {
+    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+}
+
+body.st-modern #st-workspace .st-skin-pv-tile {
+    border-radius: 4px;
+    background: var(--pv-card, #ffffff);
+    border: 1px solid rgba(128, 138, 156, 0.22);
+}
+
+body.st-modern #st-workspace .st-skin-preview.is-split .st-skin-pv-tile {
+    opacity: 0.78;
+}
+
+body.st-modern #st-workspace .st-skin-preview.is-glass .st-skin-pv-tile {
+    box-shadow:
+        inset 1px -1px 1px rgba(255, 255, 255, 0.8),
+        inset -1px 1px 1px rgba(255, 255, 255, 0.65);
+}
+
+body.st-modern #st-workspace .st-skin-card-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 0 2px;
+}
+
+body.st-modern #st-workspace .st-skin-card-name {
+    font-size: var(--st-fs-sm);
+    font-weight: 600;
+    color: var(--sh-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+body.st-modern #st-workspace .st-skin-card.is-active .st-skin-card-name {
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-workspace .st-skin-card-chk {
+    font-size: var(--st-ico-sm);
+    color: var(--sh-accent-fg);
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-workspace .st-skin-opts-box {
+    margin: 4px 0 6px;
+    padding: 12px 14px 6px;
+    border-radius: var(--st-r-md);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+    box-shadow: var(--sh-shadow-xs);
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace .st-skin-opts-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed var(--sh-line);
+}
+
+body.st-modern #st-workspace .st-skin-opts-title {
+    font-size: var(--st-fs-sm);
+    font-weight: 600;
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-workspace .st-skin-opts-reset {
+    height: var(--st-ctl-sm);
+    padding: 0 9px;
+    font-size: var(--st-fs-sm);
+}
+
+body.st-modern #st-workspace .st-skin-swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    width: 100%;
+}
+
+body.st-modern #st-workspace .st-skin-swatch {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: var(--st-ctl-md);
+    padding: 0 11px 0 8px;
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-side);
+    color: var(--sh-fg);
+    font-family: inherit;
+    font-size: var(--st-fs-sm);
+    font-weight: 500;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+}
+
+body.st-modern #st-workspace .st-skin-swatch:hover {
+    border-color: var(--sh-accent);
+    background: var(--sh-hover);
+    transform: translateY(-1px);
+}
+
+body.st-modern #st-workspace .st-skin-swatch.is-active {
+    border-color: var(--sh-accent);
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+    box-shadow: 0 0 0 2px var(--sh-ring);
+}
+
+body.st-modern #st-workspace .st-skin-swatch-dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    background: var(--sw-bg, #78b4ff);
+    border: 1.5px solid color-mix(in srgb, var(--sw-ring, #4e94ff) 72%, rgba(255, 255, 255, 0.7));
+    box-shadow:
+        inset 1px -1px 1px rgba(255, 255, 255, 0.7),
+        0 1px 3px rgba(0, 0, 0, 0.16);
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace .st-skin-swatch-name {
+    white-space: nowrap;
+}
+
+body.st-modern #st-workspace .st-skin-color-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    height: var(--st-ctl-md);
+    padding: 0 11px 0 6px;
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-side);
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+body.st-modern #st-workspace .st-skin-color-wrap:hover,
+body.st-modern #st-workspace .st-skin-color-wrap:focus-within {
+    border-color: var(--sh-accent);
+    box-shadow: 0 0 0 2px var(--sh-ring);
+}
+
+body.st-modern #st-workspace .st-skin-color-input {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+    overflow: hidden;
+    appearance: none;
+    -webkit-appearance: none;
+}
+
+body.st-modern #st-workspace .st-skin-color-input::-webkit-color-swatch-wrapper {
+    padding: 0;
+}
+
+body.st-modern #st-workspace .st-skin-color-input::-webkit-color-swatch {
+    border: 1.5px solid rgba(255, 255, 255, 0.65);
+    border-radius: 50%;
+}
+
+body.st-modern #st-workspace .st-skin-color-input::-moz-color-swatch {
+    border: 1.5px solid rgba(255, 255, 255, 0.65);
+    border-radius: 50%;
+}
+
+body.st-modern #st-workspace .st-skin-color-hex {
+    font-size: var(--st-fs-sm);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.03em;
+    color: var(--sh-fg);
+}
+
 /* ---------- 阅读页工具栏布局模拟器与快捷设置卡片（电脑端 + 手机/窄屏端） ---------- */
 
 body.st-modern #st-workspace .st-phone-card-head-row {
@@ -2020,6 +2298,15 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
 
     body.st-modern #st-workspace .st-set-range-wrap {
         width: 100%;
+    }
+
+    body.st-modern #st-workspace .st-skin-grid {
+        grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+        gap: 7px;
+    }
+
+    body.st-modern #st-workspace .st-skin-opts-box {
+        padding: 10px 11px 4px;
     }
 
     body.st-modern #st-workspace .st-pc-editor,

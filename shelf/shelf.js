@@ -39,6 +39,7 @@ import { pruneDeletedBooksFromGroups } from './sync-store.js';
 import { setChromeMode, closeActiveWorkspace, dismissStaleThirdPartyOverlays } from '../ui/chrome.js';
 import { openWorkspace, searchWorkspaceEntries } from '../ui/workspace.js';
 import { getUpdateState, onUpdateStateChange, openUpdateModal } from '../ui/updater.js';
+import { getSkinById, getNextSkinId } from '../themes/registry.js';
 
 const SHELF_ID = 'st-shelf';
 const TAG_MGR_ID = 'st-tag-manager';
@@ -81,15 +82,8 @@ const SORTS = [
     { id: 'most_tokens', label: '最多词符' },
     { id: 'least_tokens', label: '最少词符' },
     { id: 'random', label: '随机排序' },
-    { id: 'play', label: '按游玩时长' },
-    { id: 'words', label: '按聊天字数' },
-];
-
-const SKIN_CYCLE = [
-    { id: 'theme', label: '跟随主题', icon: 'fa-solid fa-circle-half-stroke' },
-    { id: 'light', label: '阅读器浅色', icon: 'fa-regular fa-sun' },
-    { id: 'paper', label: '文库纸', icon: 'fa-solid fa-book-open' },
-    { id: 'dusk', label: '暮色纸', icon: 'fa-regular fa-moon' },
+    { id: 'play', label: '游玩时长' },
+    { id: 'words', label: '聊天字数' },
 ];
 
 const state = {
@@ -567,15 +561,14 @@ function renderTopbar() {
     }
 
     const { skin: skinId, skinScope } = getPrefs();
-    const meta = SKIN_CYCLE.find(s => s.id === skinId) ?? SKIN_CYCLE[0];
-    const scopeLabel =
-        skinId === 'paper' || skinId === 'dusk'
-            ? skinScope === 'shell'
-                ? ' · 仅书架'
-                : ' · 全开启'
-            : '';
-    els.skinBtn.title = `当前外观：${meta.label}${scopeLabel}（点击切换）`;
-    els.skinBtn.innerHTML = `<i class="${meta.icon}"></i>`;
+    const meta = getSkinById(skinId);
+    const scopeLabel = meta?.capabilities?.reader
+        ? skinScope === 'shell'
+            ? ' · 仅书架'
+            : ' · 全部界面'
+        : '';
+    els.skinBtn.title = `当前外观：${meta?.label || '跟随主题'}${scopeLabel}（点击切换）`;
+    els.skinBtn.innerHTML = `<i class="${meta?.icon || 'fa-solid fa-palette'}"></i>`;
     els.searchClear.hidden = !state.query;
 }
 
@@ -622,7 +615,7 @@ function renderSidebar(snap = getShelfSnap()) {
 
     const dragCharCount = state.draggingCharAvatars.length;
     const favDropText = dragCharCount > 1 ? `+ 收藏 ${dragCharCount} 张` : '+ 收藏';
-    const tagDropText = dragCharCount > 1 ? `+ 打标 ${dragCharCount} 张` : '+ 添加';
+    const tagDropText = dragCharCount > 1 ? `+ 添加 ${dragCharCount} 张` : '+ 添加';
 
     const isAllActive = state.filter === 'all' && !state.onlyFav && state.selectedFilterTags.size === 0;
 
@@ -632,7 +625,7 @@ function renderSidebar(snap = getShelfSnap()) {
                 <span class="st-shelf-item-name">角色卡</span>
                 <span class="st-shelf-item-count">${totalCount}</span>
             </button>
-            <button type="button" class="st-shelf-item${state.onlyFav ? ' is-active' : ''}" data-filter="fav" data-drop-fav="1" title="点击切换仅看收藏，可与下方标签自由并选">
+            <button type="button" class="st-shelf-item${state.onlyFav ? ' is-active' : ''}" data-filter="fav" data-drop-fav="1" title="仅看收藏">
                 <i class="fa-solid fa-star st-shelf-item-ico is-star"></i>
                 <span class="st-shelf-item-name">我的收藏</span>
                 <span class="st-shelf-drop-badge">${favDropText}</span>
@@ -650,18 +643,18 @@ function renderSidebar(snap = getShelfSnap()) {
             <div class="st-col-label-row">
                 <span class="st-col-label">${state.tagSelectMode ? `已选 ${state.selectedTagIds.size}` : '标签'}</span>
                 <div class="st-col-tag-ops">
-                    <button type="button" class="st-col-add st-col-select-btn${state.tagSelectMode ? ' is-active' : ''}" data-act="toggle-tag-select" title="${state.tagSelectMode ? '退出标签多选' : '多选标签（也可长按任意标签进入）'}">
+                    <button type="button" class="st-col-add st-col-select-btn${state.tagSelectMode ? ' is-active' : ''}" data-act="toggle-tag-select" title="${state.tagSelectMode ? '退出标签多选' : '多选标签'}">
                         <i class="fa-regular fa-square-check"></i><span>${state.tagSelectMode ? '退出' : '多选'}</span>
                     </button>
-                    <button type="button" class="st-col-add" data-act="create-tag" data-drop-create-tag="1" title="新建标签（也可把角色卡拖到这里新建并打标）">
+                    <button type="button" class="st-col-add" data-act="create-tag" data-drop-create-tag="1" title="新建标签">
                         <i class="fa-solid fa-plus"></i><span>新建</span>
                     </button>
-                    <button type="button" class="st-col-add st-col-manage" data-act="manage-tags" title="一键管理、改名、改色或删除标签">
+                    <button type="button" class="st-col-add st-col-manage" data-act="manage-tags" title="管理标签">
                         <i class="fa-solid fa-sliders"></i><span>管理</span>
                     </button>
                 </div>
             </div>
-            <div class="st-drag-tag-tip"><i class="fa-solid fa-tags"></i> ${dragCharCount > 1 ? `拖到下方标签给 ${dragCharCount} 张卡打标` : '拖到下方标签或「新建」打标'}</div>`;
+            <div class="st-drag-tag-tip"><i class="fa-solid fa-tags"></i> ${dragCharCount > 1 ? `拖到下方标签，为 ${dragCharCount} 张角色卡添加标签` : '拖到下方标签或「新建」添加标签'}</div>`;
 
     if (tagList.length > 0) {
         html += `<div class="st-col-group">`;
@@ -669,7 +662,7 @@ function renderSidebar(snap = getShelfSnap()) {
             const active = state.selectedFilterTags.has(tag.name);
             const selected = state.tagSelectMode && state.selectedTagIds.has(tag.id);
             html += `
-                <div class="st-shelf-item st-shelf-tag-item${active ? ' is-active' : ''}${selected ? ' is-tag-selected' : ''}" role="button" tabindex="0" draggable="true" data-tag="${esc(tag.name)}" data-tag-id="${esc(tag.id)}" data-drop-tag="${esc(tag.name)}" data-drop-tag-order="${esc(tag.id)}" title="${esc(tag.name)}（可拖入角色卡打标，或长按进入多选、拖动排序）">
+                <div class="st-shelf-item st-shelf-tag-item${active ? ' is-active' : ''}${selected ? ' is-tag-selected' : ''}" role="button" tabindex="0" draggable="true" data-tag="${esc(tag.name)}" data-tag-id="${esc(tag.id)}" data-drop-tag="${esc(tag.name)}" data-drop-tag-order="${esc(tag.id)}" title="${esc(tag.name)}">
                     <span class="st-sel-chk st-tag-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
                     <span class="st-tag-dot"${tag.color ? ` style="background:${esc(tag.color)}"` : ''}></span>
                     <span class="st-shelf-item-name">${esc(tag.name)}</span>
@@ -685,7 +678,7 @@ function renderSidebar(snap = getShelfSnap()) {
         html += `
             <button type="button" class="st-col-drop-empty" data-act="create-tag" data-drop-create-tag="1">
                 <i class="fa-solid fa-plus"></i>
-                <span>还没有标签，点击创建或把角色卡拖到这里新建标签</span>
+                <span>还没有标签，点击新建或拖入角色卡创建</span>
             </button>`;
     }
 
@@ -725,9 +718,9 @@ function renderTagBatchBar(tagList = getShelfSnap().tagList) {
     const paletteHtml = state.tagBatchColorOpen && selCount > 0
         ? `<div class="st-tbar-palette">
                ${TAG_COLORS.map(
-                   c => `<button type="button" class="st-tbar-swatch" data-tbar-color="${c}" style="background:${c}" title="设为 ${c}"></button>`,
+                   c => `<button type="button" class="st-tbar-swatch" data-tbar-color="${c}" style="background:${c}" title="选择颜色"></button>`,
                ).join('')}
-               <button type="button" class="st-tbar-clear-color" data-tbar-color="">无色</button>
+               <button type="button" class="st-tbar-clear-color" data-tbar-color="">清除颜色</button>
            </div>`
         : '';
 
@@ -753,8 +746,8 @@ function renderTagBatchBar(tagList = getShelfSnap().tagList) {
                    <div class="st-tbar-actions">
                        ${
                            charSelCount > 0
-                               ? `<button type="button" class="st-tbar-btn is-accent" data-tbar="apply-to-chars"${selCount === 0 ? ' disabled' : ''} title="将已选标签批量打到已选中的 ${charSelCount} 张角色卡">
-                                      <i class="fa-solid fa-tags"></i><span>打给已选(${charSelCount})</span>
+                               ? `<button type="button" class="st-tbar-btn is-accent" data-tbar="apply-to-chars"${selCount === 0 ? ' disabled' : ''} title="为已选的 ${charSelCount} 张角色卡添加所选标签">
+                                      <i class="fa-solid fa-tags"></i><span>应用到已选(${charSelCount})</span>
                                   </button>`
                                : ''
                        }
@@ -1315,7 +1308,7 @@ function detailCardHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false
     const name = ch.name ?? '未命名';
     const creator = ch?.data?.creator ?? ch?.creator ?? '';
     const world = ch?.data?.extensions?.world ?? '';
-    const recent = relTime(ch.date_last_chat) || '未开始阅读';
+    const recent = relTime(ch.date_last_chat) || '未开始';
     const wordText = formatWordCount(stats?.totalChars);
     const playText = formatPlayTime(stats?.playSeconds);
     const statLine = [recent, wordText, playText].filter(Boolean).join(' · ');
@@ -1445,8 +1438,8 @@ function renderActiveTagsBar() {
     const modeSwitchHtml =
         names.length >= 2
             ? `<div class="st-atag-mode" role="group" aria-label="多标签匹配模式">
-                   <button type="button" class="st-atag-mbtn${state.tagFilterMode !== 'or' ? ' is-active' : ''}" data-atag-mode="and" title="角色卡须同时包含所有选中标签（交集）">同时满足 (AND)</button>
-                   <button type="button" class="st-atag-mbtn${state.tagFilterMode === 'or' ? ' is-active' : ''}" data-atag-mode="or" title="角色卡包含任意一个选中标签即可（并集）">任一满足 (OR)</button>
+                   <button type="button" class="st-atag-mbtn${state.tagFilterMode !== 'or' ? ' is-active' : ''}" data-atag-mode="and" title="须同时包含所有已选标签">全部匹配</button>
+                   <button type="button" class="st-atag-mbtn${state.tagFilterMode === 'or' ? ' is-active' : ''}" data-atag-mode="or" title="包含任意一个已选标签即可">任一匹配</button>
                </div>`
             : '';
 
@@ -1508,8 +1501,8 @@ function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
         const emptyTitle = total === 0 ? '还没有角色卡' : '没有找到匹配的角色卡';
         const emptyDesc =
             total === 0
-                ? '角色卡尚未加载完成，也可点右上角「导入文件」或直接将文件拖入页面导入。'
-                : '换个关键词试试，或点击左侧「角色卡」查看全部角色卡。';
+                ? '点击右上角「导入文件」或直接将文件拖入页面即可导入角色卡。'
+                : '换个关键词试试，或点击左侧「角色卡」查看全部。';
         els.grid.innerHTML = `
             <div class="st-empty">
                 <i class="fa-regular fa-folder-open st-empty-ico"></i>
@@ -1573,10 +1566,10 @@ function renderCharDragTrashDock(snap = getShelfSnap()) {
         dock.classList.remove('is-drop-over');
         return;
     }
-    let label = `松手删除已拖动的 ${count} 张角色卡（支持二次确认）`;
+    let label = `松手删除已拖动的 ${count} 张角色卡（需确认）`;
     if (count === 1) {
         const ch = snap.byAvatar.get(state.draggingCharAvatars[0])?.ch;
-        label = ch?.name ? `松手删除「${ch.name}」（支持二次确认）` : '松手删除此角色卡（支持二次确认）';
+        label = ch?.name ? `松手删除「${ch.name}」（需确认）` : '松手删除此角色卡（需确认）';
     }
     dock.innerHTML = `
         <span class="st-trash-dock-ico"><i class="fa-solid fa-trash-can"></i></span>
@@ -1614,11 +1607,11 @@ function renderCharBatchBar(visibleRows = state.lastVisibleRows, snap = getShelf
             <button type="button" class="st-cbar-link" data-cbar="select-all">${allVisibleSelected ? '取消全选' : `全选(${visibleAvatars.length})`}</button>
             <button type="button" class="st-cbar-link" data-cbar="invert">反选</button>
             ${selCount > 0 ? `<button type="button" class="st-cbar-link" data-cbar="clear">清空</button>` : ''}
-            <span class="st-cbar-drag-hint"><i class="fa-solid fa-up-down-left-right"></i> 拖动已选卡片到左侧标签/收藏或上方红框删除</span>
+            <span class="st-cbar-drag-hint"><i class="fa-solid fa-up-down-left-right"></i> 可拖动卡片到左侧标签、收藏或上方删除区</span>
         </div>
         <div class="st-cbar-ops">
             <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="tags"${selCount === 0 ? ' disabled' : ''}>
-                <i class="fa-solid fa-tags"></i><span>打标签</span>
+                <i class="fa-solid fa-tags"></i><span>添加标签</span>
             </button>
             ${
                 inTagFilter
@@ -1787,7 +1780,7 @@ async function promptCreateTag({ attachToChar = null, attachToChars = null } = {
             ? `为选中的 ${targets.length} 张角色卡新建并添加标签：`
             : targets.length === 1
               ? `为「${targets[0].name}」新建并添加标签：`
-              : '输入新标签（书架分组）名称：';
+              : '输入新标签名称：';
 
     let name = '';
     if (typeof ctx.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
@@ -2522,14 +2515,14 @@ function buildBatchTagModalDom() {
             <header class="st-tm-head">
                 <div class="st-tm-title-wrap">
                     <i class="fa-solid fa-tags"></i>
-                    <h3>批量打标签</h3>
+                    <h3>批量设置标签</h3>
                     <span class="st-tm-total st-bt-sub">已选 0 张</span>
                 </div>
                 <button type="button" class="st-icon-btn" data-bt="close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
             </header>
             <div class="st-tm-toolbar">
                 <div class="st-tm-create-row">
-                    <input type="text" class="st-tm-new-in st-bt-new-in" placeholder="输入新标签名，回车创建并勾选…" autocomplete="off" spellcheck="false">
+                    <input type="text" class="st-tm-new-in st-bt-new-in" placeholder="输入新标签名，按回车创建…" autocomplete="off" spellcheck="false">
                     <button type="button" class="st-btn st-btn-primary st-btn-xs" data-bt="create">
                         <i class="fa-solid fa-plus"></i> 新建
                     </button>
@@ -2538,7 +2531,7 @@ function buildBatchTagModalDom() {
             </div>
             <div class="st-bt-list"></div>
             <footer class="st-tm-foot">
-                <span class="st-tm-foot-hint">点击标签切换「批量添加 / 批量移除」，支持多标签一次生效</span>
+                <span class="st-tm-foot-hint">点击标签切换添加或移除</span>
                 <div class="st-bt-foot-ops">
                     <button type="button" class="st-btn st-btn-ghost" data-bt="close">取消</button>
                     <button type="button" class="st-btn st-btn-primary" data-bt="apply" disabled>应用更改</button>
@@ -2605,9 +2598,9 @@ function buildBatchTagModalDom() {
             ctx.saveSettingsDebounced?.();
             closeBatchTagModal();
             const parts = [];
-            if (addOps > 0) parts.push(`新增 ${addOps} 处打标`);
-            if (rmOps > 0) parts.push(`移除 ${rmOps} 处打标`);
-            toast('success', parts.length > 0 ? `批量标签已生效（${parts.join('，')}）` : '标签无变更');
+            if (addOps > 0) parts.push(`添加 ${addOps} 项`);
+            if (rmOps > 0) parts.push(`移除 ${rmOps} 项`);
+            toast('success', parts.length > 0 ? `标签已更新（${parts.join('，')}）` : '标签无变更');
             render();
             if (state.tagMgrOpen) renderTagManager();
             return;
@@ -2753,7 +2746,7 @@ function renderBatchDeleteModal() {
                 <span class="st-del-ico"><i class="fa-solid fa-triangle-exclamation"></i></span>
                 <div class="st-del-head-txt">
                     <h4>确认批量删除 ${targets.length} 张角色卡？</h4>
-                    <p>此操作不可撤销。默认仅删除角色卡本体，下方<strong>聊天记录</strong>与<strong>绑定世界书</strong>均为独立可选项。</p>
+                    <p>此操作不可撤销。默认仅删除角色卡，<strong>聊天记录</strong>与<strong>关联世界书</strong>可按需勾选。</p>
                 </div>
             </div>
 
@@ -2766,13 +2759,13 @@ function renderBatchDeleteModal() {
                 <div class="st-del-group">
                     <div class="st-del-group-head">
                         <span><i class="fa-regular fa-comments"></i> 聊天记录</span>
-                        <em>独立选项</em>
+                        <em>可选</em>
                     </div>
                     <label class="st-del-opt">
                         <input type="checkbox" name="bdel-chats">
                         <div>
                             <span class="st-del-opt-t">同步删除这 ${targets.length} 个角色的全部聊天记录</span>
-                            <span class="st-del-opt-s">不勾选则保留聊天记录文件在数据目录中</span>
+                            <span class="st-del-opt-s">不勾选则保留聊天记录</span>
                         </div>
                     </label>
                 </div>
@@ -2782,8 +2775,10 @@ function renderBatchDeleteModal() {
                         <span><i class="fa-solid fa-book-atlas"></i> 关联世界书（${state.batchDelWorlds.length} 本）</span>
                         ${
                             exclusiveWorlds.length > 0
-                                ? `<button type="button" class="st-bd-sel-exc" data-bd="select-exclusive">全选独占世界书 (${exclusiveWorlds.length})</button>`
-                                : `<em>无关联世界书</em>`
+                                ? `<button type="button" class="st-bd-sel-exc" data-bd="select-exclusive">全选未共用 (${exclusiveWorlds.length})</button>`
+                                : state.batchDelWorlds.length > 0
+                                  ? `<em>均与其他角色共用</em>`
+                                  : `<em>无关联世界书</em>`
                         }
                     </div>
                     ${
@@ -2798,8 +2793,8 @@ function renderBatchDeleteModal() {
                                                <span class="st-del-opt-t">同步删除世界书「${esc(w.name)}」</span>
                                                ${
                                                    w.sharedWith.length > 0
-                                                       ? `<span class="st-del-opt-warn"><i class="fa-solid fa-circle-exclamation"></i> 另有 ${w.sharedWith.length} 张未删角色（${esc(w.sharedWith.slice(0, 2).join('、'))}${w.sharedWith.length > 2 ? ' 等' : ''}）也在使用</span>`
-                                                       : `<span class="st-del-opt-s">仅待删角色绑定 · 不勾选则保留</span>`
+                                                       ? `<span class="st-del-opt-warn"><i class="fa-solid fa-circle-exclamation"></i> 另有 ${w.sharedWith.length} 张角色卡（${esc(w.sharedWith.slice(0, 2).join('、'))}${w.sharedWith.length > 2 ? ' 等' : ''}）也在使用</span>`
+                                                       : `<span class="st-del-opt-s">仅所选角色使用 · 不勾选则保留</span>`
                                                }
                                            </div>
                                        </label>`,
@@ -2983,7 +2978,7 @@ function renderTagManager() {
     if (filtered.length === 0) {
         listEl.innerHTML = `<div class="st-tm-empty">${
             allTags.length === 0
-                ? '还没有任何标签，在上方输入框键入名称即可创建。'
+                ? '还没有标签，在上方输入名称即可创建。'
                 : '没有匹配的标签。'
         }</div>`;
         return;
@@ -2996,7 +2991,7 @@ function renderTagManager() {
             const paletteHtml = colorOpen
                 ? `<div class="st-tm-palette">
                        ${TAG_COLORS.map(
-                           c => `<button type="button" class="st-tm-swatch${tag.color === c ? ' is-active' : ''}" data-tm-set-color="${esc(tag.id)}" data-color="${c}" style="background:${c}" title="${c}"></button>`,
+                           c => `<button type="button" class="st-tm-swatch${tag.color === c ? ' is-active' : ''}" data-tm-set-color="${esc(tag.id)}" data-color="${c}" style="background:${c}" title="选择颜色"></button>`,
                        ).join('')}
                        <label class="st-tm-custom-color" title="自定义颜色">
                            <i class="fa-solid fa-eye-dropper"></i>
@@ -3038,7 +3033,7 @@ function buildTagManagerDom() {
     root.id = TAG_MGR_ID;
     root.setAttribute('aria-hidden', 'true');
     root.innerHTML = `
-        <div class="st-tm-card" role="dialog" aria-label="标签一键管理">
+        <div class="st-tm-card" role="dialog" aria-label="标签管理">
             <header class="st-tm-head">
                 <div class="st-tm-title-wrap">
                     <i class="fa-solid fa-tags"></i>
@@ -3077,7 +3072,7 @@ function buildTagManagerDom() {
             <div class="st-tm-list"></div>
 
             <footer class="st-tm-foot">
-                <span class="st-tm-foot-hint">可直接修改名称与颜色，也可将书架卡片拖到左侧标签上快捷打标</span>
+                <span class="st-tm-foot-hint">可直接修改名称与颜色，也可将角色卡拖到左侧标签快速分类</span>
                 <button type="button" class="st-btn st-btn-primary" data-tm="close">完成</button>
             </footer>
         </div>`;
@@ -3123,7 +3118,7 @@ function buildTagManagerDom() {
         if (act === 'clean-unused') {
             const unused = collectShelfTags(getCharacters(), getCtx()).filter(t => t.count === 0);
             if (unused.length === 0) return;
-            const ok = await confirmDialog(`确定一键删除全部 ${unused.length} 个未使用的空标签吗？`, `删除 ${unused.length} 个空标签`);
+            const ok = await confirmDialog(`确定清理全部 ${unused.length} 个空标签吗？`, `清理 ${unused.length} 个空标签`);
             if (!ok) return;
             const n = deleteTagsByIds(unused.map(t => t.id));
             if (n > 0) toast('success', `已清理 ${n} 个空标签`);
@@ -3522,11 +3517,11 @@ function buildDom() {
 
             <div class="st-top-search-wrap">
                 <label class="st-top-search">
-                    <input type="search" placeholder="搜索角色卡、标签或设置大纲..." autocomplete="off" spellcheck="false">
+                    <input type="search" placeholder="搜索角色卡、标签或设置…" autocomplete="off" spellcheck="false">
                     <button type="button" class="st-search-clear" title="清空搜索" hidden><i class="fa-solid fa-xmark"></i></button>
                     <i class="fa-solid fa-magnifying-glass st-search-ico" aria-hidden="true"></i>
                 </label>
-                <div class="st-search-pop" hidden role="listbox" aria-label="匹配的设置项与大纲"></div>
+                <div class="st-search-pop" hidden role="listbox" aria-label="匹配的设置"></div>
             </div>
 
             <div class="st-top-actions">
@@ -3562,19 +3557,19 @@ function buildDom() {
                         </button>
                         <h1 class="st-main-title">角色卡</h1>
                         <span class="st-main-count"></span>
-                        <button type="button" class="st-update-pill" data-act="open-update" title="发现插件新版本，点击查看并确认更新" hidden>
+                        <button type="button" class="st-update-pill" data-act="open-update" title="发现新版本，点击查看更新" hidden>
                             <span class="st-upd-dot" aria-hidden="true"></span>
                             <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
                             <span class="st-upd-pill-txt">发现新版本</span>
                         </button>
-                        <button type="button" class="st-char-select-btn" data-act="toggle-char-select" title="批量多选角色卡（也可长按任意卡片进入）">
+                        <button type="button" class="st-char-select-btn" data-act="toggle-char-select" title="多选角色卡">
                             <i class="fa-regular fa-square-check"></i>
                             <span>多选</span>
                         </button>
                     </div>
 
                     <div class="st-tools">
-                        <button type="button" class="st-temp-chat-btn" data-act="temp-chat" title="开始酒馆原生临时聊天（不创建角色卡、不保存记录）">
+                        <button type="button" class="st-temp-chat-btn" data-act="temp-chat" title="开始临时聊天（不创建角色卡、不保存记录）">
                             <i class="fa-regular fa-comment-dots"></i>
                             <span>临时聊天</span>
                         </button>
@@ -3586,13 +3581,13 @@ function buildDom() {
                         </div>
 
                         <div class="st-pop-wrap">
-                            <button type="button" class="st-width-btn" title="调节电脑端 / 手机端封面墙单卡宽度">
+                            <button type="button" class="st-width-btn" title="调整卡片宽度">
                                 <i class="fa-solid fa-sliders"></i>
                                 <span class="st-width-btn-val">156px</span>
                             </button>
                             <div class="st-pop-menu st-width-menu">
                                 <div class="st-wpop-head">
-                                    <span>封面墙单卡宽度</span>
+                                    <span>卡片宽度</span>
                                     <button type="button" class="st-wpop-reset" data-wpop-reset="1">恢复默认</button>
                                 </div>
                                 <div class="st-wpop-row">
@@ -3619,7 +3614,7 @@ function buildDom() {
 
                         <div class="st-pop-wrap">
                             <button type="button" class="st-sort-btn">
-                                <span class="st-sort-label">按最近阅读排序</span>
+                                <span class="st-sort-label">最近聊天</span>
                                 <i class="fa-solid fa-chevron-down"></i>
                             </button>
                             <div class="st-pop-menu st-sort-menu">
@@ -3635,11 +3630,11 @@ function buildDom() {
                                 </button>
                             </div>
                             <div class="st-pop-menu st-import-menu">
-                                <button type="button" data-import="batch"><i class="fa-solid fa-file-arrow-up"></i>批量导入（卡/世界书/预设/正则/QR）</button>
-                                <button type="button" data-import="file"><i class="fa-solid fa-file-import"></i>酒馆原生导入角色卡</button>
+                                <button type="button" data-import="batch"><i class="fa-solid fa-file-arrow-up"></i>批量导入（角色卡、世界书、预设等）</button>
+                                <button type="button" data-import="file"><i class="fa-solid fa-file-import"></i>直接导入角色卡</button>
                                 <button type="button" data-import="url"><i class="fa-solid fa-link"></i>从外部链接导入</button>
                                 <div class="st-pop-sep"></div>
-                                <button type="button" data-import="native-manage"><i class="fa-solid fa-address-card"></i>打开原生角色管理</button>
+                                <button type="button" data-import="native-manage"><i class="fa-solid fa-address-card"></i>打开角色管理</button>
                             </div>
                         </div>
                     </div>
@@ -3711,8 +3706,8 @@ function buildDom() {
 
     const LEVEL_LABELS = {
         module: '模块',
-        outline: '大纲',
-        'sub-outline': '次级大纲',
+        outline: '分组',
+        'sub-outline': '子分组',
         setting: '设置项',
     };
 
@@ -3786,7 +3781,7 @@ function buildDom() {
         }
         els.searchPop.innerHTML = `
             <div class="st-search-pop-head">
-                <span><i class="fa-solid fa-sliders"></i> 设置项与大纲</span>
+                <span><i class="fa-solid fa-sliders"></i> 相关设置</span>
                 <span class="st-search-pop-tip">点击直达 (${searchPopHits.length})</span>
             </div>
             <div class="st-search-pop-list">
@@ -3904,8 +3899,7 @@ function buildDom() {
 
     els.skinBtn.addEventListener('click', () => {
         const cur = getPrefs().skin;
-        const idx = SKIN_CYCLE.findIndex(s => s.id === cur);
-        const next = SKIN_CYCLE[(idx + 1) % SKIN_CYCLE.length].id;
+        const next = getNextSkinId(cur);
         setPref('skin', next);
         state.onSkinCycle?.();
         renderTopbar();
@@ -3921,7 +3915,7 @@ function buildDom() {
         if (els.updatePillTxt) {
             els.updatePillTxt.textContent = `有更新 ${ver}`;
         }
-        els.updatePill.title = `发现 BetterTavern UI ${ver}（当前 v${snap.localVersion}），点击确认是否更新`;
+        els.updatePill.title = `发现 BetterTavern UI ${ver}（当前 v${snap.localVersion}），点击查看更新`;
     };
     syncUpdatePill(getUpdateState());
     state.unsubUpdater?.();
@@ -4121,7 +4115,7 @@ function buildDom() {
             );
             if (!ok) return;
             const affected = batchUnbindTagsFromAllChars(ids);
-            toast('success', `已解除 ${affected} 张角色卡的选中标签关联`);
+            toast('success', `已移除 ${affected} 张角色卡的所选标签`);
             return;
         }
         if (act === 'delete') {

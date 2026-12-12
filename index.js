@@ -51,8 +51,9 @@ import {
     handleExternalWorldInfoUpdated,
 } from './ui/worldinfo.js';
 import { mountImporter, unmountImporter, openImporter, closeImporter, isImporterOpen } from './ui/importer.js';
-import { applySkin, removeBuiltinThemeStyles } from './ui/settings.js';
-import { migrateLegacyNativeThemeIfNeeded } from './ui/builtin-themes.js';
+import { applySkin, unmountSkin, getBootVeilBg } from './themes/engine.js';
+import { migrateLegacyNativeThemeIfNeeded } from './themes/native-bridge.js';
+import { registerSkin, unregisterSkin, getAllSkins, getSkinById } from './themes/registry.js';
 import {
     getLocalManifest,
     checkForUpdate,
@@ -61,7 +62,7 @@ import {
     unmountUpdater,
 } from './ui/updater.js';
 
-const VERSION = '0.5.8';
+const VERSION = '0.5.9';
 const BUILD_ID = `${VERSION}+${Date.now().toString(36)}`;
 
 const CSS_FILES = [
@@ -105,19 +106,7 @@ function getCtx() {
 
 function mountBootVeil() {
     if (state.bootVeilStyle) return;
-    let bg = '#1e1f22';
-    try {
-        const { skin } = getPrefs();
-        if (skin === 'light') bg = '#f3f4f7';
-        else if (skin === 'paper') bg = '#ece8e0';
-        else if (skin === 'dusk') bg = '#1a1e24';
-        else {
-            const bodyBg = getComputedStyle(document.body).backgroundColor;
-            if (bodyBg && bodyBg !== 'rgba(0, 0, 0, 0)' && bodyBg !== 'transparent') bg = bodyBg;
-        }
-    } catch {
-        /* 忽略 */
-    }
+    const bg = getBootVeilBg(getPrefs());
     const style = document.createElement('style');
     style.dataset.stModernUi = 'boot-veil';
     style.textContent = `
@@ -598,7 +587,7 @@ function mountExtensionCard() {
                 <span class="st-modern-card-title">BetterTavern UI</span>
                 <span class="st-modern-card-ver">v${VERSION}</span>
             </div>
-            <p class="st-modern-card-desc">阅读器化双层交互工作台：角色卡书架与存档分支选择、游玩与字数统计、全局拖拽批量导入、无手风琴现代设置工作台与三栏世界书编辑器。</p>
+            <p class="st-modern-card-desc">现代书架与沉浸式阅读界面：提供角色卡书架、存档与统计、批量导入、统一设置页与世界书编辑器。</p>
             <div class="st-modern-card-actions">
                 <div class="menu_button st-modern-open">回到书架</div>
                 <div class="menu_button st-modern-import">批量导入</div>
@@ -612,9 +601,10 @@ function mountExtensionCard() {
         card.querySelector('.st-modern-import')?.addEventListener('click', () => openImporter());
         card.querySelector('.st-modern-reload')?.addEventListener('click', async () => {
             removeStyles();
-            removeBuiltinThemeStyles();
+            unmountSkin();
             await injectStyles();
-            applySkin({
+            await applySkin({
+                forceReloadCss: true,
                 onThemeReady: () => {
                     scheduleThemePalette();
                     syncReadingAnchors();
@@ -653,7 +643,8 @@ async function bootstrap() {
         document.documentElement.classList.add('st-modern-root');
         document.body.classList.add('st-modern', 'st-shelf-open');
         hydratePrefsFromSyncStore();
-        applySkin({
+        await applySkin({
+            cacheBust: BUILD_ID,
             onThemeReady: () => {
                 scheduleThemePalette();
                 syncReadingAnchors();
@@ -758,6 +749,7 @@ async function bootstrap() {
         }
         removeStyles();
         removeBootVeil();
+        unmountSkin();
         uninstallBackNavigation();
         uninstallWelcomeGuard();
         document.documentElement.classList.remove('st-modern-root');
@@ -780,7 +772,7 @@ function unmount() {
     unmountChrome();
     document.documentElement.classList.remove('st-modern-root');
     document.body.classList.remove('st-modern', 'st-shelf-open', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup');
-    removeBuiltinThemeStyles();
+    unmountSkin();
     resetThemePaletteCache();
     delete document.body.dataset.stThemeTone;
     document.querySelector('.st-modern-card')?.remove();
@@ -816,11 +808,21 @@ const api = {
     syncReadingAnchors,
     checkForUpdate,
     openUpdateModal,
+    registerSkin,
+    unregisterSkin,
+    themes: {
+        registerSkin,
+        unregisterSkin,
+        getAllSkins,
+        getSkinById,
+        applySkin,
+    },
     async reloadStyles() {
         removeStyles();
-        removeBuiltinThemeStyles();
+        unmountSkin();
         await injectStyles();
-        applySkin({
+        await applySkin({
+            forceReloadCss: true,
             onThemeReady: () => {
                 scheduleThemePalette();
                 syncReadingAnchors();

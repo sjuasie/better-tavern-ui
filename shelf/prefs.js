@@ -33,8 +33,9 @@ export const DEFAULTS = {
     wsLayoutMode: 'scroll', // scroll (全量平铺) | paged (每页一组)
     mobHubLayout: 'grid', // grid (多行网格) | list (竖向列表) —— 手机端底栏「酒馆」弹出样式
     clickAction: 'open', // open | detail
-    skin: 'theme', // theme | light | paper(文库纸) | dusk(暮色纸)
-    skinScope: 'all', // all(全开启) | shell(仅书架) —— 仅 paper / dusk 生效
+    skin: 'theme', // 已注册的皮肤 ID（如 theme | light | paper | dusk | glass）
+    skinScope: 'all', // all(全部界面) | shell(仅书架) —— 仅支持阅读页的皮肤生效
+    skinOptions: {}, // 按 skinId 隔离的单皮肤专属配置（如液态玻璃的色板/自定义色/明暗/底板）
     prevNativeTheme: '', // 切至内置全开启主题前记住的原酒馆主题名，便于切回时自动还原
     syncThemeChrome: true, // 跟随主题时同步社区主题的顶/边栏样式与自定义图标（仅锁定位置与盒模型，关闭则退回统一原生图标）
     showBadge: true,
@@ -61,6 +62,61 @@ export const DEFAULTS = {
 let cache = null;
 const listeners = new Set();
 
+function sanitizeSkinOptionsMap(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [skinId, bag] of Object.entries(raw)) {
+        if (!/^[a-z0-9_-]+$/i.test(skinId)) continue;
+        if (!bag || typeof bag !== 'object' || Array.isArray(bag)) continue;
+        const cleanBag = {};
+        let count = 0;
+        for (const [k, v] of Object.entries(bag)) {
+            if (!/^[a-z0-9_-]+$/i.test(k)) continue;
+            if (typeof v === 'boolean') {
+                cleanBag[k] = v;
+                count += 1;
+            } else if (typeof v === 'number' && Number.isFinite(v)) {
+                cleanBag[k] = v;
+                count += 1;
+            } else if (typeof v === 'string' && v.length > 0 && v.length <= 128) {
+                cleanBag[k] = v;
+                count += 1;
+            }
+        }
+        if (count > 0) out[skinId] = cleanBag;
+    }
+    return out;
+}
+
+function cloneSkinOptionsMap(map) {
+    const out = {};
+    if (!map || typeof map !== 'object') return out;
+    for (const [skinId, bag] of Object.entries(map)) {
+        if (bag && typeof bag === 'object' && !Array.isArray(bag)) {
+            out[skinId] = { ...bag };
+        }
+    }
+    return out;
+}
+
+function sameSkinOptionsMap(a, b) {
+    const ka = Object.keys(a || {});
+    const kb = Object.keys(b || {});
+    if (ka.length !== kb.length) return false;
+    for (const sid of ka) {
+        if (!Object.hasOwn(b, sid)) return false;
+        const ba = a[sid] || {};
+        const bb = b[sid] || {};
+        const bka = Object.keys(ba);
+        const bkb = Object.keys(bb);
+        if (bka.length !== bkb.length) return false;
+        for (const k of bka) {
+            if (!Object.hasOwn(bb, k) || ba[k] !== bb[k]) return false;
+        }
+    }
+    return true;
+}
+
 function sanitizeOverrides(raw) {
     if (!raw || typeof raw !== 'object') return {};
     const out = {};
@@ -72,7 +128,10 @@ function sanitizeOverrides(raw) {
         if (!Object.hasOwn(raw, key)) continue;
         const val = raw[key];
         const def = DEFAULTS[key];
-        if (typeof def === 'boolean') {
+        if (key === 'skinOptions') {
+            const cleanMap = sanitizeSkinOptionsMap(val);
+            if (Object.keys(cleanMap).length > 0) out.skinOptions = cleanMap;
+        } else if (typeof def === 'boolean') {
             out[key] = Boolean(val);
         } else if (typeof def === 'number') {
             const n = Number(val);
@@ -131,11 +190,22 @@ function writeLocalBootCache(overrides) {
 function extractOverrides(prefsObj) {
     const overrides = {};
     for (const [k, v] of Object.entries(prefsObj)) {
-        if (Object.hasOwn(DEFAULTS, k) && v !== DEFAULTS[k]) {
+        if (!Object.hasOwn(DEFAULTS, k)) continue;
+        if (k === 'skinOptions') {
+            const clean = sanitizeSkinOptionsMap(v);
+            if (Object.keys(clean).length > 0) overrides.skinOptions = clean;
+        } else if (v !== DEFAULTS[k]) {
             overrides[k] = v;
         }
     }
     return overrides;
+}
+
+function clonePrefsSnapshot(prefsObj) {
+    return {
+        ...prefsObj,
+        skinOptions: cloneSkinOptionsMap(prefsObj.skinOptions),
+    };
 }
 
 function notifyListeners(snapshot) {
@@ -152,7 +222,11 @@ function read() {
     if (cache) return cache;
     const synced = getSyncedPrefs();
     const overrides = synced !== null ? sanitizeOverrides(synced) : readLocalBootCache();
-    cache = { ...DEFAULTS, ...overrides };
+    cache = {
+        ...DEFAULTS,
+        ...overrides,
+        skinOptions: cloneSkinOptionsMap(overrides.skinOptions),
+    };
     return cache;
 }
 
@@ -174,11 +248,21 @@ export function hydratePrefsFromSyncStore() {
         return false;
     }
 
-    const next = { ...DEFAULTS, ...sanitizeOverrides(synced) };
+    const sanitized = sanitizeOverrides(synced);
+    const next = {
+        ...DEFAULTS,
+        ...sanitized,
+        skinOptions: cloneSkinOptionsMap(sanitized.skinOptions),
+    };
     const prev = read();
     let changed = false;
     for (const k of Object.keys(DEFAULTS)) {
-        if (prev[k] !== next[k]) {
+        if (k === 'skinOptions') {
+            if (!sameSkinOptionsMap(prev.skinOptions, next.skinOptions)) {
+                changed = true;
+                break;
+            }
+        } else if (prev[k] !== next[k]) {
             changed = true;
             break;
         }
@@ -188,41 +272,96 @@ export function hydratePrefsFromSyncStore() {
     writeLocalBootCache(extractOverrides(next));
 
     if (changed) {
-        notifyListeners({ ...next });
+        notifyListeners(clonePrefsSnapshot(next));
     }
     return changed;
 }
 
 export function getPrefs() {
-    return { ...read() };
+    return clonePrefsSnapshot(read());
 }
 
 export function getPref(key) {
-    return read()[key];
+    const val = read()[key];
+    return key === 'skinOptions' ? cloneSkinOptionsMap(val) : val;
 }
 
-export function setPref(key, value) {
-    if (!Object.hasOwn(DEFAULTS, key)) return;
-    const prefs = read();
-    if (prefs[key] === value) return;
-    prefs[key] = value;
-
+function persistPrefs(prefs) {
     const overrides = extractOverrides(prefs);
     writeLocalBootCache(overrides);
     if (isSyncStoreReady()) {
         writeSyncedPrefs(overrides);
     }
+    notifyListeners(clonePrefsSnapshot(prefs));
+}
 
-    notifyListeners({ ...prefs });
+export function setPref(key, value) {
+    if (!Object.hasOwn(DEFAULTS, key)) return;
+    const prefs = read();
+    if (key === 'skinOptions') {
+        const clean = sanitizeSkinOptionsMap(value);
+        if (sameSkinOptionsMap(prefs.skinOptions, clean)) return;
+        prefs.skinOptions = clean;
+        persistPrefs(prefs);
+        return;
+    }
+    if (prefs[key] === value) return;
+    prefs[key] = value;
+    persistPrefs(prefs);
+}
+
+export function getSkinOptions(skinId) {
+    if (!skinId) return {};
+    const bag = read().skinOptions?.[skinId];
+    return bag && typeof bag === 'object' ? { ...bag } : {};
+}
+
+export function setSkinOption(skinId, optKey, value) {
+    patchSkinOptions(skinId, { [optKey]: value });
+}
+
+export function patchSkinOptions(skinId, patch) {
+    if (!skinId || !patch || typeof patch !== 'object') return;
+    const prefs = read();
+    const curBag = prefs.skinOptions?.[skinId] ? { ...prefs.skinOptions[skinId] } : {};
+    let changed = false;
+    for (const [k, v] of Object.entries(patch)) {
+        if (!/^[a-z0-9_-]+$/i.test(k)) continue;
+        if (v === undefined || v === null || v === '') {
+            if (Object.hasOwn(curBag, k)) {
+                delete curBag[k];
+                changed = true;
+            }
+        } else if (curBag[k] !== v) {
+            curBag[k] = v;
+            changed = true;
+        }
+    }
+    if (!changed) return;
+    const nextMap = cloneSkinOptionsMap(prefs.skinOptions);
+    if (Object.keys(curBag).length > 0) nextMap[skinId] = curBag;
+    else delete nextMap[skinId];
+    prefs.skinOptions = sanitizeSkinOptionsMap(nextMap);
+    persistPrefs(prefs);
+}
+
+export function resetSkinOptions(skinId) {
+    if (!skinId) return;
+    const prefs = read();
+    if (!prefs.skinOptions || !Object.hasOwn(prefs.skinOptions, skinId)) return;
+    const nextMap = cloneSkinOptionsMap(prefs.skinOptions);
+    delete nextMap[skinId];
+    prefs.skinOptions = nextMap;
+    persistPrefs(prefs);
 }
 
 export function resetPrefs() {
-    cache = { ...DEFAULTS };
+    cache = { ...DEFAULTS, skinOptions: {} };
     writeLocalBootCache({});
     if (isSyncStoreReady()) {
         writeSyncedPrefs({});
     }
-    notifyListeners({ ...cache });
+    notifyListeners(clonePrefsSnapshot(cache));
 }
 
 export function onPrefsChange(fn) {

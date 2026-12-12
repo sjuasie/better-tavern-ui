@@ -49,11 +49,11 @@ body.st-modern #st-rail {
 
 /* 同步社区主题顶栏涂装（由独立底层伪元素 ::before 承载，绝不给 #st-rail 本体加 backdrop-filter/filter/transform，
  * 避免为后代第三方 position: fixed 原生抽屉创建局部包含块） */
-body.st-modern:not(.st-chrome-lock-visual):not([data-sh-skin='light']):not([data-sh-skin='paper']):not([data-sh-skin='dusk']) #st-rail.has-theme-surface {
+body.st-modern:not(.st-chrome-lock-visual):not([data-sh-skin]) #st-rail.has-theme-surface {
     background: transparent;
 }
 
-body.st-modern:not(.st-chrome-lock-visual):not([data-sh-skin='light']):not([data-sh-skin='paper']):not([data-sh-skin='dusk']) #st-rail.has-theme-surface::before {
+body.st-modern:not(.st-chrome-lock-visual):not([data-sh-skin]) #st-rail.has-theme-surface::before {
     content: '';
     position: absolute;
     inset: 0;
@@ -528,7 +528,7 @@ body.st-modern #st-rail-menu .st-rm-empty {
         box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.14);
     }
 
-    body.st-modern:not(.st-chrome-lock-visual):not([data-sh-skin='light']):not([data-sh-skin='paper']):not([data-sh-skin='dusk']) #st-rail.has-theme-surface::before {
+    body.st-modern:not(.st-chrome-lock-visual):not([data-sh-skin]) #st-rail.has-theme-surface::before {
         background-image: var(--st-theme-rail-mob-bg-image, var(--st-theme-rail-bg-image, none));
         background-size: var(--st-theme-rail-mob-bg-size, var(--st-theme-rail-bg-size, cover));
         background-position: var(--st-theme-rail-mob-bg-pos, var(--st-theme-rail-bg-pos, center));
@@ -1449,7 +1449,7 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
 
 /* 视觉锁定回退模式（关闭「同步社区主题边栏样式」或启用内置皮肤时，退回纯插件原生统一图标与底板） */
 body.st-modern.st-chrome-lock-visual #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon,
-body.st-modern:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
+body.st-modern[data-sh-skin] #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
     color: var(--sh-fg2) !important;
     font-size: var(--st-ico-lg, 16px) !important;
     background-color: transparent !important;
@@ -1461,29 +1461,29 @@ body.st-modern:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin=
 }
 
 body.st-modern.st-chrome-lock-visual #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover,
-body.st-modern:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover {
+body.st-modern[data-sh-skin] #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover {
     background-color: var(--sh-hover) !important;
     color: var(--sh-fg) !important;
 }
 
 body.st-modern.st-chrome-lock-visual #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon,
-body.st-modern:is([data-sh-skin='light'], [data-sh-skin='paper'], [data-sh-skin='dusk']) #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
+body.st-modern[data-sh-skin] #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
     background-color: var(--sh-bg-main) !important;
     color: var(--sh-accent-fg) !important;
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-panel,
-body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-left .st-rl-panel,
+body.st-modern[data-rd-skin] #st-read-left .st-rl-panel,
 body.st-modern.st-chrome-lock-visual #st-read-right .st-rr-panel,
-body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right .st-rr-panel {
+body.st-modern[data-rd-skin] #st-read-right .st-rr-panel {
     border-color: var(--rd-border);
     box-shadow: var(--rd-shadow);
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-panel::before,
-body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-left .st-rl-panel::before,
+body.st-modern[data-rd-skin] #st-read-left .st-rl-panel::before,
 body.st-modern.st-chrome-lock-visual #st-read-right .st-rr-panel::before,
-body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right .st-rr-panel::before {
+body.st-modern[data-rd-skin] #st-read-right .st-rr-panel::before {
     background-color: var(--rd-surface);
     background-image: none;
     backdrop-filter: none;
@@ -1491,19 +1491,19 @@ body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right 
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-btn,
-body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-left .st-rl-btn {
+body.st-modern[data-rd-skin] #st-read-left .st-rl-btn {
     color: var(--rd-fg-muted);
     border-color: var(--rd-border);
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-btn:hover,
-body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-left .st-rl-btn:hover {
+body.st-modern[data-rd-skin] #st-read-left .st-rl-btn:hover {
     background: var(--rd-hover);
     color: var(--rd-fg);
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon,
-body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
+body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
     color: var(--rd-fg-muted) !important;
     font-size: var(--st-ico-md, 14px) !important;
     background-color: transparent !important;
@@ -1513,13 +1513,13 @@ body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right#
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover,
-body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover {
+body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover {
     background-color: var(--rd-hover) !important;
     color: var(--rd-fg) !important;
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon,
-body.st-modern:is([data-rd-skin='paper'], [data-rd-skin='dusk']) #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
+body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
     background-color: var(--rd-accent-bg) !important;
     color: var(--rd-accent) !important;
 }

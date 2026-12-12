@@ -40,13 +40,13 @@ const PANEL_META = {
     'backgrounds-button': { title: '背景图片', icon: 'fa-solid fa-panorama', mode: 'generic' },
     'extensions-settings-button': { title: '扩展程序', icon: 'fa-solid fa-cubes', mode: 'extensions' },
     'persona-management-button': { title: '用户设定', icon: 'fa-solid fa-face-smile', mode: 'generic' },
-    rightNavHolder: { title: '原生角色管理', icon: 'fa-solid fa-address-card', mode: 'generic' },
+    rightNavHolder: { title: '角色管理', icon: 'fa-solid fa-address-card', mode: 'generic' },
     'st-ui-settings': { title: '界面设置', icon: 'fa-solid fa-gear', mode: 'custom-settings' },
 };
 
 const MODULE_SEARCH_ALIASES = {
     worldinfo: '世界书 Lorebook 词条 全局激活 扫描 递归 绑定',
-    'WI-SP-button': '世界书 原生全局设置 扫描深度 预算 token 递归',
+    'WI-SP-button': '世界书 全局设置 扫描深度 预算 token 递归',
     'ai-config-button': 'AI 响应配置 预设 温度 Temperature 采样 提示词 Prompt Manager Logit Bias 流式',
     'sys-settings-button': 'API 连接 OpenAI Claude Gemini DeepSeek NovelAI Text Completion 密钥 模型 Endpoint',
     'advanced-formatting-button': 'AI 回复格式化 上下文 Context Instruct 指令 系统提示词 推理 Tokenizer 停止词',
@@ -54,8 +54,8 @@ const MODULE_SEARCH_ALIASES = {
     'backgrounds-button': '背景图片 壁纸 上传 背景适配',
     'extensions-settings-button': '扩展程序 插件 图像描述 Caption 总结 Summarize Agent Regex 正则 Quick Reply 快速回复 TTS',
     'persona-management-button': '用户设定 Persona 人设 头像 简介 绑定',
-    rightNavHolder: '原生角色管理 角色卡 编辑 描述 开场白 群聊',
-    'st-ui-settings': '界面设置 皮肤 文库纸 暮色纸 书架 卡片 宽度 分页 手机 阅读页 耳标 布局 横向 纵向 双击',
+    rightNavHolder: '角色管理 角色卡 编辑 描述 开场白 群聊',
+    'st-ui-settings': '界面设置 皮肤 主题 浅色 文库纸 暮色纸 书架 卡片 宽度 平铺 分页 手机 阅读页 贴边按钮 耳标 布局 横向 纵向 双击',
 };
 
 const ALL_CLEANUP_CLASSES = [
@@ -519,9 +519,7 @@ function syncLayoutModeButton() {
     const paged = getLayoutMode() === 'paged';
     if (show) {
         btn.classList.toggle('is-active', paged);
-        btn.title = paged
-            ? '当前为每页一组模式，点击切回全量平铺滚动'
-            : '当前为全量平铺滚动模式，点击切换为每页一组';
+        btn.title = paged ? '切换为平铺滚动' : '切换为分页浏览';
         btn.innerHTML = paged
             ? '<i class="fa-solid fa-bars-staggered"></i><span>平铺</span>'
             : '<i class="fa-regular fa-clone"></i><span>分页</span>';
@@ -532,8 +530,8 @@ function syncLayoutModeButton() {
         if (show) {
             mobItem.classList.toggle('is-active', paged);
             mobItem.innerHTML = paged
-                ? '<i class="fa-solid fa-bars-staggered"></i><span>切换为全量平铺</span>'
-                : '<i class="fa-regular fa-clone"></i><span>切换为每页一组</span>';
+                ? '<i class="fa-solid fa-bars-staggered"></i><span>切换为平铺滚动</span>'
+                : '<i class="fa-regular fa-clone"></i><span>切换为分页浏览</span>';
         }
     }
     state.els?.mobMoreBtn?.classList.toggle('has-active', show && paged);
@@ -593,15 +591,15 @@ function syncExpandAllButton() {
 
     const allExpanded = closedCount === 0;
     btn.classList.toggle('is-active', allExpanded);
-    btn.title = allExpanded ? '折叠当前页全部已展开设置项' : '展开当前页全部可折叠设置项';
+    btn.title = allExpanded ? '全部折叠' : '全部展开';
     btn.innerHTML = allExpanded
         ? '<i class="fa-solid fa-angles-up"></i><span>折叠</span>'
         : '<i class="fa-solid fa-angles-down"></i><span>展开</span>';
     if (mobItem) {
         mobItem.classList.toggle('is-active', allExpanded);
         mobItem.innerHTML = allExpanded
-            ? '<i class="fa-solid fa-angles-up"></i><span>折叠全部设置项</span>'
-            : '<i class="fa-solid fa-angles-down"></i><span>展开全部设置项</span>';
+            ? '<i class="fa-solid fa-angles-up"></i><span>全部折叠</span>'
+            : '<i class="fa-solid fa-angles-down"></i><span>全部展开</span>';
     }
     syncMobMoreWrapState();
 }
@@ -931,7 +929,7 @@ function buildUserSettingsAnchors(panel, scopeVisible = isRenderedElement(panel,
 
     const colSpecs = [
         { el: col1, id: 'us-theme', label: 'UI 主题与外观' },
-        { el: col2, id: 'us-char', label: '角色处理与杂项' },
+        { el: col2, id: 'us-char', label: '角色与其他设置' },
         { el: col3, id: 'us-chat', label: '聊天与消息处理' },
     ];
     for (const spec of colSpecs) {
@@ -954,8 +952,8 @@ function buildFormattingAnchors(panel, scopeVisible = isRenderedElement(panel, t
         items.push({ id: 'af-tt-assistant', label: '应用助手 (TauriTavern)', kind: 'tt-assistant', el: ttAssistant });
     }
     const colSpecs = [
-        { el: panel.querySelector('#ContextSettings'), id: 'af-ctx', label: '上下文模板 (Context)' },
-        { el: panel.querySelector('#InstructSettingsColumn'), id: 'af-inst', label: '指令模式 (Instruct)' },
+        { el: panel.querySelector('#ContextSettings'), id: 'af-ctx', label: '上下文模板' },
+        { el: panel.querySelector('#InstructSettingsColumn'), id: 'af-inst', label: '指令模式' },
         { el: panel.querySelector('#SystemPromptColumn'), id: 'af-sys', label: '系统提示词与停止词' },
     ];
 
@@ -976,10 +974,10 @@ function buildFormattingAnchors(panel, scopeVisible = isRenderedElement(panel, t
 }
 
 function buildAiConfigAnchors(panel, scopeVisible = isRenderedElement(panel, true)) {
-    const topItem = { id: '__top__', label: '预设与核心采样', kind: 'anchor-top', el: panel };
+    const topItem = { id: '__top__', label: '预设与采样参数', kind: 'anchor-top', el: panel };
     const groups = [];
     const seenPrimaryEls = new Set();
-    const seenLabels = new Set(['预设与核心采样']);
+    const seenLabels = new Set(['预设与采样参数']);
 
     // 1. 顶层可见 .inline-drawer 及其内部次级分组
     const drawers = collectTopLevelVisibleDrawers(panel, scopeVisible);
@@ -994,12 +992,12 @@ function buildAiConfigAnchors(panel, scopeVisible = isRenderedElement(panel, tru
     const promptMgr = panel.querySelector('#completion_prompt_manager');
     if (promptMgr instanceof HTMLElement && isRenderedElement(promptMgr, scopeVisible)) {
         promptMgr.classList.add('st-ws-sec-block');
-        promptMgr.dataset.btuSecTitle = '提示词条目列表';
+        promptMgr.dataset.btuSecTitle = '提示词列表';
         seenPrimaryEls.add(promptMgr);
-        seenLabels.add('提示词条目列表');
+        seenLabels.add('提示词列表');
         appendPrimaryWithSubs(groups, {
             id: 'ai-prompts',
-            label: '提示词条目列表',
+            label: '提示词列表',
             el: promptMgr,
             scopeVisible,
             withSubs: false,
@@ -1965,8 +1963,8 @@ function openLegacyWorldInfo() {
     releaseHostedPanel();
     state.activeModule = 'WI-SP-button';
     state.els.head.hidden = false;
-    state.els.modTitle.textContent = '世界书 · 酒馆原生全局设置';
-    state.els.subTitle.textContent = '世界书 · 酒馆原生全局设置';
+    state.els.modTitle.textContent = '世界书 · 全局设置';
+    state.els.subTitle.textContent = '世界书 · 全局设置';
     hostNativeDrawer('WI-SP-button', 'generic');
     void syncNativeWorldInfoSelectUI();
     renderModalRail();
@@ -2134,7 +2132,7 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
     root.setAttribute('aria-hidden', 'true');
     root.innerHTML = `
         <div class="st-ws-backdrop"></div>
-        <div class="st-ws-shell" role="dialog" aria-label="设置与工具工作台">
+        <div class="st-ws-shell" role="dialog" aria-label="设置">
             <aside class="st-ws-mrail" aria-label="功能模块切换"></aside>
             <div class="st-ws-sub-veil"></div>
             <aside class="st-ws-sub" hidden>
@@ -2171,21 +2169,21 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
                             <span class="st-ws-expand-txt">展开</span>
                         </button>
                         <div class="st-ws-mob-more-wrap" hidden>
-                            <button type="button" class="st-icon-btn st-ws-mob-more-btn" data-act="toggle-mob-more" title="分页与折叠选项" aria-label="分页与折叠选项" aria-expanded="false">
+                            <button type="button" class="st-icon-btn st-ws-mob-more-btn" data-act="toggle-mob-more" title="更多选项" aria-label="更多选项" aria-expanded="false">
                                 <i class="fa-solid fa-ellipsis-vertical"></i>
                             </button>
                             <div class="st-ws-mob-more-menu" role="menu" hidden>
                                 <button type="button" class="st-ws-mob-more-item st-ws-mob-layout-item" data-act="toggle-layout" role="menuitem" hidden>
                                     <i class="fa-regular fa-clone"></i>
-                                    <span>切换为每页一组</span>
+                                    <span>切换为分页浏览</span>
                                 </button>
                                 <button type="button" class="st-ws-mob-more-item st-ws-mob-expand-item" data-act="toggle-expand" role="menuitem" hidden>
                                     <i class="fa-solid fa-angles-down"></i>
-                                    <span>展开全部设置项</span>
+                                    <span>全部展开</span>
                                 </button>
                             </div>
                         </div>
-                        <button type="button" class="st-icon-btn st-ws-close-btn" data-act="close" title="退出设置工作台" aria-label="退出设置工作台">
+                        <button type="button" class="st-icon-btn st-ws-close-btn" data-act="close" title="关闭设置" aria-label="关闭设置">
                             <i class="fa-solid fa-xmark"></i>
                         </button>
                     </div>
