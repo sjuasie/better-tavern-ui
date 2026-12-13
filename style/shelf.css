@@ -25,11 +25,16 @@ body.st-modern.st-shelf-open #st-shelf {
     display: flex;
 }
 
-/* 首页展示期间将隐藏的 #sheld 彻底移出布局与合成树（退出聊天仍走 closeCurrentChat 沙箱清理红线） */
-body.st-modern.st-shelf-open #sheld {
+/* 首页展示期间隐藏 #sheld：
+ * TauriTavern 聊天 DOM 虚拟化处于有界挂载态（#chat[data-tt-chat-surface='bounded']）及退回第 0 页过渡期（st-shelf-exiting）
+ * 严禁对 #sheld 施加 display: none，否则 #chat 几何尺寸塌陷为 0×0 会触发 TanStack Virtual
+ * "Chat virtualizer is missing measurement" 故障；待原生 closeCurrentChat() -> resetEpoch()
+ * 卸载虚拟化并移除该属性后，再自动移出布局与合成树（退出聊天仍走 closeCurrentChat 沙箱清理红线）。 */
+body.st-modern.st-shelf-open:not(.st-shelf-exiting) #sheld:not(:has(> #chat[data-tt-chat-surface='bounded'])) {
     display: none !important;
 }
 
+body.st-modern.st-shelf-open #sheld,
 body.st-modern.st-shelf-open .welcomePanel,
 body.st-modern.st-shelf-open #chat {
     visibility: hidden !important;

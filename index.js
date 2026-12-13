@@ -62,7 +62,7 @@ import {
     unmountUpdater,
 } from './ui/updater.js';
 
-const VERSION = '0.5.9';
+const VERSION = '0.5.10';
 const BUILD_ID = `${VERSION}+${Date.now().toString(36)}`;
 
 const CSS_FILES = [
@@ -753,7 +753,7 @@ async function bootstrap() {
         uninstallBackNavigation();
         uninstallWelcomeGuard();
         document.documentElement.classList.remove('st-modern-root');
-        document.body.classList.remove('st-modern', 'st-shelf-open', 'st-ws-open', 'st-modal-open', 'st-skin-popup');
+        document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-modal-open', 'st-skin-popup');
         state.booted = false;
     }
 }
@@ -771,7 +771,7 @@ function unmount() {
     unmountWorkspace();
     unmountChrome();
     document.documentElement.classList.remove('st-modern-root');
-    document.body.classList.remove('st-modern', 'st-shelf-open', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup');
+    document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup');
     unmountSkin();
     resetThemePaletteCache();
     delete document.body.dataset.stThemeTone;

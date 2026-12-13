@@ -177,29 +177,59 @@ function captureCurrentSession() {
     }
 }
 
+let exitWelcomePromise = null;
+
+function isBoundedChatSurfaceMounted() {
+    return document.getElementById('chat')?.getAttribute('data-tt-chat-surface') === 'bounded';
+}
+
+function hasActiveChatToClose(ctx = getCtx()) {
+    if (!ctx) return false;
+    if (currentCharIdx() >= 0 || ctx.groupId || isBoundedChatSurfaceMounted()) return true;
+    const onNativeWelcome = Boolean(document.querySelector('#chat > .welcomePanel'));
+    if (onNativeWelcome) return false;
+    return Array.isArray(ctx.chat) && ctx.chat.length > 0;
+}
+
 /** 退出当前角色对话，退回酒馆原生欢迎首页以销毁酒馆助手等角色沙箱脚本 */
 async function exitToNativeWelcome({ alreadyCaptured = false } = {}) {
+    if (exitWelcomePromise) return exitWelcomePromise;
+
     const ctx = getCtx();
-    if (!ctx) return;
+    if (!ctx) return true;
 
     if (!alreadyCaptured) captureCurrentSession();
 
-    const idx = currentCharIdx();
-    const hasTempOrChat = Array.isArray(ctx.chat) && ctx.chat.length > 0;
-    if (idx < 0 && !ctx.groupId && !hasTempOrChat) return;
+    if (!hasActiveChatToClose(ctx)) return true;
 
-    try {
-        const mod = await import('/script.js');
-        if (typeof mod.closeCurrentChat === 'function') {
-            await mod.closeCurrentChat();
-            return;
+    const run = (async () => {
+        // 退出过渡期维持 #sheld 布局流，避免原生 closeCurrentChat() 尚未 resetEpoch 前 #chat 塌陷为 0×0
+        document.body.classList.add('st-shelf-exiting');
+        try {
+            try {
+                const mod = await import('/script.js');
+                if (typeof mod.closeCurrentChat === 'function') {
+                    const closed = await mod.closeCurrentChat();
+                    return closed !== false;
+                }
+            } catch (err) {
+                log('调用 closeCurrentChat 失败，尝试兜底按钮:', err);
+            }
+
+            const fallbackBtn = document.getElementById('option_close_chat');
+            if (fallbackBtn instanceof HTMLElement) fallbackBtn.click();
+            return true;
+        } finally {
+            document.body.classList.remove('st-shelf-exiting');
         }
-    } catch (err) {
-        log('调用 closeCurrentChat 失败，尝试兜底按钮:', err);
-    }
+    })();
 
-    const fallbackBtn = document.getElementById('option_close_chat');
-    if (fallbackBtn instanceof HTMLElement) fallbackBtn.click();
+    exitWelcomePromise = run;
+    try {
+        return await run;
+    } finally {
+        if (exitWelcomePromise === run) exitWelcomePromise = null;
+    }
 }
 
 function getEffectiveCardWidth(prefs) {
@@ -3322,22 +3352,31 @@ export async function openShelf({ resetFilter = false, skipCloseChat = false } =
     }
 
     // 1. 先同步快照当前会话统计，然后立刻用不透明首页遮盖并隐藏 #sheld / 原生欢迎页，彻底杜绝闪现！
-    if (!skipCloseChat) {
+    const shouldCloseChat = !skipCloseChat && hasActiveChatToClose();
+    if (shouldCloseChat) {
         captureCurrentSession();
+        // 先于 st-shelf-open 标记退出过渡态，避免原生 closeCurrentChat() 完成 resetEpoch 前 #sheld 切入 display:none
+        document.body.classList.add('st-shelf-exiting');
     }
 
-    document.body.classList.add('st-shelf-open');
-    syncPopupSkinState();
-    setChatHidden(true);
-    setChromeMode('shelf');
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    state.dirty = false;
-    render();
+    try {
+        document.body.classList.add('st-shelf-open');
+        syncPopupSkinState();
+        setChatHidden(true);
+        setChromeMode('shelf');
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        state.dirty = false;
+        render();
 
-    // 2. 在首页已经完全遮罩后，再于后台静默调用酒馆原生 closeCurrentChat() 退回欢迎状态，自动销毁角色沙箱脚本
-    if (!skipCloseChat) {
-        await exitToNativeWelcome({ alreadyCaptured: true });
-        renderTopbar();
+        // 2. 在首页已经完全遮罩后，再于后台静默调用酒馆原生 closeCurrentChat() 退回欢迎状态，自动销毁角色沙箱脚本
+        if (shouldCloseChat) {
+            await exitToNativeWelcome({ alreadyCaptured: true });
+            renderTopbar();
+        }
+    } finally {
+        if (shouldCloseChat && !exitWelcomePromise) {
+            document.body.classList.remove('st-shelf-exiting');
+        }
     }
 }
 
@@ -4776,7 +4815,7 @@ export function destroyShelf() {
     state.els?.shelf.remove();
     state.els = null;
     state.mounted = false;
-    document.body.classList.remove('st-shelf-open');
+    document.body.classList.remove('st-shelf-open', 'st-shelf-exiting');
     syncPopupSkinState();
     setChatHidden(false);
     setChromeMode('read');
