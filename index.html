@@ -13,7 +13,7 @@
     <meta property="og:url" content="https://sjuasie.github.io/better-tavern-ui/">
     <meta property="og:site_name" content="BetterTavern UI">
     <meta property="og:title" content="更好的酒馆UI · BetterTavern UI">
-    <meta property="og:description" content="🤖 Bot 自动检测点赞 · 请先为本帖点个赞，点赞后下方解锁安装权限。">
+    <meta property="og:description" content="🤖 Bot 自动检测点赞 · 请先为本帖点个赞，点赞后解锁权限，点击下方按钮获取链接。">
     <meta property="og:image" content="https://cloudflare-imgbed-eup.pages.dev/file/ad/ad_1.webp">
     <meta name="twitter:card" content="summary_large_image">
 
@@ -44,7 +44,7 @@
           },
           {
             "type": 10,
-            "content": "🤖 **Bot 自动检测点赞**\n-# 请先为本帖点个赞，点赞后下方解锁安装权限。"
+            "content": "🤖 **Bot 自动检测点赞**\n-# 请先为本帖点个赞，点赞后解锁权限，点击下方按钮获取链接。"
           },
           {
             "type": 1,
@@ -60,6 +60,12 @@
                 "style": 5,
                 "label": "更新日志",
                 "url": "https://github.com/sjuasie/better-tavern-ui/blob/master/CHANGELOG.md"
+              },
+              {
+                "type": 2,
+                "style": 5,
+                "label": "作品合集",
+                "url": "https://odysseia-forum-webpage.pages.dev/u/1435912812844027964"
               }
             ]
           }
@@ -464,7 +470,7 @@
             margin: 22px 0;
         }
 
-        .tabs-row {
+        .steps-head {
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -473,37 +479,16 @@
             margin-bottom: 18px;
         }
 
-        .tabs {
+        .compat-badge {
             display: inline-flex;
-            gap: 4px;
-            padding: 4px;
-            border-radius: 11px;
+            align-items: center;
+            padding: 3px 10px;
+            border-radius: 999px;
             background: var(--surface-soft);
             border: 1px solid var(--line);
-        }
-
-        .tabs button {
-            border: 0;
-            background: transparent;
             color: var(--ink-soft);
-            font: inherit;
-            font-size: 13px;
+            font-size: 12px;
             font-weight: 500;
-            padding: 6px 14px;
-            border-radius: 8px;
-            cursor: pointer;
-            transition: background-color 0.16s, color 0.16s, box-shadow 0.16s;
-        }
-
-        .tabs button:hover:not([aria-selected="true"]) {
-            color: var(--ink);
-        }
-
-        .tabs button[aria-selected="true"] {
-            background: var(--surface);
-            color: var(--ink);
-            font-weight: 600;
-            box-shadow: var(--shadow-pill);
         }
 
         ol.steps {
@@ -668,22 +653,6 @@
                 width: 100%;
                 height: 40px;
             }
-
-            .tabs-row {
-                flex-direction: column;
-                align-items: flex-start;
-                gap: 10px;
-            }
-
-            .tabs {
-                width: 100%;
-                display: grid;
-                grid-template-columns: 1fr 1fr;
-            }
-
-            .tabs button {
-                padding: 8px 10px;
-            }
         }
     </style>
 </head>
@@ -760,24 +729,15 @@
 
                 <div class="divider"></div>
 
-                <div class="tabs-row">
+                <div class="steps-head">
                     <span class="section-label">安装步骤</span>
-                    <div class="tabs" role="tablist" aria-label="选择酒馆客户端">
-                        <button type="button" role="tab" aria-selected="true" data-tab="st">SillyTavern</button>
-                        <button type="button" role="tab" aria-selected="false" data-tab="tt">TauriTavern</button>
-                    </div>
+                    <span class="compat-badge">SillyTavern / TauriTavern 通用</span>
                 </div>
 
-                <ol class="steps" data-panel="st">
-                    <li>打开酒馆，进入顶部栏的 <strong>扩展（Extensions）</strong> 面板（手机端在顶栏菜单中）。</li>
+                <ol class="steps">
+                    <li>打开 SillyTavern 或 TauriTavern，进入顶部栏的 <strong>扩展（Extensions）</strong> 面板（手机端在顶栏菜单中）。</li>
                     <li>点击 <strong>安装扩展</strong>，粘贴上方仓库地址并确认。</li>
                     <li>等待安装完成后刷新页面即可生效。</li>
-                </ol>
-
-                <ol class="steps" data-panel="tt" hidden>
-                    <li>打开 TauriTavern 的 <strong>扩展</strong> 页面。</li>
-                    <li>在 <strong>安装扩展</strong> 中粘贴上方仓库地址并确认。</li>
-                    <li>返回主界面刷新页面即可生效。</li>
                 </ol>
 
                 <div class="note">
@@ -791,6 +751,8 @@
                 <a href="https://github.com/sjuasie/better-tavern-ui" target="_blank" rel="noopener">GitHub 仓库</a>
                 <a href="https://github.com/sjuasie/better-tavern-ui/blob/master/CHANGELOG.md" target="_blank"
                     rel="noopener">更新日志</a>
+                <a href="https://odysseia-forum-webpage.pages.dev/u/1435912812844027964" target="_blank"
+                    rel="noopener">作品合集</a>
                 <a href="https://github.com/sjuasie/better-tavern-ui/issues" target="_blank" rel="noopener">问题反馈</a>
             </nav>
             <span>AGPL-3.0 · BetterTavern UI</span>
@@ -838,18 +800,6 @@
                 root.setAttribute('data-theme', next);
                 try { localStorage.setItem('btui-page-theme', next); } catch (e) {}
                 syncThemeIcon();
-            });
-
-            document.querySelectorAll('.tabs button').forEach(function (btn) {
-                btn.addEventListener('click', function () {
-                    var tab = btn.dataset.tab;
-                    document.querySelectorAll('.tabs button').forEach(function (b) {
-                        b.setAttribute('aria-selected', String(b === btn));
-                    });
-                    document.querySelectorAll('[data-panel]').forEach(function (p) {
-                        p.hidden = p.dataset.panel !== tab;
-                    });
-                });
             });
 
             function showToast(text) {
