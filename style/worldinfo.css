@@ -3959,3 +3959,23 @@ body.st-modern #st-wi-apply-order-modal .st-wiao-prev-ellipsis {
         display: none;
     }
 }
+
+/* 世界书删除确认弹窗的绑定提示（弹窗卡片与布局复用批量删卡弹窗样式） */
+body.st-modern #st-wi-del-modal .st-wi-del-warn {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 8px 10px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
+    color: var(--sh-fg2);
+    font-size: var(--st-fs-sm);
+    line-height: 1.55;
+}
+
+body.st-modern #st-wi-del-modal .st-wi-del-warn i {
+    margin-top: 2px;
+    color: var(--sh-warn);
+    flex: 0 0 auto;
+}

@@ -113,11 +113,11 @@ body.st-modern {
 }
 
 /* 跟随酒馆主题模式时，让原生表单控件（复选框/滚动条等）自动同步明暗配色方案 */
-body.st-modern[data-st-theme-tone='dark'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
+body.st-modern[data-st-theme-tone='dark'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
     color-scheme: dark;
 }
 
-body.st-modern[data-st-theme-tone='light'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
+body.st-modern[data-st-theme-tone='light'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
     color-scheme: light;
     --sh-warn: #b8640b;
 }
@@ -248,6 +248,7 @@ body.st-modern #st-detail,
 body.st-modern #st-tag-manager,
 body.st-modern #st-batch-tag-modal,
 body.st-modern #st-batch-del-modal,
+body.st-modern #st-wi-del-modal,
 body.st-modern #st-wi-group-modal,
 body.st-modern #st-import-modal,
 body.st-modern #st-update-modal {
@@ -272,6 +273,8 @@ body.st-modern #st-batch-tag-modal button,
 body.st-modern #st-batch-tag-modal input,
 body.st-modern #st-batch-del-modal button,
 body.st-modern #st-batch-del-modal input,
+body.st-modern #st-wi-del-modal button,
+body.st-modern #st-wi-del-modal input,
 body.st-modern #st-wi-group-modal button,
 body.st-modern #st-wi-group-modal input,
 body.st-modern #st-import-modal button,
@@ -285,8 +288,8 @@ body.st-modern #st-update-modal button {
 }
 
 /* 屏蔽社区主题（如简约灰）对裸 i（斜体）与 strong 的全局着色，避免把插件外壳里的 FontAwesome <i> 图标全部染成灰色 */
-body.st-modern :where(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) i,
-body.st-modern :where(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) strong {
+body.st-modern :where(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) i,
+body.st-modern :where(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) strong {
     color: inherit;
 }
 
@@ -297,6 +300,7 @@ body.st-modern #st-workspace input[type='checkbox'],
 body.st-modern #st-detail input[type='checkbox'],
 body.st-modern #st-tag-manager input[type='checkbox'],
 body.st-modern #st-batch-del-modal input[type='checkbox'],
+body.st-modern #st-wi-del-modal input[type='checkbox'],
 body.st-modern #st-import-modal input[type='checkbox'],
 body.st-modern.st-skin-popup :is(dialog.popup, .popup) input[type='checkbox'] {
     appearance: auto !important;
@@ -319,6 +323,7 @@ body.st-modern #st-workspace input[type='checkbox']:focus-visible,
 body.st-modern #st-detail input[type='checkbox']:focus-visible,
 body.st-modern #st-tag-manager input[type='checkbox']:focus-visible,
 body.st-modern #st-batch-del-modal input[type='checkbox']:focus-visible,
+body.st-modern #st-wi-del-modal input[type='checkbox']:focus-visible,
 body.st-modern #st-import-modal input[type='checkbox']:focus-visible {
     outline: 2px solid var(--sh-ring) !important;
     outline-offset: 2px;
@@ -334,6 +339,8 @@ body.st-modern #st-tag-manager input[type='checkbox']::before,
 body.st-modern #st-tag-manager input[type='checkbox']::after,
 body.st-modern #st-batch-del-modal input[type='checkbox']::before,
 body.st-modern #st-batch-del-modal input[type='checkbox']::after,
+body.st-modern #st-wi-del-modal input[type='checkbox']::before,
+body.st-modern #st-wi-del-modal input[type='checkbox']::after,
 body.st-modern #st-import-modal input[type='checkbox']::before,
 body.st-modern #st-import-modal input[type='checkbox']::after,
 body.st-modern.st-skin-popup :is(dialog.popup, .popup) input[type='checkbox']::before,

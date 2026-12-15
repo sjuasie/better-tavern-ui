@@ -70,6 +70,7 @@ const OWN_OVERLAY_IDS = new Set([
     'st-wi-group-modal',
     'st-wi-transfer-modal',
     'st-wi-apply-order-modal',
+    'st-wi-del-modal',
 ]);
 
 const NATIVE_CORE_IDS = new Set([
@@ -2292,7 +2293,7 @@ function isDoubleTapEligibleTarget(target) {
     if (!target.closest('#sheld')) return false;
     if (
         target.closest(
-            '#form_sheld, #st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
+            '#form_sheld, #st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
         )
     ) {
         return false;

@@ -813,7 +813,8 @@ body.st-modern[data-sh-skin='glass'] :is(
     #st-batch-del-modal .st-bd-card,
     #st-wi-group-modal .st-wigm-card,
     #st-wi-transfer-modal .st-wigm-card,
-    #st-wi-apply-order-modal .st-wigm-card
+    #st-wi-apply-order-modal .st-wigm-card,
+    #st-wi-del-modal .st-bd-card
 ) {
     border-radius: 20px;
     border: 1px solid var(--gl-border-outer);
@@ -930,7 +931,8 @@ body.st-modern.no-blur[data-sh-skin='glass'] :is(
     #st-batch-del-modal .st-bd-card,
     #st-wi-group-modal .st-wigm-card,
     #st-wi-transfer-modal .st-wigm-card,
-    #st-wi-apply-order-modal .st-wigm-card
+    #st-wi-apply-order-modal .st-wigm-card,
+    #st-wi-del-modal .st-bd-card
 ),
 body.st-modern.no-blur.st-skin-popup[data-popup-skin='glass'] :is(dialog.popup, .popup, .select2-dropdown) {
     backdrop-filter: none !important;

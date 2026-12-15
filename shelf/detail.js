@@ -11,6 +11,7 @@
  */
 
 import { esc, coverUrl, getCtx, isFav, relTime, getCharacterTags, getEmbeddedCharacterTags, syncModalOpenClass, deleteCharactersSilently } from './util.js';
+import { deleteWorldBooksSilently } from '../ui/worldinfo.js';
 import {
     getCharStats,
     formatWordCount,
@@ -988,24 +989,27 @@ async function executeDeleteCharacter() {
             throw new Error(failed[0]?.error || '删除失败，请稍后重试');
         }
 
+        let deletedWorldCount = 0;
+        let failedWorldCount = 0;
         if (worldsToDelete.length > 0) {
-            const wi = await getWiMod();
-            for (const w of worldsToDelete) {
-                try {
-                    if (typeof wi.deleteWorldInfo === 'function') {
-                        await wi.deleteWorldInfo(w);
+            const result = await deleteWorldBooksSilently(worldsToDelete, {
+                onProgress: (i, total) => {
+                    if (confirmBtn) {
+                        confirmBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 正在清理世界书 ${i + 1} / ${total}…`;
                     }
-                } catch (err) {
-                    console.warn('[BetterTavern UI] 删除绑定世界书失败:', w, err);
-                }
-            }
-            await wi.updateWorldInfoList?.();
+                },
+            });
+            deletedWorldCount = result.deleted.length;
+            failedWorldCount = result.failed.length;
+            if (result.failed.length > 0) console.warn('[BetterTavern UI] 删除绑定世界书部分失败:', result.failed);
+            if (result.syncError) console.warn('[BetterTavern UI] 删除绑定世界书后同步失败:', result.syncError);
         }
 
         const extra = [];
         extra.push(deleteChats ? '已清理聊天记录' : '已保留聊天记录');
-        if (worldsToDelete.length > 0) extra.push(`已删除 ${worldsToDelete.length} 本绑定世界书`);
-        toast('success', `已删除角色「${ch.name}」（${extra.join('，')}）`);
+        if (deletedWorldCount > 0) extra.push(`已删除 ${deletedWorldCount} 本绑定世界书`);
+        if (failedWorldCount > 0) extra.push(`${failedWorldCount} 本绑定世界书删除失败`);
+        toast(failedWorldCount > 0 ? 'warning' : 'success', `已删除角色「${ch.name}」（${extra.join('，')}）`);
         deleteBusy = false;
         deleteConfirmOpen = false;
         close();

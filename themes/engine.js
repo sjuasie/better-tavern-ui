@@ -20,7 +20,7 @@ const PLUGIN_ROOT_URL = new URL('../', import.meta.url);
 const VARS_STYLE_ID = 'st-modern-skin-vars';
 
 const SHELL_CONTAINERS =
-    ':is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-import-modal, #st-update-modal, #st-drop-veil)';
+    ':is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, #st-import-modal, #st-update-modal, #st-drop-veil)';
 
 const POPUP_CONTAINERS =
     ':is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal)';

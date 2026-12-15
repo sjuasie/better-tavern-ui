@@ -34,6 +34,7 @@ const OWN_IDS = new Set([
     'st-wi-group-modal',
     'st-wi-transfer-modal',
     'st-wi-apply-order-modal',
+    'st-wi-del-modal',
 ]);
 
 const NATIVE_ST_IDS = new Set([

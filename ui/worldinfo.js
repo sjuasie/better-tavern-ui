@@ -15,7 +15,7 @@
  *     随酒馆原生 settings.json 落盘，自动兼容 ST 服务端多端共享与 TauriTavern 双端 data/ 同步。
  */
 
-import { esc, getCtx, coverUrl, zhCollator } from '../shelf/util.js';
+import { esc, getCtx, coverUrl, zhCollator, isTauriTavern } from '../shelf/util.js';
 import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
 import {
     WI_GROUP_COLORS,
@@ -39,6 +39,7 @@ import {
 const GROUP_MODAL_ID = 'st-wi-group-modal';
 const TRANSFER_MODAL_ID = 'st-wi-transfer-modal';
 const APPLY_ORDER_MODAL_ID = 'st-wi-apply-order-modal';
+const DELETE_MODAL_ID = 'st-wi-del-modal';
 const MAX_BACKFILL_COMMENT_LEN = 100;
 const LONG_PRESS_MS = 420;
 const LONG_PRESS_MOVE_TOL = 8;
@@ -175,6 +176,12 @@ const state = {
     applyOrderStart: 100,
     applyOrderStep: 1,
     applyOrderAsc: false,
+
+    // 世界书删除确认与进度弹窗（复用批量删卡弹窗的布局与进度文案）
+    delModalEl: null,
+    delModalOpen: false,
+    delModalBusy: false,
+    delModalBooks: [],
 
     // 第二层状态
     selectedBook: '',
@@ -1179,6 +1186,7 @@ async function returnToHub() {
     cancelTokenCalibration();
     closeTransferModal();
     closeApplyOrderModal();
+    closeDeleteModal();
     cancelActiveEntryDrag();
     if (state.saveTimer) await flushSave();
     exitEntrySelectMode(false);
@@ -1193,6 +1201,7 @@ async function openBookEditor(name) {
     cancelTokenCalibration();
     closeTransferModal();
     closeApplyOrderModal();
+    closeDeleteModal();
     cancelActiveEntryDrag();
     if (state.saveTimer) await flushSave();
 
@@ -1368,49 +1377,277 @@ async function exportBooks(bookNames) {
     }
 }
 
-async function deleteBooksWithConfirm(bookNames) {
+/* ------------------------------------------------------------------ */
+/* 世界书删除确认与进度弹窗（#st-wi-del-modal）                          */
+/* ------------------------------------------------------------------ */
+
+function deleteBooksWithConfirm(bookNames) {
     const list = [...new Set((bookNames ?? []).filter(b => state.books.includes(b)))];
     if (list.length === 0) return;
+    if (state.delModalBusy) return;
+    if (!state.delModalEl) buildDeleteModalDom();
+    state.delModalBooks = list;
+    state.delModalOpen = true;
+    state.delModalEl.classList.add('is-open');
+    state.delModalEl.setAttribute('aria-hidden', 'false');
+    renderDeleteModal();
+}
 
+function renderDeleteModal() {
+    const root = state.delModalEl;
+    if (!root || !state.delModalOpen) return;
+
+    const list = state.delModalBooks;
     const boundMap = getBoundCharsMap();
     const boundList = list.filter(b => (boundMap.get(b)?.length ?? 0) > 0);
-    const preview = list.slice(0, 6).join('、') + (list.length > 6 ? ` 等 ${list.length} 本` : '');
-    let msg =
-        list.length === 1
-            ? `确定永久删除世界书「${list[0]}」吗？此操作不可撤销。`
-            : `确定永久批量删除选中的 ${list.length} 本世界书（${preview}）吗？此操作不可撤销。`;
-    if (boundList.length > 0) {
-        msg += `\n\n注意：其中 ${boundList.length} 本已绑定到角色卡（${boundList.slice(0, 3).join('、')}${boundList.length > 3 ? ' 等' : ''}）。`;
-    }
+    const previewNames = list.slice(0, 8);
+    const moreCount = Math.max(0, list.length - previewNames.length);
+    const heading =
+        list.length === 1 ? `删除世界书「${esc(list[0])}」？` : `确认删除 ${list.length} 本世界书？`;
+    const boundPreview = boundList.slice(0, 3).join('、');
 
-    if (!(await askConfirm(msg, `确认删除 (${list.length})`))) return;
+    root.innerHTML = `
+        <div class="st-bd-card" role="alertdialog" aria-modal="true" aria-label="确认删除世界书">
+            <div class="st-del-head">
+                <span class="st-del-ico"><i class="fa-solid fa-triangle-exclamation"></i></span>
+                <div class="st-del-head-txt">
+                    <h4>${heading}</h4>
+                    <p>此操作不可撤销。</p>
+                </div>
+            </div>
 
-    let okCount = 0;
-    const deleted = [];
-    try {
-        const mod = await getWiMod();
-        for (const name of list) {
-            try {
-                await mod.deleteWorldInfo(name);
-                okCount += 1;
-                deleted.push(name);
-                state.selectedBooks.delete(name);
-            } catch (err) {
-                log('删除世界书失败:', name, err);
+            <div class="st-bd-preview">
+                ${previewNames.map(n => `<span class="st-bd-pill">${esc(n)}</span>`).join('')}
+                ${moreCount > 0 ? `<span class="st-bd-pill is-more">+ 其余 ${moreCount} 本</span>` : ''}
+            </div>
+
+            ${
+                boundList.length > 0
+                    ? `<div class="st-wi-del-warn"><i class="fa-solid fa-circle-exclamation"></i><span>其中 ${boundList.length} 本已绑定到角色卡（${esc(boundPreview)}${boundList.length > 3 ? ' 等' : ''}）。</span></div>`
+                    : ''
             }
+
+            <div class="st-del-acts">
+                <span class="st-bd-progress" role="status" aria-live="polite"></span>
+                <button type="button" class="st-btn st-btn-ghost" data-wid="cancel">取消</button>
+                <button type="button" class="st-btn st-btn-danger" data-wid="confirm">
+                    <i class="fa-solid fa-trash-can"></i> 确认删除 ${list.length} 本
+                </button>
+            </div>
+        </div>`;
+}
+
+function closeDeleteModal() {
+    if (!state.delModalEl || state.delModalBusy) return;
+    state.delModalOpen = false;
+    state.delModalBooks = [];
+    state.delModalEl.classList.remove('is-open');
+    state.delModalEl.setAttribute('aria-hidden', 'true');
+}
+
+function buildDeleteModalDom() {
+    document.getElementById(DELETE_MODAL_ID)?.remove();
+    const root = document.createElement('div');
+    root.id = DELETE_MODAL_ID;
+    root.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(root);
+    state.delModalEl = root;
+
+    root.addEventListener('click', event => {
+        if (event.target === root) return closeDeleteModal();
+        const act = event.target.closest('[data-wid]')?.dataset.wid;
+        if (act === 'cancel') return closeDeleteModal();
+        if (act === 'confirm') return void executeDeleteBooks();
+    });
+}
+
+let ttWorldInfoPersistencePromise = null;
+
+function getTtWorldInfoPersistence() {
+    if (!isTauriTavern()) return Promise.resolve(null);
+    if (!ttWorldInfoPersistencePromise) {
+        ttWorldInfoPersistencePromise = import('/scripts/world-info-persistence.js').catch(() => null);
+    }
+    return ttWorldInfoPersistencePromise;
+}
+
+async function deleteWorldBookDocument(name, mod) {
+    // TauriTavern 有世界书写队列和内存文档态，优先走它的删除入口；ST 走同一 HTTP 接口。
+    const ttPersistence = await getTtWorldInfoPersistence();
+    if (typeof ttPersistence?.deleteWorldInfoDocument === 'function') {
+        const ok = await ttPersistence.deleteWorldInfoDocument(name);
+        if (ok) mod.worldInfoCache?.delete?.(name);
+        return ok === true;
+    }
+
+    const ctx = getCtx();
+    const headers =
+        typeof ctx?.getRequestHeaders === 'function'
+            ? ctx.getRequestHeaders()
+            : { 'Content-Type': 'application/json' };
+    const response = await fetch('/api/worldinfo/delete', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name }),
+    });
+    if (!response.ok) return false;
+
+    mod.worldInfoCache?.delete?.(name);
+    return true;
+}
+
+async function syncAfterWorldBooksDeleted(mod, deleted) {
+    const deletedSet = new Set(deleted);
+
+    // 全局启用列表一次性剔除已删书名，避免逐本保存设置。
+    const activeBefore = Array.isArray(mod.selected_world_info) ? [...mod.selected_world_info] : [];
+    const activeAfter = activeBefore.filter(name => !deletedSet.has(name));
+    if (activeAfter.length !== activeBefore.length && typeof mod.updateWorldInfoSettings === 'function') {
+        mod.updateWorldInfoSettings({}, activeAfter);
+    }
+
+    // 一次刷新原生书单与插件书库，取代每删一本就 updateWorldInfoList 的做法。
+    await mod.updateWorldInfoList?.();
+    await syncBookList();
+
+    const $ = globalThis.jQuery;
+    if (typeof $ === 'function') {
+        try {
+            $('#world_editor_select').trigger('change');
+        } catch (err) {
+            log('刷新世界书编辑器选择失败:', err);
         }
-        await mod.updateWorldInfoList?.();
-        await syncBookList();
-        if (deleted.length > 0) pruneDeletedBooksFromGroups(deleted);
+
+        try {
+            if (deletedSet.has(String($('#character_world').val() ?? ''))) {
+                $('#character_world').val('').trigger('change');
+                mod.setWorldInfoButtonClass?.(undefined, false);
+                const scriptMod = await import('/script.js');
+                if (scriptMod.menu_type !== 'create') scriptMod.saveCharacterDebounced?.();
+            }
+        } catch (err) {
+            log('清理已删世界书的角色绑定失败:', err);
+        }
+    }
+
+    try {
+        const ctx = getCtx();
+        const powerUser = ctx?.powerUserSettings;
+        if (powerUser) {
+            let settingsDirty = false;
+            if (deletedSet.has(String(powerUser.persona_description_lorebook ?? ''))) {
+                powerUser.persona_description_lorebook = '';
+                settingsDirty = true;
+                if (typeof $ === 'function') $('#persona_lore_button').toggleClass('world_set', false);
+            }
+            const descriptions = powerUser.persona_descriptions;
+            if (descriptions && typeof descriptions === 'object') {
+                for (const desc of Object.values(descriptions)) {
+                    if (desc && deletedSet.has(String(desc.lorebook ?? ''))) {
+                        desc.lorebook = '';
+                        settingsDirty = true;
+                    }
+                }
+            }
+            if (settingsDirty) ctx.saveSettingsDebounced?.();
+        }
     } catch (err) {
+        log('清理已删世界书的 Persona 绑定失败:', err);
+    }
+
+    pruneDeletedBooksFromGroups(deleted);
+}
+
+/**
+ * 批量删除世界书，并在整批结束后只同步一次世界书状态。
+ * 世界书工作室、角色卡批量删除、角色卡详情单卡删除共用。
+ */
+export async function deleteWorldBooksSilently(bookNames, { onProgress } = {}) {
+    const list = [...new Set((bookNames ?? []).filter(Boolean))];
+    if (list.length === 0) return { deleted: [], failed: [], syncError: null };
+
+    const mod = await getWiMod();
+    const deleted = [];
+    const failed = [];
+    for (let i = 0; i < list.length; i++) {
+        const name = list[i];
+        onProgress?.(i, list.length, name);
+        try {
+            const ok = await deleteWorldBookDocument(name, mod);
+            if (ok) {
+                deleted.push(name);
+            } else {
+                failed.push(name);
+                log('删除世界书失败:', name);
+            }
+        } catch (err) {
+            failed.push(name);
+            log('删除世界书失败:', name, err);
+        }
+    }
+
+    let syncError = null;
+    if (deleted.length > 0) {
+        try {
+            await syncAfterWorldBooksDeleted(mod, deleted);
+        } catch (err) {
+            syncError = err;
+            log('批量删除世界书后同步失败:', err);
+        }
+    }
+    return { deleted, failed, syncError };
+}
+
+async function executeDeleteBooks() {
+    const root = state.delModalEl;
+    if (!root || state.delModalBusy) return;
+
+    const list = [...state.delModalBooks];
+    if (list.length === 0) return closeDeleteModal();
+
+    state.delModalBusy = true;
+    const confirmBtn = root.querySelector('[data-wid="confirm"]');
+    const cancelBtn = root.querySelector('[data-wid="cancel"]');
+    const progressEl = root.querySelector('.st-bd-progress');
+    if (confirmBtn) confirmBtn.disabled = true;
+    if (cancelBtn) cancelBtn.disabled = true;
+
+    const deleted = [];
+    const failed = [];
+    let fatalError = '';
+
+    try {
+        const result = await deleteWorldBooksSilently(list, {
+            onProgress: (i, total) => {
+                if (progressEl) progressEl.textContent = `正在删除世界书 ${i + 1} / ${total}…`;
+            },
+        });
+        deleted.push(...result.deleted);
+        failed.push(...result.failed);
+        for (const name of result.deleted) state.selectedBooks.delete(name);
+        if (result.syncError) fatalError = result.syncError.message || String(result.syncError);
+    } catch (err) {
+        fatalError = err?.message || String(err);
         log('批量删除世界书异常:', err);
+    } finally {
+        state.delModalBusy = false;
+        closeDeleteModal();
     }
 
-    if (okCount > 0) {
-        toast('success', okCount === 1 ? `已删除世界书「${deleted[0]}」` : `已批量删除 ${okCount} 本世界书`);
+    if (fatalError) {
+        toast('error', `批量删除世界书失败：${fatalError}`);
+    } else if (deleted.length > 0 || failed.length > 0) {
+        const summary = [];
+        if (deleted.length > 0) {
+            summary.push(
+                deleted.length === 1 ? `已删除世界书「${deleted[0]}」` : `已批量删除 ${deleted.length} 本世界书`,
+            );
+        }
+        if (failed.length > 0) summary.push(`${failed.length} 本删除失败`);
+        toast(failed.length > 0 ? 'warning' : 'success', summary.join(' · '));
     }
 
-    if (state.layer === 'editor' && deleted.includes(state.selectedBook)) {
+    if (deleted.length > 0 && state.layer === 'editor' && deleted.includes(state.selectedBook)) {
         state.selectedBook = '';
         state.bookData = null;
         await returnToHub();
@@ -1418,7 +1655,7 @@ async function deleteBooksWithConfirm(bookNames) {
     }
 
     if (state.selectedBooks.size === 0) state.bookSelectMode = false;
-    renderAll();
+    if (deleted.length > 0 || failed.length > 0) renderAll();
 }
 
 async function promptCreateGroup({ attachBooks = [] } = {}) {
@@ -5649,6 +5886,11 @@ export async function mountWorldInfoView(
             cancelActiveEntryDrag();
             return;
         }
+        if (state.delModalOpen) {
+            event.stopPropagation();
+            if (!state.delModalBusy) closeDeleteModal();
+            return;
+        }
         if (state.applyOrderModalOpen) {
             event.stopPropagation();
             closeApplyOrderModal();
@@ -5751,6 +5993,10 @@ export async function mountWorldInfoView(
 
 export function handleWorldInfoBack() {
     if (!state.els) return false;
+    if (state.delModalOpen) {
+        if (!state.delModalBusy) closeDeleteModal();
+        return true;
+    }
     if (state.applyOrderModalOpen) {
         closeApplyOrderModal();
         return true;
@@ -5831,6 +6077,12 @@ export function unmountWorldInfoView() {
     closeGroupAssignModal();
     state.groupModalEl?.remove();
     state.groupModalEl = null;
+    closeDeleteModal();
+    state.delModalEl?.remove();
+    state.delModalEl = null;
+    state.delModalOpen = false;
+    state.delModalBusy = false;
+    state.delModalBooks = [];
     clearAllWiDrags();
     state.bookSelectMode = false;
     state.selectedBooks.clear();

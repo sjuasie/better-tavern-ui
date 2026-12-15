@@ -3182,9 +3182,10 @@ body.st-modern #st-shelf .st-drop-trash.is-drop-over {
     transform: scale(1.02);
 }
 
-/* 批量打标签弹窗 (#st-batch-tag-modal) & 批量删除弹窗 (#st-batch-del-modal) */
+/* 批量打标签弹窗 (#st-batch-tag-modal) & 批量删除弹窗 (#st-batch-del-modal / #st-wi-del-modal) */
 body.st-modern #st-batch-tag-modal,
-body.st-modern #st-batch-del-modal {
+body.st-modern #st-batch-del-modal,
+body.st-modern #st-wi-del-modal {
     position: fixed;
     inset: 0;
     z-index: 3055;
@@ -3199,12 +3200,14 @@ body.st-modern #st-batch-del-modal {
 }
 
 body.st-modern #st-batch-tag-modal.is-open,
-body.st-modern #st-batch-del-modal.is-open {
+body.st-modern #st-batch-del-modal.is-open,
+body.st-modern #st-wi-del-modal.is-open {
     display: grid;
 }
 
 body.st-modern #st-batch-tag-modal .st-bt-card,
-body.st-modern #st-batch-del-modal .st-bd-card {
+body.st-modern #st-batch-del-modal .st-bd-card,
+body.st-modern #st-wi-del-modal .st-bd-card {
     width: min(520px, 100%);
     max-height: min(84vh, 660px);
     display: flex;
@@ -3390,19 +3393,22 @@ body.st-modern #st-batch-tag-modal .st-bt-foot-ops {
 }
 
 /* 批量删除弹窗内部排版 */
-body.st-modern #st-batch-del-modal .st-bd-card {
+body.st-modern #st-batch-del-modal .st-bd-card,
+body.st-modern #st-wi-del-modal .st-bd-card {
     padding: 18px 20px;
     gap: 14px;
     overflow-y: auto;
 }
 
-body.st-modern #st-batch-del-modal .st-del-head {
+body.st-modern #st-batch-del-modal .st-del-head,
+body.st-modern #st-wi-del-modal .st-del-head {
     display: flex;
     align-items: flex-start;
     gap: 12px;
 }
 
-body.st-modern #st-batch-del-modal .st-del-ico {
+body.st-modern #st-batch-del-modal .st-del-ico,
+body.st-modern #st-wi-del-modal .st-del-ico {
     width: 36px;
     height: 36px;
     border-radius: 10px;
@@ -3414,26 +3420,30 @@ body.st-modern #st-batch-del-modal .st-del-ico {
     flex: 0 0 auto;
 }
 
-body.st-modern #st-batch-del-modal .st-del-head-txt h4 {
+body.st-modern #st-batch-del-modal .st-del-head-txt h4,
+body.st-modern #st-wi-del-modal .st-del-head-txt h4 {
     margin: 0 0 4px;
     font-size: var(--st-fs-lg);
     font-weight: 600;
 }
 
-body.st-modern #st-batch-del-modal .st-del-head-txt p {
+body.st-modern #st-batch-del-modal .st-del-head-txt p,
+body.st-modern #st-wi-del-modal .st-del-head-txt p {
     margin: 0;
     font-size: var(--st-fs-md);
     color: var(--sh-fg2);
     line-height: 1.55;
 }
 
-body.st-modern #st-batch-del-modal .st-bd-preview {
+body.st-modern #st-batch-del-modal .st-bd-preview,
+body.st-modern #st-wi-del-modal .st-bd-preview {
     display: flex;
     flex-wrap: wrap;
     gap: 5px;
 }
 
-body.st-modern #st-batch-del-modal .st-bd-pill {
+body.st-modern #st-batch-del-modal .st-bd-pill,
+body.st-modern #st-wi-del-modal .st-bd-pill {
     padding: 2px 8px;
     border-radius: 999px;
     background: var(--sh-bg-side);
@@ -3442,7 +3452,8 @@ body.st-modern #st-batch-del-modal .st-bd-pill {
     color: var(--sh-fg);
 }
 
-body.st-modern #st-batch-del-modal .st-bd-pill.is-more {
+body.st-modern #st-batch-del-modal .st-bd-pill.is-more,
+body.st-modern #st-wi-del-modal .st-bd-pill.is-more {
     color: var(--sh-fg3);
 }
 
@@ -3537,14 +3548,16 @@ body.st-modern #st-batch-del-modal .st-del-note {
     color: var(--sh-fg3);
 }
 
-body.st-modern #st-batch-del-modal .st-del-acts {
+body.st-modern #st-batch-del-modal .st-del-acts,
+body.st-modern #st-wi-del-modal .st-del-acts {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 8px;
 }
 
-body.st-modern #st-batch-del-modal .st-bd-progress {
+body.st-modern #st-batch-del-modal .st-bd-progress,
+body.st-modern #st-wi-del-modal .st-bd-progress {
     margin-right: auto;
     font-size: var(--st-fs-sm);
     color: var(--sh-fg2);
@@ -3654,7 +3667,8 @@ body.st-modern #st-batch-del-modal .st-bd-progress {
 
     body.st-modern #st-tag-manager,
     body.st-modern #st-batch-tag-modal,
-    body.st-modern #st-batch-del-modal {
+    body.st-modern #st-batch-del-modal,
+    body.st-modern #st-wi-del-modal {
         padding: 10px;
     }
 
@@ -3665,7 +3679,8 @@ body.st-modern #st-batch-del-modal .st-bd-progress {
     body.st-modern #st-batch-tag-modal .st-tm-head,
     body.st-modern #st-batch-tag-modal .st-tm-toolbar,
     body.st-modern #st-batch-tag-modal .st-tm-foot,
-    body.st-modern #st-batch-del-modal .st-bd-card {
+    body.st-modern #st-batch-del-modal .st-bd-card,
+    body.st-modern #st-wi-del-modal .st-bd-card {
         padding-left: 12px;
         padding-right: 12px;
     }

@@ -35,11 +35,11 @@ import {
 } from './stats.js';
 import { applyBenchDiversifyIfEnabled } from './bench-diversify.js';
 import * as detail from './detail.js';
-import { pruneDeletedBooksFromGroups } from './sync-store.js';
 import { setChromeMode, closeActiveWorkspace, dismissStaleThirdPartyOverlays } from '../ui/chrome.js';
 import { openWorkspace, searchWorkspaceEntries } from '../ui/workspace.js';
 import { getUpdateState, onUpdateStateChange, openUpdateModal } from '../ui/updater.js';
 import { getSkinById, getNextSkinId } from '../themes/registry.js';
+import { deleteWorldBooksSilently } from '../ui/worldinfo.js';
 
 const SHELF_ID = 'st-shelf';
 const TAG_MGR_ID = 'st-tag-manager';
@@ -2887,21 +2887,16 @@ async function executeBatchDeleteCharacters() {
 
         if (worldsToDelete.length > 0) {
             try {
-                const wiMod = await import('/scripts/world-info.js');
-                for (let i = 0; i < worldsToDelete.length; i++) {
-                    const w = worldsToDelete[i];
-                    if (progressEl) progressEl.textContent = `正在清理世界书 ${i + 1} / ${worldsToDelete.length}…`;
-                    try {
-                        await wiMod.deleteWorldInfo(w);
-                        deletedWorlds.push(w);
-                    } catch (err) {
-                        log('删除世界书失败:', w, err);
-                    }
-                }
-                await wiMod.updateWorldInfoList?.();
-                if (deletedWorlds.length > 0) pruneDeletedBooksFromGroups(deletedWorlds);
-            } catch {
-                /* 忽略 */
+                const result = await deleteWorldBooksSilently(worldsToDelete, {
+                    onProgress: (i, total) => {
+                        if (progressEl) progressEl.textContent = `正在清理世界书 ${i + 1} / ${total}…`;
+                    },
+                });
+                deletedWorlds.push(...result.deleted);
+                if (result.failed.length > 0) log('删除世界书部分失败:', result.failed);
+                if (result.syncError) log('删除世界书后同步失败:', result.syncError);
+            } catch (err) {
+                log('删除世界书异常:', err);
             }
         }
 
