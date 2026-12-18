@@ -1,9 +1,16 @@
 /**
- * 内置皮肤 · 文库纸（日轻风格-日间，支持「仅书架 / 全部界面」）
- *   燕麦再生纸 #E4DFD5 · 软碳素墨 #2C3036 · 水洗绀蓝 #4A6984 · 落日杏木 #C68263
+ * 内置皮肤 · 文库纸（日间文库纸 / 夜间暮色纸 双配色合一，支持「仅书架 / 全部界面」）
+ *   - 日间文库纸：燕麦再生纸 #E4DFD5 · 软碳素墨 #2C3036 · 水洗绀蓝 #4A6984 · 落日杏木 #C68263
+ *   - 夜间暮色纸：暮色黛蓝灰 #1A1E24 · 石膏白 #C9C5BE · 夜色绀蓝 #7395B3 · 落日杏木 #C68263
  */
 
-import { PAPER_NATIVE_THEME_NAME, buildPaperNativeTheme } from './reader.js';
+import {
+    PAPER_NATIVE_THEME_NAME,
+    DUSK_NATIVE_THEME_NAME,
+    BUNKO_NATIVE_THEME_REV,
+    buildPaperNativeTheme,
+    buildDuskNativeTheme,
+} from './reader.js';
 
 const PAPER_VARS = {
     '--sh-bg-solid': '#e4dfd5',
@@ -76,11 +83,73 @@ const PAPER_NATIVE_OVERRIDES = {
     '--button-hover-bg': '#e2ddd2',
 };
 
+const DUSK_VARS = {
+    '--sh-bg-solid': '#1a1e24',
+    '--sh-bg-rail': '#14181e',
+    '--sh-bg-side': '#191d23',
+    '--sh-bg-main': '#1d2229',
+    '--sh-bg-card': '#262c34',
+    '--sh-bg-card-hover': '#2e3540',
+    '--sh-bg-input': '#15191f',
+
+    '--sh-fg': '#d4d0c8',
+    '--sh-fg2': 'rgba(201, 197, 190, 0.74)',
+    '--sh-fg3': 'rgba(201, 197, 190, 0.5)',
+
+    '--sh-line': 'rgba(201, 197, 190, 0.11)',
+    '--sh-line-strong': 'rgba(201, 197, 190, 0.2)',
+    '--sh-hover': 'rgba(115, 149, 179, 0.11)',
+    '--sh-inset-hi': 'rgba(255, 255, 255, 0.045)',
+
+    '--sh-accent': '#7395b3',
+    '--sh-accent-fg': '#8fb0ce',
+    '--sh-ring': 'rgba(115, 149, 179, 0.3)',
+    '--sh-sel-bg': 'rgba(115, 149, 179, 0.16)',
+    '--sh-sel-line': 'rgba(115, 149, 179, 0.45)',
+    '--sh-sel-fg': '#e2ded6',
+
+    '--sh-primary': '#6387a7',
+    '--sh-primary-fg': '#f6f4ef',
+    '--sh-primary-hover': '#7395b3',
+
+    '--sh-danger': '#d97875',
+    '--sh-danger-bg': 'rgba(217, 120, 117, 0.14)',
+    '--sh-danger-line': 'rgba(217, 120, 117, 0.36)',
+    '--sh-warn': '#c68263',
+
+    '--sh-shadow-xs': '0 1px 2px rgba(0, 0, 0, 0.36)',
+    '--sh-shadow-sm': '0 2px 8px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.04)',
+    '--sh-shadow-md': '0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.05)',
+    '--sh-backdrop': 'rgba(8, 11, 16, 0.62)',
+};
+
+const DUSK_NATIVE_OVERRIDES = {
+    '--SmartThemeEmColor': '#7395b3',
+    '--SmartThemeUnderlineColor': '#c68263',
+    '--SmartThemeQuoteColor': '#7395b3',
+    '--SmartThemeBorderColor': 'rgba(201, 197, 190, 0.18)',
+    '--grey30a': 'rgba(201, 197, 190, 0.1)',
+    '--grey7070a': 'rgba(201, 197, 190, 0.16)',
+    '--white20a': 'rgba(201, 197, 190, 0.08)',
+    '--white30a': 'rgba(201, 197, 190, 0.14)',
+    '--white50a': 'rgba(201, 197, 190, 0.5)',
+    '--white70a': 'rgba(201, 197, 190, 0.74)',
+};
+
+const DEFAULT_OPTIONS = {
+    variant: 'paper', // paper(文库纸) | dusk(暮色纸)
+};
+
+function isDusk(options) {
+    return options?.variant === 'dusk';
+}
+
 export default {
     id: 'paper',
-    label: '文库纸',
+    label: '纸质',
     icon: 'fa-solid fa-book-open',
-    description: '温暖的日间再生纸阅读主题',
+    description: '温暖再生纸与深色暮色双配色，支持同步至聊天页',
+    optionsTitle: '纸质配色',
     preview: {
         bg: '#e4dfd5',
         card: '#f5f2eb',
@@ -91,18 +160,77 @@ export default {
         shell: true,
         reader: true,
     },
-    nativeThemeName: PAPER_NATIVE_THEME_NAME,
-    getBootBg() {
-        return '#ece8e0';
+    shellCss: 'themes/skins/paper/shell.css',
+    defaultOptions: DEFAULT_OPTIONS,
+    normalizeOptions(raw) {
+        return {
+            variant: raw?.variant === 'dusk' ? 'dusk' : 'paper',
+        };
     },
-    resolveTokens() {
+    controls: [
+        {
+            type: 'segment',
+            key: 'variant',
+            label: '纸面配色',
+            desc: '在再生纸与深色暮色纸之间切换',
+            syncNative: true,
+            options: [
+                { value: 'paper', label: '文库纸' },
+                { value: 'dusk', label: '暮色纸' },
+            ],
+        },
+    ],
+    nativeThemeName: PAPER_NATIVE_THEME_NAME,
+    nativeThemeNames: [PAPER_NATIVE_THEME_NAME, DUSK_NATIVE_THEME_NAME],
+    nativeThemeRev: BUNKO_NATIVE_THEME_REV,
+    getLabel(options) {
+        return isDusk(options) ? '暮色纸' : '文库纸';
+    },
+    getIcon(options) {
+        return isDusk(options) ? 'fa-regular fa-moon' : 'fa-solid fa-book-open';
+    },
+    getPreview(options) {
+        if (isDusk(options)) {
+            return {
+                bg: '#1a1e24',
+                card: '#262c34',
+                accent: '#7395b3',
+                style: 'flat',
+            };
+        }
+        return {
+            bg: '#e4dfd5',
+            card: '#f5f2eb',
+            accent: '#4a6984',
+            style: 'flat',
+        };
+    },
+    getNativeThemeName(options) {
+        return isDusk(options) ? DUSK_NATIVE_THEME_NAME : PAPER_NATIVE_THEME_NAME;
+    },
+    matchNativeThemeOptions(themeName) {
+        if (themeName === DUSK_NATIVE_THEME_NAME) return { variant: 'dusk' };
+        if (themeName === PAPER_NATIVE_THEME_NAME) return { variant: 'paper' };
+        return null;
+    },
+    getBootBg(options) {
+        return isDusk(options) ? '#1a1e24' : '#ece8e0';
+    },
+    resolveTokens(options) {
+        if (isDusk(options)) {
+            return {
+                tone: 'dark',
+                vars: DUSK_VARS,
+                nativeOverrides: DUSK_NATIVE_OVERRIDES,
+            };
+        }
         return {
             tone: 'light',
             vars: PAPER_VARS,
             nativeOverrides: PAPER_NATIVE_OVERRIDES,
         };
     },
-    buildNativeTheme() {
-        return buildPaperNativeTheme();
+    buildNativeTheme(options) {
+        return isDusk(options) ? buildDuskNativeTheme() : buildPaperNativeTheme();
     },
 };

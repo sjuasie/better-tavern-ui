@@ -8,7 +8,7 @@
  *   3. 卡面信息清晰分层：封面显示标题 + 真实标签；底部信息条显示最近时间 + 字数/游玩时长 + 可点击世界书直达。
  */
 
-import { getPrefs, onPrefsChange, setPref } from './prefs.js';
+import { getPrefs, onPrefsChange, setPref, SHELF_MOB_TOOLBAR_MODES } from './prefs.js';
 import {
     esc,
     coverUrl,
@@ -20,9 +20,9 @@ import {
     buildTagByIdMap,
     getCharacterTags,
     collectShelfTags,
-    syncPopupSkinState,
     deleteCharactersSilently,
 } from './util.js';
+import { syncPopupSkinState } from '../themes/palette.js';
 import {
     getCharStats,
     formatWordCount,
@@ -38,7 +38,7 @@ import * as detail from './detail.js';
 import { setChromeMode, closeActiveWorkspace, dismissStaleThirdPartyOverlays } from '../ui/chrome.js';
 import { openWorkspace, searchWorkspaceEntries } from '../ui/workspace.js';
 import { getUpdateState, onUpdateStateChange, openUpdateModal } from '../ui/updater.js';
-import { getSkinById, getNextSkinId } from '../themes/registry.js';
+import { getSkinById, getNextSkinId, resolveSkinOptions } from '../themes/registry.js';
 import { deleteWorldBooksSilently } from '../ui/worldinfo.js';
 
 const SHELF_ID = 'st-shelf';
@@ -57,6 +57,11 @@ const COVER_WARMUP_CONCURRENCY = 4;
 const COVER_WARMUP_CACHE_MAX = 600;
 const LONG_PRESS_MS = 420;
 const LONG_PRESS_MOVE_TOL = 8;
+const MOB_BP_PX = 768;
+const MOB_TRAY_FOLD_STORAGE_KEY = 'better-tavern-ui:mob-shelf-folded:v1';
+const MOB_TRAY_SETTLE_DELAY_MS = 150;
+const MOB_TRAY_SNAP_MS = 190;
+const MOB_TRAY_BTN_ANIM_MS = 220;
 const TAG_COLORS = [
     '#4f8cff',
     '#34c38f',
@@ -108,6 +113,8 @@ const state = {
     searchFilterTimer: 0,
     resizeRafId: 0,
     unsubUpdater: null,
+    onWindowResizeHandler: null,
+    onCacheClearedHandler: null,
     draggingCharAvatars: [],
     draggingTagIds: [],
     charSelectMode: false,
@@ -590,15 +597,18 @@ function renderTopbar() {
         els.resumeBtn.hidden = true;
     }
 
-    const { skin: skinId, skinScope } = getPrefs();
+    const { skin: skinId, skinScope, skinOptions } = getPrefs();
     const meta = getSkinById(skinId);
+    const metaOpts = resolveSkinOptions(meta, skinOptions?.[meta?.id]);
+    const skinLabel = typeof meta?.getLabel === 'function' ? meta.getLabel(metaOpts) : meta?.label || '跟随主题';
+    const skinIcon = typeof meta?.getIcon === 'function' ? meta.getIcon(metaOpts) : meta?.icon || 'fa-solid fa-palette';
     const scopeLabel = meta?.capabilities?.reader
         ? skinScope === 'shell'
             ? ' · 仅书架'
             : ' · 全部界面'
         : '';
-    els.skinBtn.title = `当前外观：${meta?.label || '跟随主题'}${scopeLabel}（点击切换）`;
-    els.skinBtn.innerHTML = `<i class="${meta?.icon || 'fa-solid fa-palette'}"></i>`;
+    els.skinBtn.title = `当前外观：${skinLabel}${scopeLabel}（点击切换）`;
+    els.skinBtn.innerHTML = `<i class="${skinIcon}"></i>`;
     els.searchClear.hidden = !state.query;
 }
 
@@ -731,6 +741,7 @@ function renderSidebar(snap = getShelfSnap()) {
     }
 
     renderTagBatchBar(tagList);
+    measureMobTrayMetrics({ relayoutVirtual: true });
 }
 
 function renderTagBatchBar(tagList = getShelfSnap().tagList) {
@@ -838,6 +849,383 @@ const vgrid = {
     warmupIdleId: 0,
     warmupUseRic: false,
 };
+
+const mobFold = {
+    mode: 'scroll', // scroll | button | fixed
+    isMobile: false,
+    trayHeight: 0,
+    pinnedExtra: 0,
+    foldPx: 0,
+    lastScrollTop: 0,
+    lastDeltaDir: 0,
+    settleTimer: 0,
+    snapEndTimer: 0,
+    buttonFolded: false,
+    buttonAnimTimer: 0,
+    buttonAnimRaf: 0,
+    trayResizeObs: null,
+    pinnedResizeObs: null,
+};
+
+function normalizeMobToolbarMode(raw) {
+    return SHELF_MOB_TOOLBAR_MODES.has(raw) ? raw : 'scroll';
+}
+
+function isReducedMotion() {
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+}
+
+function readMobButtonFolded() {
+    try {
+        return localStorage.getItem(MOB_TRAY_FOLD_STORAGE_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
+function writeMobButtonFolded(folded) {
+    try {
+        localStorage.setItem(MOB_TRAY_FOLD_STORAGE_KEY, folded ? '1' : '0');
+    } catch {
+        /* 忽略 */
+    }
+}
+
+function scheduleVirtualRelayout() {
+    if (!vgrid.active || state.resizeRafId) return;
+    state.resizeRafId = requestAnimationFrame(() => {
+        state.resizeRafId = 0;
+        if (!state.els || !isShelfOpen() || !vgrid.active) return;
+        vgrid.prefsSnap = { ...getPrefs() };
+        renderVirtualWindow({ forceFull: false });
+    });
+}
+
+function getClampedMainScrollTop() {
+    const scrollEl = state.els?.mainScroll;
+    if (!scrollEl) return 0;
+    const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+    return Math.max(0, Math.min(scrollEl.scrollTop, maxScroll));
+}
+
+function cancelMobTraySnap() {
+    window.clearTimeout(mobFold.settleTimer);
+    mobFold.settleTimer = 0;
+    window.clearTimeout(mobFold.snapEndTimer);
+    mobFold.snapEndTimer = 0;
+    state.els?.mobTray?.classList.remove('is-mob-tray-snapping');
+}
+
+function cancelMobButtonAnim() {
+    window.clearTimeout(mobFold.buttonAnimTimer);
+    mobFold.buttonAnimTimer = 0;
+    if (mobFold.buttonAnimRaf) {
+        cancelAnimationFrame(mobFold.buttonAnimRaf);
+        mobFold.buttonAnimRaf = 0;
+    }
+    state.els?.mobTray?.classList.remove('is-mob-tray-animating');
+}
+
+function syncMobFoldBtnUi() {
+    const btn = state.els?.mobFoldBtn;
+    if (!btn) return;
+    const folded = mobFold.mode === 'button' && mobFold.buttonFolded;
+    btn.classList.toggle('is-folded', folded);
+    btn.setAttribute('aria-expanded', folded ? 'false' : 'true');
+    btn.title = folded ? '展开工具栏' : '收起工具栏';
+}
+
+function applyMobTrayFoldVisuals({ keepFolding = false, deferHidden = false, suppressFloating = false } = {}) {
+    const els = state.els;
+    if (!els?.mobTray || !els?.shelf) return;
+
+    if (!mobFold.isMobile || mobFold.mode !== 'scroll') {
+        els.mobTray.classList.remove('is-mob-tray-folding', 'is-mob-tray-hidden', 'is-mob-tray-floating', 'is-mob-tray-snapping');
+        els.shelf.style.removeProperty('--st-mob-fold-px');
+        if (!(mobFold.isMobile && mobFold.mode === 'button' && mobFold.buttonFolded)) {
+            els.mainHeading?.classList.remove('has-mob-tray-scrolled');
+        }
+        return;
+    }
+
+    const trayH = mobFold.trayHeight;
+    const foldPx = trayH > 0 ? Math.max(0, Math.min(trayH, mobFold.foldPx)) : 0;
+    mobFold.foldPx = foldPx;
+    els.shelf.style.setProperty('--st-mob-fold-px', `${foldPx.toFixed(2)}px`);
+
+    const isHidden = trayH > 0 && foldPx >= trayH - 0.5;
+    const isFolding = foldPx > 0.5 || keepFolding;
+    const st = getClampedMainScrollTop();
+    // 仅在托盘真正悬浮覆盖于已滚动卡片上方（st - foldPx > 4）且非隐藏/非向全隐吸附时启用浮动底板与阴影
+    const isFloating = !suppressFloating && !isHidden && st - foldPx > 4;
+
+    els.mobTray.classList.toggle('is-mob-tray-folding', isFolding);
+    els.mobTray.classList.toggle('is-mob-tray-hidden', isHidden && !deferHidden);
+    els.mobTray.classList.toggle('is-mob-tray-floating', isFloating);
+    els.mainHeading?.classList.toggle('has-mob-tray-scrolled', isFolding || isHidden || isFloating);
+}
+
+function measureMobTrayMetrics({ relayoutVirtual = true } = {}) {
+    const els = state.els;
+    if (!els?.shelf || !els?.mobTray || !isShelfOpen()) return;
+    if (!mobFold.isMobile || mobFold.mode !== 'scroll') return;
+
+    const nextTrayH = Math.round(els.mobTrayInner?.offsetHeight || els.mobTray.offsetHeight || 0);
+    const headBottom = (els.mainHead?.offsetTop || 0) + (els.mainHead?.offsetHeight || 0);
+    const nextPinnedExtra = els.mainScroll ? Math.max(0, Math.round(els.mainScroll.offsetTop - headBottom)) : 0;
+
+    let trayChanged = false;
+    if (nextTrayH > 0 && Math.abs(nextTrayH - mobFold.trayHeight) >= 1) {
+        mobFold.trayHeight = nextTrayH;
+        els.shelf.style.setProperty('--st-mob-tray-h', `${nextTrayH}px`);
+        trayChanged = true;
+    }
+    if (Math.abs(nextPinnedExtra - mobFold.pinnedExtra) >= 1) {
+        mobFold.pinnedExtra = nextPinnedExtra;
+        els.shelf.style.setProperty('--st-mob-pinned-extra', `${nextPinnedExtra}px`);
+    }
+
+    if (trayChanged) {
+        const st = getClampedMainScrollTop();
+        if (mobFold.foldPx > mobFold.trayHeight) {
+            mobFold.foldPx = mobFold.trayHeight;
+        }
+        if (st < mobFold.trayHeight) {
+            mobFold.foldPx = Math.min(mobFold.foldPx, st);
+        }
+        applyMobTrayFoldVisuals();
+        if (relayoutVirtual && vgrid.active) {
+            scheduleVirtualRelayout();
+        }
+    }
+}
+
+function resetMobTrayFold() {
+    cancelMobTraySnap();
+    mobFold.foldPx = 0;
+    mobFold.lastDeltaDir = 0;
+    mobFold.lastScrollTop = getClampedMainScrollTop();
+    if (mobFold.isMobile && mobFold.mode === 'scroll') {
+        applyMobTrayFoldVisuals();
+    }
+}
+
+function syncMobTrayScrollAnchor() {
+    if (!mobFold.isMobile || mobFold.mode !== 'scroll') return;
+    const st = getClampedMainScrollTop();
+    mobFold.lastScrollTop = st;
+    if (mobFold.trayHeight > 0 && st < mobFold.trayHeight && mobFold.foldPx > st) {
+        mobFold.foldPx = st;
+    }
+    applyMobTrayFoldVisuals();
+}
+
+function setMobButtonFolded(folded, { animate = true, persist = true } = {}) {
+    const els = state.els;
+    const next = Boolean(folded);
+    if (next && state.openMenu !== null) {
+        setOpenMenu(null);
+    }
+    mobFold.buttonFolded = next;
+    if (persist) writeMobButtonFolded(next);
+    syncMobFoldBtnUi();
+
+    if (!els?.mobTray) return;
+    if (!mobFold.isMobile || mobFold.mode !== 'button') {
+        cancelMobButtonAnim();
+        els.mobTray.classList.remove('is-mob-tray-folded');
+        return;
+    }
+
+    if (!animate || isReducedMotion() || !isShelfOpen()) {
+        cancelMobButtonAnim();
+        els.mobTray.classList.toggle('is-mob-tray-folded', next);
+        els.mainHeading?.classList.toggle('has-mob-tray-scrolled', next);
+        if (vgrid.active) scheduleVirtualRelayout();
+        return;
+    }
+
+    cancelMobButtonAnim();
+    els.mobTray.classList.add('is-mob-tray-animating');
+    // 强制读取一次布局高度，确保 overflow: hidden 起始状态生效后再过渡 grid-template-rows
+    void els.mobTray.offsetHeight;
+    mobFold.buttonAnimRaf = requestAnimationFrame(() => {
+        mobFold.buttonAnimRaf = 0;
+        if (!state.els?.mobTray) return;
+        state.els.mobTray.classList.toggle('is-mob-tray-folded', next);
+        state.els.mainHeading?.classList.toggle('has-mob-tray-scrolled', next);
+    });
+    mobFold.buttonAnimTimer = window.setTimeout(() => {
+        mobFold.buttonAnimTimer = 0;
+        state.els?.mobTray?.classList.remove('is-mob-tray-animating');
+        if (vgrid.active) scheduleVirtualRelayout();
+    }, MOB_TRAY_BTN_ANIM_MS);
+}
+
+function syncMobToolbarMode({ resetFold = false, relayoutVirtual = true } = {}) {
+    const els = state.els;
+    if (!els?.shelf || !els?.mobTray) return;
+
+    const isMob = window.innerWidth <= MOB_BP_PX;
+    const mode = normalizeMobToolbarMode(getPrefs().shelfMobToolbarMode);
+    const modeChanged = mobFold.mode !== mode || mobFold.isMobile !== isMob;
+    mobFold.isMobile = isMob;
+    mobFold.mode = mode;
+    els.shelf.dataset.mobToolbarMode = mode;
+
+    if (modeChanged || resetFold) {
+        cancelMobTraySnap();
+        cancelMobButtonAnim();
+    }
+
+    if (!isMob || mode === 'fixed') {
+        mobFold.foldPx = 0;
+        mobFold.trayHeight = 0;
+        mobFold.pinnedExtra = 0;
+        mobFold.lastDeltaDir = 0;
+        mobFold.lastScrollTop = getClampedMainScrollTop();
+        els.mobTray.classList.remove(
+            'is-mob-tray-folding',
+            'is-mob-tray-hidden',
+            'is-mob-tray-floating',
+            'is-mob-tray-snapping',
+            'is-mob-tray-folded',
+            'is-mob-tray-animating',
+        );
+        els.mainHeading?.classList.remove('has-mob-tray-scrolled');
+        els.shelf.style.removeProperty('--st-mob-fold-px');
+        els.shelf.style.removeProperty('--st-mob-tray-h');
+        els.shelf.style.removeProperty('--st-mob-pinned-extra');
+        syncMobFoldBtnUi();
+        if (relayoutVirtual && modeChanged && vgrid.active) scheduleVirtualRelayout();
+        return;
+    }
+
+    if (mode === 'button') {
+        mobFold.foldPx = 0;
+        mobFold.trayHeight = 0;
+        mobFold.pinnedExtra = 0;
+        mobFold.lastDeltaDir = 0;
+        els.mobTray.classList.remove('is-mob-tray-folding', 'is-mob-tray-hidden', 'is-mob-tray-floating', 'is-mob-tray-snapping');
+        els.shelf.style.removeProperty('--st-mob-fold-px');
+        els.shelf.style.removeProperty('--st-mob-tray-h');
+        els.shelf.style.removeProperty('--st-mob-pinned-extra');
+        setMobButtonFolded(mobFold.buttonFolded, { animate: false, persist: false });
+        if (relayoutVirtual && modeChanged && vgrid.active) scheduleVirtualRelayout();
+        return;
+    }
+
+    // mode === 'scroll' 且手机端
+    els.mobTray.classList.remove('is-mob-tray-folded', 'is-mob-tray-animating');
+    syncMobFoldBtnUi();
+    if (resetFold || modeChanged) {
+        mobFold.foldPx = 0;
+        mobFold.lastDeltaDir = 0;
+    }
+    mobFold.lastScrollTop = getClampedMainScrollTop();
+    measureMobTrayMetrics({ relayoutVirtual });
+    applyMobTrayFoldVisuals();
+    if (isShelfOpen() && mobFold.trayHeight <= 0) {
+        requestAnimationFrame(() => {
+            if (!state.mounted || !isShelfOpen()) return;
+            measureMobTrayMetrics({ relayoutVirtual: true });
+            applyMobTrayFoldVisuals();
+        });
+    }
+}
+
+function settleMobTrayScroll() {
+    mobFold.settleTimer = 0;
+    if (!state.mounted || !isShelfOpen() || !mobFold.isMobile || mobFold.mode !== 'scroll') return;
+    if (state.openMenu !== null) return;
+    const els = state.els;
+    const trayH = mobFold.trayHeight;
+    if (!els?.mobTray || trayH <= 0) return;
+
+    const st = getClampedMainScrollTop();
+    if (mobFold.foldPx <= 0.5 || mobFold.foldPx >= trayH - 0.5) return;
+
+    let targetFold = 0;
+    if (st < trayH) {
+        if (Math.abs(st - mobFold.foldPx) <= 0.5 || mobFold.foldPx >= st - 0.5) return;
+        targetFold = 0;
+    } else if (mobFold.lastDeltaDir > 0) {
+        targetFold = mobFold.foldPx >= trayH * 0.4 ? trayH : 0;
+    } else if (mobFold.lastDeltaDir < 0) {
+        targetFold = trayH - mobFold.foldPx >= trayH * 0.25 ? 0 : trayH;
+    } else {
+        targetFold = mobFold.foldPx >= trayH * 0.5 ? trayH : 0;
+    }
+
+    mobFold.foldPx = targetFold;
+    if (isReducedMotion()) {
+        applyMobTrayFoldVisuals();
+        return;
+    }
+
+    const collapsingToHidden = targetFold >= trayH - 0.5;
+    els.mobTray.classList.add('is-mob-tray-snapping');
+    applyMobTrayFoldVisuals({
+        keepFolding: true,
+        deferHidden: collapsingToHidden,
+        suppressFloating: collapsingToHidden,
+    });
+
+    window.clearTimeout(mobFold.snapEndTimer);
+    mobFold.snapEndTimer = window.setTimeout(() => {
+        mobFold.snapEndTimer = 0;
+        state.els?.mobTray?.classList.remove('is-mob-tray-snapping');
+        applyMobTrayFoldVisuals();
+    }, MOB_TRAY_SNAP_MS);
+}
+
+function onMobTrayScroll() {
+    if (!state.els?.mainScroll || !mobFold.isMobile || mobFold.mode !== 'scroll') return;
+    const st = getClampedMainScrollTop();
+    const delta = st - mobFold.lastScrollTop;
+    mobFold.lastScrollTop = st;
+    if (Math.abs(delta) < 0.25) return;
+
+    cancelMobTraySnap();
+
+    if (mobFold.trayHeight <= 0) {
+        measureMobTrayMetrics({ relayoutVirtual: false });
+    }
+    const trayH = mobFold.trayHeight;
+    if (trayH <= 0) {
+        mobFold.foldPx = 0;
+        applyMobTrayFoldVisuals();
+        return;
+    }
+
+    mobFold.lastDeltaDir = delta > 0 ? 1 : -1;
+
+    if (st <= 0.5 || (st <= 2 && delta < 0)) {
+        mobFold.foldPx = 0;
+    } else {
+        if (delta > 0) {
+            if (state.openMenu !== null) setOpenMenu(null);
+            mobFold.foldPx = Math.min(trayH, mobFold.foldPx + delta);
+        } else {
+            mobFold.foldPx = Math.max(0, mobFold.foldPx + delta);
+        }
+        if (st < trayH) {
+            mobFold.foldPx = Math.min(mobFold.foldPx, st);
+        }
+    }
+
+    applyMobTrayFoldVisuals();
+
+    const isNaturalTopSync = st < trayH && Math.abs(st - mobFold.foldPx) <= 0.5;
+    const needsSettle =
+        state.openMenu === null &&
+        !isNaturalTopSync &&
+        mobFold.foldPx > 0.5 &&
+        (st >= trayH ? mobFold.foldPx < trayH - 0.5 : mobFold.foldPx < st - 0.5);
+    if (needsSettle) {
+        mobFold.settleTimer = window.setTimeout(settleMobTrayScroll, MOB_TRAY_SETTLE_DELAY_MS);
+    }
+}
 
 function clearVirtualGridInlineStyles() {
     const grid = state.els?.grid;
@@ -1124,11 +1512,15 @@ function renderVirtualWindow({ forceFull = false } = {}) {
     const geom = computeVirtualGeometry(prefs.view, prefs, rows, vgrid.hasWorldSlot);
 
     const prevCols = vgrid.cols;
+    const gridOffsetTop = grid.offsetTop || 0;
     const layoutChanged = geom.layoutKey !== vgrid.layoutKey;
+    let adjustedScrollTop = false;
     if (layoutChanged && !forceFull && vgrid.lastRenderedSeq === vgrid.renderSeq && prevCols !== geom.cols && mainScroll.scrollTop > 0) {
         const anchorItem = Math.min(rows.length - 1, vgrid.lastStartIdx + prevCols);
         const targetRow = Math.floor(anchorItem / geom.cols);
-        mainScroll.scrollTop = geom.basePadTop + targetRow * geom.rowStride;
+        mainScroll.scrollTop = Math.max(0, gridOffsetTop + geom.basePadTop + targetRow * geom.rowStride);
+        mobFold.lastScrollTop = getClampedMainScrollTop();
+        adjustedScrollTop = true;
     }
 
     vgrid.cols = geom.cols;
@@ -1139,7 +1531,7 @@ function renderVirtualWindow({ forceFull = false } = {}) {
     vgrid.layoutKey = geom.layoutKey;
 
     const scrollTop = mainScroll.scrollTop;
-    const relTop = Math.max(0, scrollTop - geom.basePadTop);
+    const relTop = Math.max(0, scrollTop - gridOffsetTop - geom.basePadTop);
     const firstVisRow = Math.floor(relTop / geom.rowStride);
     const visRowCount = Math.max(1, Math.ceil(geom.viewportH / geom.rowStride));
     const visEndRow = Math.min(geom.totalRows, firstVisRow + visRowCount);
@@ -1229,10 +1621,15 @@ function renderVirtualWindow({ forceFull = false } = {}) {
         }
     }
 
+    if (adjustedScrollTop) {
+        syncMobTrayScrollAnchor();
+    }
+
     scheduleCoverWarmup(rows, newStartIdx, newEndIdx);
 }
 
 function handleMainScroll() {
+    onMobTrayScroll();
     if (!vgrid.active || !state.els?.mainScroll) return;
     const now = performance.now();
     const st = state.els.mainScroll.scrollTop;
@@ -1430,6 +1827,7 @@ function renderActiveTagsBar() {
     bar.hidden = !showBar;
     if (!showBar) {
         bar.innerHTML = '';
+        measureMobTrayMetrics({ relayoutVirtual: false });
         return;
     }
 
@@ -1478,6 +1876,7 @@ function renderActiveTagsBar() {
         <div class="st-atag-pills">${pillsHtml}</div>
         ${modeSwitchHtml}
         <button type="button" class="st-atag-clear" data-atag-clear="1">清空筛选</button>`;
+    measureMobTrayMetrics({ relayoutVirtual: false });
 }
 
 function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
@@ -1520,6 +1919,7 @@ function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
 
     if (resetScroll && els.mainScroll) {
         els.mainScroll.scrollTop = 0;
+        resetMobTrayFold();
     }
 
     if (rows.length === 0) {
@@ -1585,6 +1985,9 @@ function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
     }
 
     renderCharBatchBar(rows, snap);
+    if (!resetScroll) {
+        syncMobTrayScrollAnchor();
+    }
 }
 
 function renderCharDragTrashDock(snap = getShelfSnap()) {
@@ -1614,7 +2017,10 @@ function renderCharBatchBar(visibleRows = state.lastVisibleRows, snap = getShelf
 
     const show = state.charSelectMode;
     bar.hidden = !show;
-    if (!show) return;
+    if (!show) {
+        measureMobTrayMetrics({ relayoutVirtual: false });
+        return;
+    }
 
     const selectedChars = getSelectedCharacters(snap);
     const selCount = selectedChars.length;
@@ -1658,6 +2064,7 @@ function renderCharBatchBar(visibleRows = state.lastVisibleRows, snap = getShelf
             </button>
             <button type="button" class="st-btn st-btn-primary st-btn-xs" data-cbar="exit">完成</button>
         </div>`;
+    measureMobTrayMetrics({ relayoutVirtual: false });
 }
 
 function render() {
@@ -1670,6 +2077,7 @@ function render() {
     renderSidebar(snap);
     renderMain(snap);
     state.els.mainScroll.scrollTop = scrollTop;
+    syncMobTrayScrollAnchor();
     if (vgrid.active) renderVirtualWindow({ forceFull: false });
 }
 
@@ -2539,6 +2947,7 @@ function buildBatchTagModalDom() {
     document.getElementById(BATCH_TAG_ID)?.remove();
     const root = document.createElement('div');
     root.id = BATCH_TAG_ID;
+    root.className = 'st-shell-root';
     root.setAttribute('aria-hidden', 'true');
     root.innerHTML = `
         <div class="st-bt-card" role="dialog" aria-label="批量管理角色卡标签">
@@ -2919,6 +3328,7 @@ function buildBatchDeleteModalDom() {
     document.getElementById(BATCH_DEL_ID)?.remove();
     const root = document.createElement('div');
     root.id = BATCH_DEL_ID;
+    root.className = 'st-shell-root';
     root.setAttribute('aria-hidden', 'true');
     document.body.appendChild(root);
     state.batchDelEl = root;
@@ -3056,6 +3466,7 @@ function buildTagManagerDom() {
     document.getElementById(TAG_MGR_ID)?.remove();
     const root = document.createElement('div');
     root.id = TAG_MGR_ID;
+    root.className = 'st-shell-root';
     root.setAttribute('aria-hidden', 'true');
     root.innerHTML = `
         <div class="st-tm-card" role="dialog" aria-label="标签管理">
@@ -3307,6 +3718,18 @@ function setOpenMenu(name) {
     state.els.sortMenu.classList.toggle('is-open', name === 'sort');
     state.els.importMenu.classList.toggle('is-open', name === 'import');
     state.els.widthMenu?.classList.toggle('is-open', name === 'width');
+    state.els.mobTray?.classList.toggle('has-open-menu', Boolean(name));
+    if (name && mobFold.isMobile) {
+        if (mobFold.mode === 'scroll') {
+            cancelMobTraySnap();
+            mobFold.foldPx = 0;
+            applyMobTrayFoldVisuals();
+        } else if (mobFold.mode === 'button' && !mobFold.buttonFolded) {
+            cancelMobButtonAnim();
+            state.els.mobTray?.classList.remove('is-mob-tray-folded');
+            state.els.mainHeading?.classList.remove('has-mob-tray-scrolled');
+        }
+    }
     if (name === 'width') syncWidthPopoverUI();
 }
 
@@ -3362,6 +3785,7 @@ export async function openShelf({ resetFilter = false, skipCloseChat = false } =
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         state.dirty = false;
         render();
+        syncMobToolbarMode({ resetFold: true, relayoutVirtual: true });
 
         // 2. 在首页已经完全遮罩后，再于后台静默调用酒馆原生 closeCurrentChat() 退回欢迎状态，自动销毁角色沙箱脚本
         if (shouldCloseChat) {
@@ -3387,6 +3811,8 @@ export function closeShelf() {
     clearCardDragState();
     clearTagDragState();
     setOpenMenu(null);
+    cancelMobTraySnap();
+    cancelMobButtonAnim();
     cancelCoverWarmup();
     const residualPageZeroOverlays = dismissStaleThirdPartyOverlays() ?? new Map();
     document.body.classList.remove('st-shelf-open');
@@ -3429,6 +3855,7 @@ export function resetToLibrary() {
     state.onlyFav = false;
     state.selectedFilterTags.clear();
     if (state.els) state.els.mainScroll.scrollTop = 0;
+    resetMobTrayFold();
     render();
 }
 
@@ -3539,6 +3966,7 @@ function bindSidebarResizer(resizer) {
 function buildDom() {
     const shelf = document.createElement('div');
     shelf.id = SHELF_ID;
+    shelf.className = 'st-shell-root';
     shelf.setAttribute('role', 'main');
     shelf.setAttribute('aria-label', '角色卡书架');
     const brandName = isTauriTavern() ? 'TauriTavern' : 'SillyTavern';
@@ -3596,13 +4024,18 @@ function buildDom() {
                             <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
                             <span class="st-upd-pill-txt">发现新版本</span>
                         </button>
+                        <button type="button" class="st-mob-fold-btn" data-act="toggle-mob-tray" aria-expanded="true" title="收起工具栏">
+                            <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+                        </button>
                         <button type="button" class="st-char-select-btn" data-act="toggle-char-select" title="多选角色卡">
                             <i class="fa-regular fa-square-check"></i>
                             <span>多选</span>
                         </button>
                     </div>
 
-                    <div class="st-tools">
+                    <div class="st-mob-tray">
+                        <div class="st-mob-tray-inner">
+                            <div class="st-tools">
                         <button type="button" class="st-temp-chat-btn" data-act="temp-chat" title="开始临时聊天（不创建角色卡、不保存记录）">
                             <i class="fa-regular fa-comment-dots"></i>
                             <span>临时聊天</span>
@@ -3671,15 +4104,18 @@ function buildDom() {
                                 <button type="button" data-import="native-manage"><i class="fa-solid fa-address-card"></i>打开角色管理</button>
                             </div>
                         </div>
+                            </div>
+                            <div class="st-mob-chips" aria-label="快捷筛选"></div>
+                        </div>
                     </div>
                 </header>
 
-                <div class="st-mob-chips" aria-label="快捷筛选"></div>
                 <div class="st-active-tags-bar" hidden></div>
                 <div class="st-char-batch-bar" hidden></div>
                 <div class="st-drag-trash-dock" data-drop-delete-chars="1" hidden></div>
 
                 <div class="st-main-scroll">
+                    <div class="st-mob-head-spacer" aria-hidden="true"></div>
                     <div class="st-grid" data-view="cover"></div>
                 </div>
             </section>
@@ -3703,6 +4139,12 @@ function buildDom() {
         tagBatchBar: shelf.querySelector('.st-col-batch-bar'),
         updatePill: shelf.querySelector('.st-update-pill'),
         updatePillTxt: shelf.querySelector('.st-upd-pill-txt'),
+        mainHead: shelf.querySelector('.st-main-head'),
+        mainHeading: shelf.querySelector('.st-main-heading'),
+        mobFoldBtn: shelf.querySelector('.st-mob-fold-btn'),
+        mobTray: shelf.querySelector('.st-mob-tray'),
+        mobTrayInner: shelf.querySelector('.st-mob-tray-inner'),
+        mobHeadSpacer: shelf.querySelector('.st-mob-head-spacer'),
         charSelectBtn: shelf.querySelector('.st-char-select-btn'),
         charBatchBar: shelf.querySelector('.st-char-batch-bar'),
         dragTrashDock: shelf.querySelector('.st-drag-trash-dock'),
@@ -3956,6 +4398,10 @@ function buildDom() {
     state.unsubUpdater = onUpdateStateChange(syncUpdatePill);
 
     els.updatePill?.addEventListener('click', () => openUpdateModal());
+    els.mobFoldBtn?.addEventListener('click', () => {
+        if (!mobFold.isMobile || mobFold.mode !== 'button') return;
+        setMobButtonFolded(!mobFold.buttonFolded, { animate: true, persist: true });
+    });
     els.charSelectBtn?.addEventListener('click', () => {
         if (state.charSelectMode) exitCharSelectMode();
         else enterCharSelectMode();
@@ -4034,10 +4480,9 @@ function buildDom() {
             } else {
                 state.selectedFilterTags.add(tagName);
             }
-            if (els.mainScroll) els.mainScroll.scrollTop = 0;
             const snap = getShelfSnap();
             renderSidebar(snap);
-            renderMain(snap);
+            renderMain(snap, { resetScroll: true });
             return;
         }
         const filterBtn = event.target.closest('[data-filter]');
@@ -4053,10 +4498,9 @@ function buildDom() {
                 state.selectedFilterTags.clear();
             }
             setMobileSideOpen(false);
-            if (els.mainScroll) els.mainScroll.scrollTop = 0;
             const snap = getShelfSnap();
             renderSidebar(snap);
-            renderMain(snap);
+            renderMain(snap, { resetScroll: true });
         }
     };
     els.sideScroll.addEventListener('click', handleFilterClick);
@@ -4506,18 +4950,11 @@ function buildDom() {
         void batchAttachTagsToCharacters(tagObjs, targets);
     });
 
-    /* 虚拟滚动主区监听 + 视口尺寸/侧栏宽度变化自适应重排 */
+    /* 虚拟滚动主区监听 + 视口尺寸/侧栏宽度变化自适应重排 + 手机端工具栏折叠控制 */
     els.mainScroll.addEventListener('scroll', handleMainScroll, { passive: true });
 
-    const scheduleVirtualRelayout = () => {
-        if (!vgrid.active || state.resizeRafId) return;
-        state.resizeRafId = requestAnimationFrame(() => {
-            state.resizeRafId = 0;
-            if (!state.els || !isShelfOpen() || !vgrid.active) return;
-            vgrid.prefsSnap = { ...getPrefs() };
-            renderVirtualWindow({ forceFull: false });
-        });
-    };
+    mobFold.buttonFolded = readMobButtonFolded();
+    syncMobToolbarMode({ resetFold: true, relayoutVirtual: false });
 
     if (typeof ResizeObserver === 'function') {
         vgrid.resizeObs?.disconnect();
@@ -4526,19 +4963,39 @@ function buildDom() {
             scheduleVirtualRelayout();
         });
         vgrid.resizeObs.observe(els.mainScroll);
+
+        mobFold.trayResizeObs?.disconnect();
+        mobFold.trayResizeObs = new ResizeObserver(() => {
+            if (!state.els || !isShelfOpen()) return;
+            measureMobTrayMetrics({ relayoutVirtual: true });
+        });
+        if (els.mobTrayInner) mobFold.trayResizeObs.observe(els.mobTrayInner);
+
+        mobFold.pinnedResizeObs?.disconnect();
+        mobFold.pinnedResizeObs = new ResizeObserver(() => {
+            if (!state.els || !isShelfOpen()) return;
+            measureMobTrayMetrics({ relayoutVirtual: false });
+        });
+        if (els.mainHead) mobFold.pinnedResizeObs.observe(els.mainHead);
+        if (els.activeTagsBar) mobFold.pinnedResizeObs.observe(els.activeTagsBar);
+        if (els.charBatchBar) mobFold.pinnedResizeObs.observe(els.charBatchBar);
     }
 
-    /* 视口尺寸变化时自动在桌面/手机端单卡宽度之间切换 */
-    window.addEventListener(
-        'resize',
-        () => {
-            if (!state.els || !isShelfOpen()) return;
-            state.els.grid.style.setProperty('--st-card-w', `${getEffectiveCardWidth(getPrefs())}px`);
-            syncWidthPopoverUI();
-            scheduleVirtualRelayout();
-        },
-        { passive: true },
-    );
+    /* 视口尺寸变化时自动在桌面/手机端单卡宽度与工具栏模式之间切换 */
+    state.onWindowResizeHandler = () => {
+        if (!state.els || !isShelfOpen()) return;
+        state.els.grid.style.setProperty('--st-card-w', `${getEffectiveCardWidth(getPrefs())}px`);
+        syncWidthPopoverUI();
+        syncMobToolbarMode({ resetFold: window.innerWidth > MOB_BP_PX, relayoutVirtual: true });
+        scheduleVirtualRelayout();
+    };
+    window.addEventListener('resize', state.onWindowResizeHandler, { passive: true });
+
+    state.onCacheClearedHandler = () => {
+        mobFold.buttonFolded = false;
+        setMobButtonFolded(false, { animate: false, persist: false });
+    };
+    window.addEventListener('btu:local-cache-cleared', state.onCacheClearedHandler);
 
     /* 工具栏 */
     for (const btn of els.viewBtns) {
@@ -4721,7 +5178,16 @@ function buildDom() {
             }
         }
 
-        const skinChanged = prefs.skin !== prev.skin;
+        const mobToolbarModeChanged = prefs.shelfMobToolbarMode !== prev.shelfMobToolbarMode;
+        if (mobToolbarModeChanged) {
+            syncMobToolbarMode({ resetFold: true, relayoutVirtual: isShelfOpen() });
+        }
+
+        const skinChanged =
+            prefs.skin !== prev.skin ||
+            prefs.skinScope !== prev.skinScope ||
+            JSON.stringify(prefs.skinOptions?.[prefs.skin] || null) !==
+                JSON.stringify(prev.skinOptions?.[prev.skin] || null);
         const resetOrderChanged = prefs.view !== prev.view || prefs.shelfSort !== prev.shelfSort;
         const mainChanged =
             resetOrderChanged ||
@@ -4729,7 +5195,7 @@ function buildDom() {
             prefs.showTime !== prev.showTime;
 
         if (!isShelfOpen()) {
-            if (mainChanged || skinChanged) state.dirty = true;
+            if (mainChanged || skinChanged || mobToolbarModeChanged) state.dirty = true;
             return;
         }
         if (skinChanged) renderTopbar();
@@ -4782,6 +5248,41 @@ export function destroyShelf() {
     }
     vgrid.resizeObs?.disconnect();
     vgrid.resizeObs = null;
+    cancelMobTraySnap();
+    cancelMobButtonAnim();
+    mobFold.trayResizeObs?.disconnect();
+    mobFold.trayResizeObs = null;
+    mobFold.pinnedResizeObs?.disconnect();
+    mobFold.pinnedResizeObs = null;
+    mobFold.trayHeight = 0;
+    mobFold.pinnedExtra = 0;
+    mobFold.foldPx = 0;
+    mobFold.lastScrollTop = 0;
+    mobFold.lastDeltaDir = 0;
+    if (state.onWindowResizeHandler) {
+        window.removeEventListener('resize', state.onWindowResizeHandler);
+        state.onWindowResizeHandler = null;
+    }
+    if (state.onCacheClearedHandler) {
+        window.removeEventListener('btu:local-cache-cleared', state.onCacheClearedHandler);
+        state.onCacheClearedHandler = null;
+    }
+    if (state.els?.shelf) {
+        state.els.shelf.style.removeProperty('--st-mob-fold-px');
+        state.els.shelf.style.removeProperty('--st-mob-tray-h');
+        state.els.shelf.style.removeProperty('--st-mob-pinned-extra');
+        delete state.els.shelf.dataset.mobToolbarMode;
+    }
+    state.els?.mobTray?.classList.remove(
+        'is-mob-tray-folding',
+        'is-mob-tray-hidden',
+        'is-mob-tray-floating',
+        'is-mob-tray-snapping',
+        'is-mob-tray-folded',
+        'is-mob-tray-animating',
+        'has-open-menu',
+    );
+    state.els?.mainHeading?.classList.remove('has-mob-tray-scrolled');
     vgrid.active = false;
     vgrid.rows = [];
     vgrid.strideCache.clear();

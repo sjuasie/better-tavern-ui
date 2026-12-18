@@ -10,7 +10,8 @@
  *   - 安全删除角色卡弹窗：支持勾选连带删除全部聊天记录与绑定的世界书（附跨角色共用风险提醒）
  */
 
-import { esc, coverUrl, getCtx, isFav, relTime, getCharacterTags, getEmbeddedCharacterTags, syncModalOpenClass, deleteCharactersSilently } from './util.js';
+import { esc, coverUrl, getCtx, isFav, relTime, getCharacterTags, getEmbeddedCharacterTags, deleteCharactersSilently } from './util.js';
+import { syncModalOpenClass } from '../themes/palette.js';
 import { deleteWorldBooksSilently } from '../ui/worldinfo.js';
 import {
     getCharStats,
@@ -1882,6 +1883,7 @@ export function mount({
 
     root = document.createElement('div');
     root.id = DETAIL_ID;
+    root.className = 'st-shell-root';
     root.setAttribute('aria-hidden', 'true');
     root.innerHTML = `
         <div class="st-d-veil"></div>

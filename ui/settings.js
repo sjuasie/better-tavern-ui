@@ -14,9 +14,11 @@ import {
     resetSkinOptions,
 } from '../shelf/prefs.js';
 import { esc } from '../shelf/util.js';
+import { clearLocalStats } from '../shelf/stats.js';
 import { getUpdateState, onUpdateStateChange, checkForUpdate, openUpdateModal } from './updater.js';
 import { getAllSkins, getSkinById, resolveSkinOptions } from '../themes/registry.js';
 import { applySkin, refreshSkinTokens } from '../themes/engine.js';
+import { syncFastBlur, normalizeFastBlurRadius } from '../themes/fast-blur.js';
 import {
     solveMobileReaderLayout,
     solveDesktopReaderLayout,
@@ -24,6 +26,177 @@ import {
     MOBILE_SIM_VIEWPORT,
     DESKTOP_SIM_VIEWPORT,
 } from './reader-layout.js';
+
+/* ------------------------------------------------------------------ */
+/* 浏览器本地缓存统计与清理（仅限本插件专属命名空间，绝不触碰酒馆与其他扩展） */
+/* ------------------------------------------------------------------ */
+
+const OWN_LOCAL_STORAGE_PREFIXES = ['better-tavern-ui:', 'st-modern-ui:'];
+const CONFIRM_MODAL_ID = 'st-settings-confirm-modal';
+
+export function isPluginLocalStorageKey(key) {
+    const str = String(key ?? '');
+    return OWN_LOCAL_STORAGE_PREFIXES.some(prefix => str.startsWith(prefix));
+}
+
+export function formatStorageBytes(bytes) {
+    const n = Math.max(0, Number(bytes) || 0);
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 1024 * 1024) {
+        const kb = n / 1024;
+        return `${kb >= 100 ? kb.toFixed(0) : kb >= 10 ? kb.toFixed(1) : kb.toFixed(2)} KB`;
+    }
+    const mb = n / (1024 * 1024);
+    return `${mb >= 10 ? mb.toFixed(1) : mb.toFixed(2)} MB`;
+}
+
+export function getPluginLocalStorageUsage(storage = globalThis.localStorage) {
+    if (!storage) return { bytes: 0, count: 0, keys: [] };
+    try {
+        const keys = [];
+        let bytes = 0;
+        for (let i = 0; i < storage.length; i += 1) {
+            const key = storage.key(i);
+            if (!key || !isPluginLocalStorageKey(key)) continue;
+            const val = storage.getItem(key) ?? '';
+            bytes += (key.length + val.length) * 2;
+            keys.push(key);
+        }
+        return { bytes, count: keys.length, keys };
+    } catch {
+        return { bytes: 0, count: 0, keys: [] };
+    }
+}
+
+export function clearPluginLocalStorage({ storage = globalThis.localStorage, clearMemory = true, onAfterClear } = {}) {
+    const before = getPluginLocalStorageUsage(storage);
+    if (storage) {
+        for (const key of before.keys) {
+            try {
+                storage.removeItem(key);
+            } catch {
+                /* 忽略 */
+            }
+        }
+    }
+    if (clearMemory) {
+        try {
+            clearLocalStats();
+        } catch {
+            /* 忽略 */
+        }
+        try {
+            globalThis.dispatchEvent?.(new CustomEvent('btu:local-cache-cleared'));
+        } catch {
+            /* 忽略 */
+        }
+    }
+    try {
+        onAfterClear?.();
+    } catch {
+        /* 忽略 */
+    }
+    const after = getPluginLocalStorageUsage(storage);
+    return {
+        clearedBytes: before.bytes,
+        clearedCount: before.count,
+        remainingBytes: after.bytes,
+        remainingCount: after.count,
+    };
+}
+
+/* ------------------------------------------------------------------ */
+/* 设置页二次确认警告弹窗（#st-settings-confirm-modal）                  */
+/* ------------------------------------------------------------------ */
+
+let confirmModalEl = null;
+let confirmModalOpen = false;
+let confirmModalCallback = null;
+
+function ensureSettingsConfirmModal() {
+    if (confirmModalEl && document.body?.contains(confirmModalEl)) return confirmModalEl;
+    confirmModalEl = document.createElement('div');
+    confirmModalEl.id = CONFIRM_MODAL_ID;
+    confirmModalEl.className = 'st-shell-root';
+    confirmModalEl.setAttribute('aria-hidden', 'true');
+    confirmModalEl.addEventListener('click', event => {
+        if (event.target === confirmModalEl) {
+            closeSettingsConfirmModal();
+            return;
+        }
+        const actEl = typeof event.target?.closest === 'function' ? event.target.closest('[data-sc-act]') : null;
+        if (!actEl) return;
+        const act = actEl.dataset.scAct;
+        if (act === 'cancel') {
+            closeSettingsConfirmModal();
+        } else if (act === 'confirm') {
+            const cb = confirmModalCallback;
+            closeSettingsConfirmModal();
+            cb?.();
+        }
+    });
+    document.body.appendChild(confirmModalEl);
+    return confirmModalEl;
+}
+
+function openSettingsConfirmModal({ title, lead, items = [], safeNote = '', confirmLabel = '确认', onConfirm } = {}) {
+    const el = ensureSettingsConfirmModal();
+    confirmModalCallback = typeof onConfirm === 'function' ? onConfirm : null;
+    confirmModalOpen = true;
+
+    const listHtml = items.length
+        ? `<ul class="st-sc-list">${items.map(text => `<li>${esc(text)}</li>`).join('')}</ul>`
+        : '';
+    const noteHtml = safeNote
+        ? `<p class="st-sc-safe"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>${esc(safeNote)}</span></p>`
+        : '';
+
+    el.innerHTML = `
+        <div class="st-sc-card" role="dialog" aria-modal="true" aria-label="${esc(title || '确认操作')}">
+            <header class="st-sc-head">
+                <div class="st-sc-title-wrap">
+                    <span class="st-sc-ico"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></span>
+                    <h3>${esc(title || '确认操作')}</h3>
+                </div>
+                <button type="button" class="st-icon-btn" data-sc-act="cancel" title="关闭">
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+            </header>
+            <div class="st-sc-body">
+                ${lead ? `<p class="st-sc-lead">${esc(lead)}</p>` : ''}
+                ${listHtml ? `<div class="st-sc-warn-box">${listHtml}</div>` : ''}
+                ${noteHtml}
+            </div>
+            <footer class="st-sc-foot">
+                <button type="button" class="st-btn st-btn-ghost" data-sc-act="cancel">取消</button>
+                <button type="button" class="st-btn st-btn-danger" data-sc-act="confirm">${esc(confirmLabel)}</button>
+            </footer>
+        </div>`;
+
+    el.classList.add('is-open');
+    el.setAttribute('aria-hidden', 'false');
+    el.querySelector('[data-sc-act="cancel"]')?.focus?.({ preventScroll: true });
+}
+
+export function closeSettingsConfirmModal() {
+    confirmModalCallback = null;
+    confirmModalOpen = false;
+    if (!confirmModalEl) return;
+    confirmModalEl.classList.remove('is-open');
+    confirmModalEl.setAttribute('aria-hidden', 'true');
+}
+
+export function handleSettingsModalBack() {
+    if (!confirmModalOpen) return false;
+    closeSettingsConfirmModal();
+    return true;
+}
+
+export function unmountSettingsConfirmModal() {
+    closeSettingsConfirmModal();
+    confirmModalEl?.remove();
+    confirmModalEl = null;
+}
 
 function resolveSkinPreview(skin, opts) {
     if (typeof skin?.getPreview === 'function') {
@@ -51,7 +224,7 @@ function buildSkinCardsHtml(skins, activeId, skinOptionsMap) {
                     </span>
                     <span class="st-skin-card-meta">
                         <span class="st-skin-card-name">${esc(skin.label)}</span>
-                        ${active ? '<i class="fa-solid fa-check st-skin-card-chk" aria-hidden="true"></i>' : ''}
+                        <i class="fa-solid fa-check st-skin-card-chk" aria-hidden="true"></i>
                     </span>
                 </button>`;
         })
@@ -251,8 +424,8 @@ function buildPlaceSegHtml(device, role, place) {
 }
 
 function buildTabOffsetSectionHtml(p) {
-    const side = p.mobReadTabSide || 'left';
-    const offset = Math.min(100, Math.max(0, Math.round(Number(p.mobReadTabOffset ?? 4))));
+    const side = p.mobReadTabSide || 'right';
+    const offset = Math.min(100, Math.max(0, Math.round(Number(p.mobReadTabOffset ?? 50))));
     const horizontalEdge = side === 'top' || side === 'bottom';
     const presets = horizontalEdge
         ? [
@@ -604,7 +777,7 @@ function initReaderLayoutCard(card, isMobDevice) {
         if (mobStatusEl) {
             if (isCollapsed) {
                 mobStatusEl.classList.remove('is-adjusted');
-                const sideName = TAB_SIDE_LABELS[mobLayout.ear.side] || '左侧';
+                const sideName = TAB_SIDE_LABELS[mobLayout.ear.side] || '右侧';
                 mobStatusEl.innerHTML = `<i class="fa-solid fa-eye-slash" aria-hidden="true"></i> 收起态：贴边按钮位于${sideName}（${mobLayout.ear.offset}%）`;
             } else {
                 mobStatusEl.classList.toggle('is-adjusted', mobLayout.adjusted);
@@ -628,7 +801,7 @@ function initReaderLayoutCard(card, isMobDevice) {
             pcNavBody.innerHTML = buildPlaceSegHtml(
                 'pc',
                 'nav',
-                normalizeBarPlacement(p.pcReadNavDir, p.pcReadNavV, p.pcReadNavH, 'left'),
+                normalizeBarPlacement(p.pcReadNavDir, p.pcReadNavV, p.pcReadNavH, 'right'),
             );
         }
         if (pcSetBody) {
@@ -645,7 +818,7 @@ function initReaderLayoutCard(card, isMobDevice) {
             mobNavBody.innerHTML = buildPlaceSegHtml(
                 'mob',
                 'nav',
-                normalizeBarPlacement(p.mobReadNavDir, p.mobReadNavV, p.mobReadNavH, 'left'),
+                normalizeBarPlacement(p.mobReadNavDir, p.mobReadNavV, p.mobReadNavH, 'right'),
             );
         }
         if (mobSetBody) {
@@ -784,7 +957,7 @@ function initReaderLayoutCard(card, isMobDevice) {
     });
 }
 
-export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
+export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLocalCache } = {}) {
     if (!host) return;
     const p = getPrefs();
     const isMob = window.innerWidth <= 768;
@@ -797,8 +970,11 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
     const scope = p.skinScope === 'shell' ? 'shell' : 'all';
     const wsLayoutMode = p.wsLayoutMode === 'paged' ? 'paged' : 'scroll';
     const mobHubLayout = p.mobHubLayout === 'list' ? 'list' : 'grid';
+    const shelfMobToolbarMode =
+        p.shelfMobToolbarMode === 'button' || p.shelfMobToolbarMode === 'fixed' ? p.shelfMobToolbarMode : 'scroll';
     const skinDesc = activeSkin?.description || '跟随酒馆当前主题与自定义样式';
     const skinTitle = activeSkin?.label || '当前主题';
+    const skinOptsTitle = activeSkin?.optionsTitle || `${skinTitle}选项`;
 
     host.innerHTML = `
         <div class="st-set-page">
@@ -838,7 +1014,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                         hasSkinControls
                             ? `<div class="st-skin-opts-box">
                         <div class="st-skin-opts-head">
-                            <span class="st-skin-opts-title">${esc(skinTitle)}个性配色</span>
+                            <span class="st-skin-opts-title">${esc(skinOptsTitle)}</span>
                             ${
                                 skinModified
                                     ? `<button type="button" class="st-btn st-btn-ghost st-skin-opts-reset">
@@ -960,6 +1136,18 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                         </div>
                     </div>
 
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">手机端工具栏</span>
+                            <span class="st-set-row-s">下滑找卡时自动收起操作与标签栏，留出更大视野</span>
+                        </div>
+                        <div class="st-seg">
+                            <button type="button" data-mob-toolbar="scroll"${shelfMobToolbarMode === 'scroll' ? ' class="is-active"' : ''}>下滑隐藏</button>
+                            <button type="button" data-mob-toolbar="button"${shelfMobToolbarMode === 'button' ? ' class="is-active"' : ''}>按键收起</button>
+                            <button type="button" data-mob-toolbar="fixed"${shelfMobToolbarMode === 'fixed' ? ' class="is-active"' : ''}>始终显示</button>
+                        </div>
+                    </div>
+
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">显示角色标签</span>
@@ -1024,25 +1212,6 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                 </div>
             </section>
 
-            <section class="st-set-card">
-                <header class="st-set-card-head">
-                    <div class="st-set-card-title-row">
-                        <i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i>
-                        <h3 class="st-set-card-h">扩展兼容</h3>
-                    </div>
-                    <p class="st-set-card-desc">管理其他扩展在阅读页中的显示方式</p>
-                </header>
-                <div class="st-set-group-list">
-                    <label class="st-set-row st-set-check-row">
-                        <div class="st-set-row-info">
-                            <span class="st-set-row-t">自动整理扩展悬浮按钮</span>
-                            <span class="st-set-row-s">将其他扩展的悬浮按钮整齐停靠在阅读页边缘，避免遮挡内容</span>
-                        </div>
-                        <input type="checkbox" class="st-set-manage-floats"${p.manageFloatingWidgets !== false ? ' checked' : ''}>
-                    </label>
-                </div>
-            </section>
-
             <section class="st-set-card st-set-reader-layout-card st-set-mob-layout-card"></section>
 
             <section class="st-set-card">
@@ -1051,9 +1220,20 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                         <i class="fa-solid fa-flask" aria-hidden="true"></i>
                         <h3 class="st-set-card-h">实验性功能</h3>
                     </div>
-                    <p class="st-set-card-desc">适合需要大批量导入角色卡时按需开启</p>
+                    <p class="st-set-card-desc">默认关闭，按需开启进阶或兼容实验项</p>
                 </header>
                 <div class="st-set-group-list">
+                    <label class="st-set-row st-set-check-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">
+                                自动整理扩展悬浮按钮
+                                <span class="st-set-badge-now">实验性</span>
+                            </span>
+                            <span class="st-set-row-s">将其他扩展的悬浮按钮整齐停靠在阅读页边缘，避免遮挡内容</span>
+                        </div>
+                        <input type="checkbox" class="st-set-manage-floats"${p.manageFloatingWidgets ? ' checked' : ''}>
+                    </label>
+
                     <label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">
@@ -1064,6 +1244,31 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                         </div>
                         <input type="checkbox" class="st-set-exp-batch-importer"${p.experimentalBatchImporter ? ' checked' : ''}>
                     </label>
+
+                    <label class="st-set-row st-set-check-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">
+                                更好的模糊
+                                <span class="st-set-badge-now">实验性</span>
+                            </span>
+                            <span class="st-set-row-s">用轻量预模糊替代酒馆原生实时模糊，显著降低聊天滚动与生成时的卡顿</span>
+                        </div>
+                        <input type="checkbox" class="st-set-exp-fast-blur"${p.experimentalFastBlur ? ' checked' : ''}>
+                    </label>
+                    ${
+                        p.experimentalFastBlur
+                            ? `<div class="st-set-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">聊天区模糊强度</span>
+                            <span class="st-set-row-s">调节聊天窗口背后的壁纸模糊柔和度，开启酒馆「禁用模糊效果」时同样生效</span>
+                        </div>
+                        <div class="st-set-range-wrap">
+                            <input type="range" class="st-set-fast-blur-strength" min="2" max="28" step="1" value="${normalizeFastBlurRadius(p.fastBlurStrength)}">
+                            <span class="st-set-range-val st-val-fast-blur">${normalizeFastBlurRadius(p.fastBlurStrength)}px</span>
+                        </div>
+                    </div>`
+                            : ''
+                    }
                 </div>
             </section>
 
@@ -1088,6 +1293,12 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                     : upd.status === 'error'
                       ? upd.error || '检查更新失败，请稍后重试'
                       : '定期自动检查更新';
+        const storageUsage = getPluginLocalStorageUsage();
+        const storageSizeLabel = formatStorageBytes(storageUsage.bytes);
+        const storageDescText =
+            storageUsage.count > 0
+                ? '保存游玩时长、字数统计、分组折叠记忆等本机缓存数据'
+                : '当前浏览器暂无本机缓存数据';
         updCard.innerHTML = `
             <header class="st-set-card-head">
                 <div class="st-set-card-title-row">
@@ -1121,6 +1332,16 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                 </div>
                 <div class="st-set-row">
                     <div class="st-set-row-info">
+                        <span class="st-set-row-t">
+                            浏览器本地缓存
+                            <span class="st-set-storage-pill">${esc(storageSizeLabel)}</span>
+                        </span>
+                        <span class="st-set-row-s">${esc(storageDescText)}</span>
+                    </div>
+                    <button type="button" class="st-btn st-btn-ghost st-set-clear-cache"${storageUsage.count === 0 ? ' disabled' : ''}>清除缓存</button>
+                </div>
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
                         <span class="st-set-row-t">恢复默认设置</span>
                         <span class="st-set-row-s">将本插件的所有界面设置重置为默认值</span>
                     </div>
@@ -1137,16 +1358,55 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
         updCard.querySelector('.st-set-do-upd')?.addEventListener('click', () => {
             openUpdateModal();
         });
+        updCard.querySelector('.st-set-clear-cache')?.addEventListener('click', () => {
+            const liveUsage = getPluginLocalStorageUsage();
+            if (liveUsage.count === 0) {
+                renderUpdateCard(getUpdateState());
+                return;
+            }
+            const liveSizeText = formatStorageBytes(liveUsage.bytes);
+            openSettingsConfirmModal({
+                title: '清除浏览器本地缓存',
+                lead: `确定要清除本插件在当前浏览器中保存的本地缓存吗？当前占用约 ${liveSizeText}，清除后将清空以下内容：`,
+                items: [
+                    '角色卡游玩时长与聊天字数统计缓存（游玩时长将归零，字数会在重新查看存档时自动统计）',
+                    '设置页与书架折叠记忆、阅读提示已读记录与更新检查缓存',
+                    '本机界面设置加速缓存',
+                ],
+                safeNote: '不会删除角色卡、聊天记录、世界书、世界书分组及已同步的界面设置。',
+                confirmLabel: '确认清除',
+                onConfirm: () => {
+                    clearPluginLocalStorage({ onAfterClear: onClearLocalCache });
+                    renderUpdateCard(getUpdateState());
+                    globalThis.toastr?.success?.('已清除浏览器本地缓存');
+                },
+            });
+        });
         updCard.querySelector('.st-set-reset')?.addEventListener('click', () => {
-            resetPrefs();
-            commitSkin();
+            openSettingsConfirmModal({
+                title: '恢复默认设置',
+                lead: '确定要将本插件的所有界面设置恢复为默认值吗？此操作无法撤销，将重置以下内容：',
+                items: [
+                    '外观主题、自定义配色与生效范围（若启用了内置阅读页主题，将还原回原酒馆主题）',
+                    '书架视图、卡片宽度、点击行为与世界书默认选项',
+                    '电脑端与手机端阅读页工具栏布局、贴边按钮位置与全部实验性功能开关',
+                ],
+                safeNote: '不会删除角色卡、聊天记录、世界书、世界书分组及游玩统计。',
+                confirmLabel: '确认恢复默认',
+                onConfirm: () => {
+                    const prevNativeTheme = getPrefs().prevNativeTheme;
+                    resetPrefs();
+                    commitSkin({ prevNativeTheme });
+                    globalThis.toastr?.success?.('已恢复默认设置');
+                },
+            });
         });
     };
 
     renderUpdateCard(getUpdateState());
 
     const rerender = () => {
-        renderSettingsPage(host, { onSkinChange, onRerender });
+        renderSettingsPage(host, { onSkinChange, onRerender, onClearLocalCache });
         onRerender?.();
     };
     if (typeof host._btuUnsubUpdater === 'function') {
@@ -1161,9 +1421,10 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
         }
         renderUpdateCard(snap);
     });
-    const commitSkin = () => {
+    const commitSkin = ({ prevNativeTheme = '' } = {}) => {
         applySkin({
             syncNative: true,
+            prevNativeTheme,
             onThemeReady: () => onSkinChange?.(),
         });
         onSkinChange?.();
@@ -1221,9 +1482,13 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
                 const ctrl = ctrlByKey.get(key);
                 const extra = typeof ctrl?.onChangePatch === 'function' ? ctrl.onChangePatch(val, activeSkinOpts) : null;
                 patchSkinOptions(activeSkin.id, { [key]: val, ...(extra || null) });
-                refreshSkinTokens(activeSkin.id);
-                onSkinChange?.();
-                rerender();
+                if (ctrl?.syncNative && activeSkin.capabilities?.reader) {
+                    commitSkin();
+                } else {
+                    refreshSkinTokens(activeSkin.id);
+                    onSkinChange?.();
+                    rerender();
+                }
             });
         }
 
@@ -1288,9 +1553,13 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
 
         host.querySelector('.st-skin-opts-reset')?.addEventListener('click', () => {
             resetSkinOptions(activeSkin.id);
-            refreshSkinTokens(activeSkin.id);
-            onSkinChange?.();
-            rerender();
+            if (activeSkin.capabilities?.reader) {
+                commitSkin();
+            } else {
+                refreshSkinTokens(activeSkin.id);
+                onSkinChange?.();
+                rerender();
+            }
         });
     }
     for (const btn of host.querySelectorAll('[data-view]')) {
@@ -1302,6 +1571,12 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
     for (const btn of host.querySelectorAll('[data-click]')) {
         btn.addEventListener('click', () => {
             setPref('clickAction', btn.dataset.click);
+            rerender();
+        });
+    }
+    for (const btn of host.querySelectorAll('[data-mob-toolbar]')) {
+        btn.addEventListener('click', () => {
+            setPref('shelfMobToolbarMode', btn.dataset.mobToolbar);
             rerender();
         });
     }
@@ -1348,4 +1623,19 @@ export function renderSettingsPage(host, { onSkinChange, onRerender } = {}) {
     host.querySelector('.st-set-wi-expand-default')?.addEventListener('change', e => setPref('wiExpandContentByDefault', e.target.checked));
     host.querySelector('.st-set-manage-floats')?.addEventListener('change', e => setPref('manageFloatingWidgets', e.target.checked));
     host.querySelector('.st-set-exp-batch-importer')?.addEventListener('change', e => setPref('experimentalBatchImporter', e.target.checked));
+    host.querySelector('.st-set-exp-fast-blur')?.addEventListener('change', e => {
+        setPref('experimentalFastBlur', e.target.checked);
+        rerender();
+    });
+
+    const fbIn = host.querySelector('.st-set-fast-blur-strength');
+    const fbVal = host.querySelector('.st-val-fast-blur');
+    fbIn?.addEventListener('input', () => {
+        const v = normalizeFastBlurRadius(fbIn.value);
+        if (fbVal) fbVal.textContent = `${v}px`;
+        syncFastBlur({ enabled: true, radius: v });
+    });
+    fbIn?.addEventListener('change', () => {
+        setPref('fastBlurStrength', normalizeFastBlurRadius(fbIn.value));
+    });
 }

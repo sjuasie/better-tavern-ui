@@ -1,36 +1,74 @@
 /**
- * 暮色纸 · 酒馆原生阅读页主题预设（BetterTavern - 暮色纸）
+ * 文库纸 / 暮色纸 共用原生阅读页主题模板工厂
+ *
+ * 职责：
+ *   - 统一维护日轻文库纸排版 CSS（含 [btu-rev:N] 版本指纹，供 native-bridge.js 自动无损升级）；
+ *   - 各皮肤只需传入独立色板参数即可生成完整酒馆原生主题 JSON 对象，消除跨皮肤重复 CSS。
  */
 
-export const DUSK_NATIVE_THEME_NAME = 'BetterTavern - 暮色纸';
+export const BUNKO_READER_REV = 2;
 
-const DUSK_CUSTOM_CSS = `/* BetterTavern Built-in Theme: 暮色纸 (Dusk) */
+export function buildBunkoNativeTheme({
+    name,
+    commentTitle,
+    colorScheme,
+    rev = BUNKO_READER_REV,
+    ril,
+    rd,
+    scrollbarColor,
+    chatBg,
+    avatarShadow,
+    mesBlockShadow,
+    dashFillHex,
+    dashFillOpacity,
+    blockquoteNestedBg,
+    blockquoteNestedBorder,
+    linkUnderlineColor,
+    codeBg,
+    codeBorder,
+    preBg,
+    preBorder,
+    hljs,
+    thBg,
+    selectionBg,
+    reasoningHeaderBg,
+    reasoningBodyBg,
+    sendFormBg,
+    sendFormShadow,
+    textareaBg,
+    textareaBorder,
+    textareaPlaceholder,
+    qrBtnBg,
+    nativeColors,
+}) {
+    const encodedDashHex = encodeURIComponent(dashFillHex);
+    const customCss = `/* BetterTavern Built-in Theme: ${commentTitle} [btu-rev:${rev}] */
 :root {
-    --ril-paper:         #1a1e24;
-    --ril-paper-soft:    rgba(38, 44, 52, 0.94);
-    --ril-paper-deep:    rgba(29, 34, 41, 0.94);
-    --ril-ink:           #c9c5be;
-    --ril-ink-soft:      rgba(201, 197, 190, 0.54);
-    --ril-ink-faint:     rgba(201, 197, 190, 0.14);
-    --ril-navy:          #7395b3;
-    --ril-navy-faint:    rgba(115, 149, 179, 0.1);
-    --ril-apricot:       #c68263;
-    --ril-apricot-faint: rgba(198, 130, 99, 0.26);
-    --ril-rule:          #7395b3;
-    --ril-note-bg:       rgba(255, 255, 255, 0.04);
-    --ril-note-shadow:   0 1px 3px rgba(0, 0, 0, 0.35);
+    --ril-paper:         ${ril.paper};
+    --ril-paper-soft:    ${ril.paperSoft};
+    --ril-paper-deep:    ${ril.paperDeep};
+    --ril-ink:           ${ril.ink};
+    --ril-ink-soft:      ${ril.inkSoft};
+    --ril-ink-faint:     ${ril.inkFaint};
+    --ril-navy:          ${ril.navy};
+    --ril-navy-faint:    ${ril.navyFaint};
+    --ril-apricot:       ${ril.apricot};
+    --ril-apricot-faint: ${ril.apricotFaint};
+    --ril-rule:          ${ril.rule};
+    --ril-note-bg:       ${ril.noteBg};
+    --ril-note-shadow:   ${ril.noteShadow};
 }
 
 body.st-modern :is(#st-read-left, #st-read-right, #st-read-hint) {
-    --rd-surface:       rgba(32, 37, 45, 0.95);
-    --rd-hover:         rgba(44, 51, 61, 0.98);
-    --rd-fg:            #d4d0c8;
-    --rd-fg-muted:      rgba(201, 197, 190, 0.72);
-    --rd-border:        rgba(201, 197, 190, 0.16);
-    --rd-accent:        #7395b3;
-    --rd-accent-bg:     rgba(115, 149, 179, 0.18);
-    --rd-accent-border: rgba(115, 149, 179, 0.48);
-    --rd-shadow:        0 4px 16px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    --rd-surface:       ${rd.surface};
+    --rd-hover:         ${rd.hover};
+    --rd-fg:            ${rd.fg};
+    --rd-fg-muted:      ${rd.fgMuted};
+    --rd-border:        ${rd.border};
+    --rd-accent:        ${rd.accent};
+    --rd-accent-bg:     ${rd.accentBg};
+    --rd-accent-border: ${rd.accentBorder};
+    --rd-shadow:        ${rd.shadow};
 }
 
 body:not(.st-shelf-open) {
@@ -40,14 +78,14 @@ body:not(.st-shelf-open) {
 #sheld,
 #chat,
 #form_sheld {
-    color-scheme: dark;
+    color-scheme: ${colorScheme};
     color: var(--ril-ink);
     text-shadow: none;
-    scrollbar-color: rgba(201, 197, 190, 0.22) transparent;
+    scrollbar-color: ${scrollbarColor} transparent;
 }
 
 #chat {
-    background-color: rgba(26, 30, 36, 0.95) !important;
+    background-color: ${chatBg} !important;
     background-image: none !important;
     border-color: var(--ril-ink-faint) !important;
     color: var(--ril-ink) !important;
@@ -108,7 +146,7 @@ body:not(.st-shelf-open) {
 
 #chat .mes .mesAvatarWrapper .avatar {
     transform: rotate(-6deg);
-    box-shadow: 0 0 0 1px var(--ril-ink-faint), 0 1px 3px rgba(0, 0, 0, 0.32);
+    box-shadow: ${avatarShadow};
 }
 
 #chat .mes[is_user='true'] .mesAvatarWrapper .avatar {
@@ -152,7 +190,7 @@ body:not(.st-shelf-open) {
     padding: 62px 26px 30px !important;
     background: var(--ril-paper-deep) !important;
     border: 1px solid var(--ril-ink-faint) !important;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18) !important;
+    box-shadow: ${mesBlockShadow} !important;
 }
 
 #chat .mes[is_user='true'] .mes_block {
@@ -241,7 +279,7 @@ body:not(.st-shelf-open) {
 #chat .mes .mes_text p {
     margin: 0 0 0.6em;
     text-indent: 2em;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='40' viewBox='0 0 9 40' preserveAspectRatio='none'%3E%3Crect x='0' y='33' width='4' height='1.5' fill='%237395B3' fill-opacity='0.55'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='40' viewBox='0 0 9 40' preserveAspectRatio='none'%3E%3Crect x='0' y='33' width='4' height='1.5' fill='${encodedDashHex}' fill-opacity='${dashFillOpacity}'/%3E%3C/svg%3E");
     background-size: 9px 1.85em;
     background-repeat: repeat;
 }
@@ -307,8 +345,8 @@ body:not(.st-shelf-open) {
 }
 
 #chat .mes .mes_text blockquote blockquote {
-    background: rgba(115, 149, 179, 0.06);
-    border-left-color: rgba(115, 149, 179, 0.5);
+    background: ${blockquoteNestedBg};
+    border-left-color: ${blockquoteNestedBorder};
 }
 
 #chat .mes .mes_text hr {
@@ -334,21 +372,21 @@ body:not(.st-shelf-open) {
 
 #chat .mes .mes_text a {
     color: var(--ril-navy);
-    text-decoration-color: rgba(115, 149, 179, 0.45);
+    text-decoration-color: ${linkUnderlineColor};
     text-underline-offset: 4px;
 }
 
 #chat .mes .mes_text code {
-    background: rgba(201, 197, 190, 0.06);
-    border: 1px solid rgba(201, 197, 190, 0.13);
+    background: ${codeBg};
+    border: 1px solid ${codeBorder};
     border-radius: 0;
     padding: 0.08em 0.35em;
     color: var(--ril-ink);
 }
 
 #chat .mes .mes_text pre {
-    background: rgba(201, 197, 190, 0.05);
-    border: 1px solid rgba(201, 197, 190, 0.13);
+    background: ${preBg};
+    border: 1px solid ${preBorder};
     border-radius: 0;
     padding: 12px 14px;
 }
@@ -372,31 +410,31 @@ body:not(.st-shelf-open) {
 }
 
 #chat .mes .mes_text pre code .hljs-comment,
-#chat .mes .mes_text pre code .hljs-quote { color: #837e76; font-style: italic; }
+#chat .mes .mes_text pre code .hljs-quote { color: ${hljs.comment}; font-style: italic; }
 #chat .mes .mes_text pre code .hljs-keyword,
 #chat .mes .mes_text pre code .hljs-selector-tag,
 #chat .mes .mes_text pre code .hljs-literal,
 #chat .mes .mes_text pre code .hljs-doctag,
-#chat .mes .mes_text pre code .hljs-name { color: #7395b3; font-weight: 600; }
+#chat .mes .mes_text pre code .hljs-name { color: ${hljs.keyword}; font-weight: 600; }
 #chat .mes .mes_text pre code .hljs-string,
 #chat .mes .mes_text pre code .hljs-regexp,
-#chat .mes .mes_text pre code .hljs-addition { color: #9dbe8e; }
+#chat .mes .mes_text pre code .hljs-addition { color: ${hljs.string}; }
 #chat .mes .mes_text pre code .hljs-number,
 #chat .mes .mes_text pre code .hljs-symbol,
 #chat .mes .mes_text pre code .hljs-bullet,
-#chat .mes .mes_text pre code .hljs-meta { color: #d9a184; }
+#chat .mes .mes_text pre code .hljs-meta { color: ${hljs.number}; }
 #chat .mes .mes_text pre code .hljs-title,
 #chat .mes .mes_text pre code .hljs-section,
-#chat .mes .mes_text pre code .hljs-built_in { color: #8fb0ce; font-weight: 600; }
+#chat .mes .mes_text pre code .hljs-built_in { color: ${hljs.title}; font-weight: 600; }
 #chat .mes .mes_text pre code .hljs-type,
-#chat .mes .mes_text pre code .hljs-class .hljs-title { color: #b39bc9; }
+#chat .mes .mes_text pre code .hljs-class .hljs-title { color: ${hljs.type}; }
 #chat .mes .mes_text pre code .hljs-subst,
 #chat .mes .mes_text pre code .hljs-params,
 #chat .mes .mes_text pre code .hljs-property,
 #chat .mes .mes_text pre code .hljs-attr,
 #chat .mes .mes_text pre code .hljs-variable,
-#chat .mes .mes_text pre code .hljs-template-variable { color: #c9c5be; }
-#chat .mes .mes_text pre code .hljs-deletion { color: #c98a8a; }
+#chat .mes .mes_text pre code .hljs-template-variable { color: ${hljs.variable}; }
+#chat .mes .mes_text pre code .hljs-deletion { color: ${hljs.deletion}; }
 
 #chat .mes .mes_text table {
     border-collapse: collapse;
@@ -410,23 +448,23 @@ body:not(.st-shelf-open) {
 }
 
 #chat .mes .mes_text th {
-    background: rgba(115, 149, 179, 0.14);
+    background: ${thBg};
     font-weight: 600;
 }
 
 #chat .mes .mes_text ::selection,
 #chat .mes .mes_text::selection {
-    background: rgba(115, 149, 179, 0.3);
+    background: ${selectionBg};
 }
 
 #chat .mes_reasoning_header {
-    background: rgba(115, 149, 179, 0.14) !important;
+    background: ${reasoningHeaderBg} !important;
     color: var(--ril-ink) !important;
     border-radius: 0;
 }
 
 #chat .mes_reasoning_body {
-    background: rgba(115, 149, 179, 0.08) !important;
+    background: ${reasoningBodyBg} !important;
     color: var(--ril-ink) !important;
     border-radius: 0;
 }
@@ -457,10 +495,10 @@ body:not(.st-shelf-open) {
 
 #send_form {
     position: relative;
-    background: rgba(28, 32, 39, 0.97) !important;
+    background: ${sendFormBg} !important;
     border: 1px solid var(--ril-ink-faint) !important;
     border-radius: 0 !important;
-    box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.28) !important;
+    box-shadow: ${sendFormShadow} !important;
     color: var(--ril-ink) !important;
 }
 
@@ -478,15 +516,15 @@ body:not(.st-shelf-open) {
 }
 
 #send_textarea {
-    background: rgba(201, 197, 190, 0.07) !important;
+    background: ${textareaBg} !important;
     color: var(--ril-ink) !important;
-    border: 1px solid rgba(201, 197, 190, 0.14) !important;
+    border: 1px solid ${textareaBorder} !important;
     border-radius: 0 !important;
     text-shadow: none !important;
 }
 
 #send_textarea::placeholder {
-    color: rgba(201, 197, 190, 0.38) !important;
+    color: ${textareaPlaceholder} !important;
 }
 
 #qr--popoutTrigger {
@@ -523,7 +561,7 @@ body:not(.st-shelf-open) {
 }
 
 #qr--bar .menu_button {
-    background: rgba(38, 44, 52, 0.9) !important;
+    background: ${qrBtnBg} !important;
     color: var(--ril-ink) !important;
     border: 1px solid var(--ril-ink-faint) !important;
     border-radius: 0 !important;
@@ -553,21 +591,20 @@ body:not(.st-shelf-open) {
     }
 }`;
 
-export function buildDuskNativeTheme() {
     return {
-        name: DUSK_NATIVE_THEME_NAME,
+        name,
         blur_strength: 0,
-        main_text_color: 'rgba(201, 197, 190, 1)',
-        italics_text_color: 'rgba(115, 149, 179, 1)',
-        underline_text_color: 'rgba(198, 130, 99, 1)',
-        quote_text_color: 'rgba(115, 149, 179, 1)',
-        blur_tint_color: 'rgba(28, 32, 39, 0.97)',
-        chat_tint_color: 'rgba(26, 30, 36, 0.95)',
-        user_mes_blur_tint_color: 'rgba(38, 44, 52, 0.94)',
-        bot_mes_blur_tint_color: 'rgba(29, 34, 41, 0.94)',
+        main_text_color: nativeColors.mainText,
+        italics_text_color: nativeColors.italicsText,
+        underline_text_color: nativeColors.underlineText,
+        quote_text_color: nativeColors.quoteText,
+        blur_tint_color: nativeColors.blurTint,
+        chat_tint_color: nativeColors.chatTint,
+        user_mes_blur_tint_color: nativeColors.userMesBlurTint,
+        bot_mes_blur_tint_color: nativeColors.botMesBlurTint,
         shadow_color: 'rgba(0, 0, 0, 0)',
         shadow_width: 0,
-        border_color: 'rgba(201, 197, 190, 0.14)',
+        border_color: nativeColors.border,
         font_scale: 1,
         fast_ui_mode: false,
         waifuMode: false,
@@ -582,6 +619,6 @@ export function buildDuskNativeTheme() {
         hideChatAvatars_enabled: false,
         message_token_count_enabled: false,
         expand_message_actions: false,
-        custom_css: DUSK_CUSTOM_CSS,
+        custom_css: customCss,
     };
 }

@@ -45,6 +45,7 @@ const LONG_PRESS_MS = 420;
 const LONG_PRESS_MOVE_TOL = 8;
 const COLLAPSE_HEIGHT_PX = 360;
 const SEARCH_DEBOUNCE_MS = 150;
+const PC_TWO_COL_MIN_WIDTH = 768;
 
 const POSITIONS = [
     { value: 0, short: '定义前', label: '角色定义之前' },
@@ -204,6 +205,9 @@ const state = {
     entryBatchPosOpen: false,
     entryDragCleanup: null,
     suppressEntryClickUntil: 0,
+    entryMeasureRaf: 0,
+    entryMeasuredContentH: 0,
+    entryListKeyCleanup: null,
 
     // 生命周期与回调
     editorResizeObserver: null,
@@ -1184,6 +1188,7 @@ function setMobileGroupDrawerOpen(open) {
 
 async function returnToHub() {
     cancelTokenCalibration();
+    cancelEntryHeightCalibration();
     closeTransferModal();
     closeApplyOrderModal();
     closeDeleteModal();
@@ -1199,6 +1204,7 @@ async function returnToHub() {
 async function openBookEditor(name) {
     if (!name) return;
     cancelTokenCalibration();
+    cancelEntryHeightCalibration();
     closeTransferModal();
     closeApplyOrderModal();
     closeDeleteModal();
@@ -1224,7 +1230,7 @@ async function openBookEditor(name) {
     syncLayerDom();
     renderEditorBanner();
     state.loadingBook = true;
-    renderEntries();
+    renderEntries({ resetScroll: true });
     renderEditor();
 
     try {
@@ -1242,7 +1248,7 @@ async function openBookEditor(name) {
     } finally {
         state.loadingBook = false;
         renderEditorBanner();
-        renderEntries();
+        renderEntries({ resetScroll: true });
         renderEditor();
     }
 }
@@ -1449,6 +1455,7 @@ function buildDeleteModalDom() {
     document.getElementById(DELETE_MODAL_ID)?.remove();
     const root = document.createElement('div');
     root.id = DELETE_MODAL_ID;
+    root.className = 'st-shell-root';
     root.setAttribute('aria-hidden', 'true');
     document.body.appendChild(root);
     state.delModalEl = root;
@@ -1882,6 +1889,7 @@ async function refreshCurrentBook() {
     if (state.saveTimer) await flushSave();
 
     const prevUid = state.selectedUid;
+    const prevScrollTop = state.els?.entryList?.scrollTop ?? 0;
     state.loadingBook = true;
     renderEntries();
     try {
@@ -1906,6 +1914,10 @@ async function refreshCurrentBook() {
         state.loadingBook = false;
         renderEditorBanner();
         renderEntries();
+        if (state.els?.entryList && prevScrollTop > 0) {
+            const maxS = Math.max(0, state.els.entryList.scrollHeight - state.els.entryList.clientHeight);
+            state.els.entryList.scrollTop = Math.min(prevScrollTop, maxS);
+        }
         renderEditor();
     }
 }
@@ -1993,6 +2005,7 @@ async function createEntry() {
     renderEditor();
     state.mobEdPane = 'editor';
     syncLayerDom();
+    revealEntryInList(entry.uid);
     await flushSave();
     state.els?.editor?.querySelector('.st-wi-title-in')?.focus();
 }
@@ -2010,6 +2023,7 @@ async function duplicateSelectedEntry() {
         renderEditorBanner();
         renderEntries();
         renderEditor();
+        revealEntryInList(copy.uid);
         await flushSave();
     }
 }
@@ -2270,7 +2284,7 @@ function enterEntrySelectMode(initialUid = null) {
         state.selectedEntryUids.add(Number(initialUid));
         state.lastSelectedEntryUid = Number(initialUid);
     }
-    renderEntries();
+    syncEntrySelectUi();
 }
 
 function exitEntrySelectMode(shouldRender = true) {
@@ -2279,7 +2293,7 @@ function exitEntrySelectMode(shouldRender = true) {
     state.selectedEntryUids.clear();
     state.lastSelectedEntryUid = null;
     state.entryBatchPosOpen = false;
-    if (shouldRender) renderEntries();
+    if (shouldRender) syncEntrySelectUi();
 }
 
 function toggleEntrySelect(uid, { shiftKey = false } = {}) {
@@ -2300,7 +2314,7 @@ function toggleEntrySelect(uid, { shiftKey = false } = {}) {
                 else state.selectedEntryUids.delete(u);
             }
             state.lastSelectedEntryUid = numUid;
-            renderEntries();
+            syncEntrySelectUi();
             return;
         }
     }
@@ -2308,7 +2322,7 @@ function toggleEntrySelect(uid, { shiftKey = false } = {}) {
     if (state.selectedEntryUids.has(numUid)) state.selectedEntryUids.delete(numUid);
     else state.selectedEntryUids.add(numUid);
     state.lastSelectedEntryUid = numUid;
-    renderEntries();
+    syncEntrySelectUi();
 }
 
 /* ------------------------------------------------------------------ */
@@ -2540,6 +2554,7 @@ function buildGroupModalDom() {
     document.getElementById(GROUP_MODAL_ID)?.remove();
     const root = document.createElement('div');
     root.id = GROUP_MODAL_ID;
+    root.className = 'st-shell-root';
     root.setAttribute('aria-hidden', 'true');
     root.innerHTML = `
         <div class="st-wigm-card" role="dialog" aria-label="管理世界书分组">
@@ -2927,6 +2942,7 @@ function buildTransferModalDom() {
     document.getElementById(TRANSFER_MODAL_ID)?.remove();
     const root = document.createElement('div');
     root.id = TRANSFER_MODAL_ID;
+    root.className = 'st-shell-root';
     root.setAttribute('aria-hidden', 'true');
     root.innerHTML = `
         <div class="st-wigm-card" role="dialog" aria-label="转移世界书条目">
@@ -3140,6 +3156,7 @@ function buildApplyOrderModalDom() {
     document.getElementById(APPLY_ORDER_MODAL_ID)?.remove();
     const root = document.createElement('div');
     root.id = APPLY_ORDER_MODAL_ID;
+    root.className = 'st-shell-root';
     root.setAttribute('aria-hidden', 'true');
     root.innerHTML = `
         <div class="st-wigm-card st-wiao-card" role="dialog" aria-label="应用当前排序为顺序">
@@ -4232,17 +4249,358 @@ function renderEditorBanner() {
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* 第二层左侧条目目录：原地局部同步 + content-visibility 高度校准（零抽搐） */
+/* ------------------------------------------------------------------ */
+
+function isPcEntryListMode() {
+    return (
+        state.layer === 'editor' &&
+        window.innerWidth > PC_TWO_COL_MIN_WIDTH &&
+        Boolean(state.els?.entryList?.isConnected)
+    );
+}
+
+function findEntryItemEl(uid) {
+    const listEl = state.els?.entryList;
+    if (!listEl || uid === null || uid === undefined) return null;
+    const numUid = Number(uid);
+    if (!Number.isFinite(numUid)) return null;
+    return listEl.querySelector(`.st-wi-eitem[data-uid="${numUid}"]`);
+}
+
+function cancelEntryHeightCalibration() {
+    if (state.entryMeasureRaf) {
+        window.cancelAnimationFrame(state.entryMeasureRaf);
+        state.entryMeasureRaf = 0;
+    }
+}
+
+function syncCollapseAllGroupsButton() {
+    const els = state.els;
+    if (!els?.collapseGroupsBtn || !els.entryList) return;
+    if (!getPrefs().wiGroupByPos) {
+        els.collapseGroupsBtn.hidden = true;
+        return;
+    }
+    const groupEls = [...els.entryList.querySelectorAll('.st-wi-group')];
+    if (groupEls.length <= 1) {
+        els.collapseGroupsBtn.hidden = true;
+        return;
+    }
+    const allCollapsed = groupEls.every(g => g.classList.contains('is-collapsed'));
+    els.collapseGroupsBtn.hidden = false;
+    els.collapseGroupsBtn.title = allCollapsed ? '展开全部位置分组' : '折叠全部位置分组';
+    els.collapseGroupsBtn.innerHTML = allCollapsed
+        ? '<i class="fa-solid fa-angles-down"></i>'
+        : '<i class="fa-solid fa-angles-up"></i>';
+}
+
+function calibrateEntryItemIntrinsicHeight() {
+    state.entryMeasureRaf = 0;
+    const listEl = state.els?.entryList;
+    if (!listEl || !listEl.isConnected || listEl.clientHeight <= 0) return;
+
+    const listRect = listEl.getBoundingClientRect();
+    if (listRect.height <= 0 || listRect.width <= 0) return;
+
+    // 优先取可视区首个已展开 .st-wi-eitem，实测 content-box 高度并写入 --st-wi-eitem-ch（误差 < 1px）
+    let sample = null;
+    if (listEl.scrollTop <= 4) {
+        sample = listEl.querySelector('.st-wi-group:not(.is-collapsed) .st-wi-eitem, :scope > .st-wi-eitem');
+    }
+    if (!sample) {
+        for (const item of listEl.querySelectorAll('.st-wi-eitem')) {
+            if (item.closest('.st-wi-group.is-collapsed')) continue;
+            const r = item.getBoundingClientRect();
+            if (r.height > 0 && r.bottom > listRect.top && r.top < listRect.bottom) {
+                sample = item;
+                break;
+            }
+        }
+    }
+    if (!sample) return;
+
+    const cs = getComputedStyle(sample);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const borderY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    const rect = sample.getBoundingClientRect();
+    const contentH = rect.height - padY - borderY;
+    if (Number.isFinite(contentH) && contentH >= 20 && contentH <= 180) {
+        const rounded = Math.round(contentH * 100) / 100;
+        if (Math.abs(rounded - state.entryMeasuredContentH) >= 0.5) {
+            state.entryMeasuredContentH = rounded;
+            listEl.style.setProperty('--st-wi-eitem-ch', `${rounded}px`);
+        }
+    }
+}
+
+function scheduleEntryHeightCalibration() {
+    if (state.entryMeasuredContentH > 0 || state.entryMeasureRaf) return;
+    state.entryMeasureRaf = window.requestAnimationFrame(calibrateEntryItemIntrinsicHeight);
+}
+
+function syncActiveEntrySelection(nextUid) {
+    const listEl = state.els?.entryList;
+    if (!listEl) return null;
+    const numUid = nextUid === null || nextUid === undefined ? null : Number(nextUid);
+    const hasValidUid = numUid !== null && Number.isFinite(numUid);
+
+    for (const prev of listEl.querySelectorAll('.st-wi-eitem.is-active')) {
+        if (!hasValidUid || Number(prev.dataset.uid) !== numUid) {
+            prev.classList.remove('is-active');
+        }
+    }
+
+    if (!hasValidUid) return null;
+
+    const target = findEntryItemEl(numUid);
+    if (target) {
+        target.classList.add('is-active');
+        return target;
+    }
+
+    renderEntries();
+    return findEntryItemEl(numUid);
+}
+
+function revealEntryInList(uid) {
+    const itemEl = findEntryItemEl(uid);
+    if (!itemEl) return;
+    const collapsedGroup = itemEl.closest('.st-wi-group.is-collapsed');
+    if (collapsedGroup) {
+        const gKey = collapsedGroup.dataset.wiGroup;
+        if (gKey) state.collapsedGroups.delete(gKey);
+        collapsedGroup.classList.remove('is-collapsed');
+        syncCollapseAllGroupsButton();
+    }
+    itemEl.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
+}
+
+function bindEntryListKeyboardNav(listEl) {
+    if (!listEl) return () => {};
+
+    const onKeyDown = event => {
+        if (!isPcEntryListMode() || state.entrySelectMode || state.entryDragCleanup) return;
+        if (
+            state.delModalOpen ||
+            state.groupModalOpen ||
+            state.transferModalOpen ||
+            state.applyOrderModalOpen ||
+            document.querySelector('dialog[open], .popup[open]')
+        ) {
+            return;
+        }
+        const target = event.target;
+        if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) {
+            return;
+        }
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+
+        const items = [...listEl.querySelectorAll('.st-wi-eitem')].filter(
+            el => !el.closest('.st-wi-group.is-collapsed'),
+        );
+        if (items.length === 0) return;
+
+        event.preventDefault();
+        const curIdx = items.findIndex(el => Number(el.dataset.uid) === state.selectedUid);
+        let nextIdx;
+        if (curIdx < 0) {
+            nextIdx = event.key === 'ArrowDown' ? 0 : items.length - 1;
+        } else {
+            nextIdx =
+                event.key === 'ArrowDown'
+                    ? Math.min(items.length - 1, curIdx + 1)
+                    : Math.max(0, curIdx - 1);
+        }
+        const nextUid = Number(items[nextIdx]?.dataset.uid);
+        if (!Number.isFinite(nextUid) || nextUid === state.selectedUid) return;
+
+        state.selectedUid = nextUid;
+        state.contentExpanded = defaultContentExpanded();
+        syncActiveEntrySelection(nextUid);
+        revealEntryInList(nextUid);
+        renderEditor();
+        state.mobEdPane = 'editor';
+        syncLayerDom();
+    };
+
+    listEl.addEventListener('keydown', onKeyDown);
+    return () => {
+        listEl.removeEventListener('keydown', onKeyDown);
+    };
+}
+
+function syncEntrySelectUi() {
+    const els = state.els;
+    if (!els) return;
+
+    els.studio.classList.toggle('is-wi-entry-selecting', state.entrySelectMode);
+    if (els.entrySelectBtn) {
+        els.entrySelectBtn.classList.toggle('is-active', state.entrySelectMode);
+        els.entrySelectBtn.innerHTML = state.entrySelectMode
+            ? `<i class="fa-solid fa-check-double"></i><span>退出</span>`
+            : `<i class="fa-regular fa-square-check"></i><span>多选</span>`;
+    }
+
+    if (els.entryList) {
+        for (const item of els.entryList.querySelectorAll('.st-wi-eitem')) {
+            const uid = Number(item.dataset.uid);
+            const selected = state.entrySelectMode && state.selectedEntryUids.has(uid);
+            const wasSelected = item.classList.contains('is-selected');
+            if (selected !== wasSelected) {
+                item.classList.toggle('is-selected', selected);
+                const chk = item.querySelector('.st-wi-echk');
+                if (chk) {
+                    chk.classList.toggle('is-checked', selected);
+                    chk.innerHTML = selected ? '<i class="fa-solid fa-check"></i>' : '';
+                }
+            }
+        }
+    }
+
+    renderEntryBatchBar(state.entrySelectMode ? getVisibleSortedEntries() : []);
+}
+
+function getExpectedEntryViewUids(sorted, grouped) {
+    if (!grouped) return sorted.map(e => Number(e.uid));
+    const groupMap = new Map();
+    for (const entry of sorted) {
+        const g = entryGroupInfo(entry);
+        if (!groupMap.has(g.key)) groupMap.set(g.key, { ...g, items: [] });
+        groupMap.get(g.key).items.push(entry);
+    }
+    const groups = [...groupMap.values()].sort((a, b) => a.rank - b.rank);
+    const out = [];
+    for (const g of groups) {
+        for (const item of g.items) out.push(Number(item.uid));
+    }
+    return out;
+}
+
+function entryCardSubHtml(entry, { sortId = 'priority' } = {}) {
+    const uid = Number(entry.uid);
+    const keys = (entry.key ?? []).filter(Boolean).slice(0, 3);
+    const len = String(entry.content ?? '').length;
+    const probNum = entryNum(entry.probability, 100);
+    const showProb = (entry.useProbability !== false && probNum < 100) || sortId === 'prob_asc' || sortId === 'prob_desc';
+    const showUid = sortId === 'uid_asc' || sortId === 'uid_desc';
+    return `
+                <span class="st-wi-epos">${esc(posShortLabel(entry))}</span>
+                ${showProb ? `<span class="st-wi-emeta" title="触发概率">${probNum}%</span>` : ''}
+                ${showUid ? `<span class="st-wi-emeta" title="条目 UID">UID ${uid}</span>` : ''}
+                <span class="st-wi-elen">${len}字</span>
+                ${keys.length > 0 ? `<span class="st-wi-ekey-inline">${esc(keys.join(' · '))}</span>` : ''}`;
+}
+
+function patchEntryCardInPlace(uid) {
+    const els = state.els;
+    if (!els?.entryList || !state.selectedBook || state.loadingBook) return false;
+    const numUid = Number(uid);
+    const entry = Number.isFinite(numUid) ? state.bookData?.entries?.[numUid] : null;
+    if (!entry) {
+        renderEntries();
+        return false;
+    }
+
+    const oldEl = findEntryItemEl(numUid);
+    const prefs = getPrefs();
+    const sortId = SORT_OPTIONS.some(o => o.id === prefs.wiSort) ? prefs.wiSort : 'priority';
+    const grouped = Boolean(prefs.wiGroupByPos);
+    const isCustomSort = sortId === 'custom';
+
+    const all = getEntriesArray();
+    const sorted = getVisibleSortedEntries();
+    const expectedUids = getExpectedEntryViewUids(sorted, grouped);
+    const domItems = [...els.entryList.querySelectorAll('.st-wi-eitem')];
+
+    const expectedIdx = expectedUids.indexOf(numUid);
+    if (!oldEl || expectedIdx < 0 || domItems.length !== expectedUids.length) {
+        renderEntries();
+        return false;
+    }
+
+    if (grouped) {
+        const curGroupKey = oldEl.closest('.st-wi-group')?.dataset.wiGroup ?? '';
+        if (curGroupKey !== entryGroupInfo(entry).key) {
+            renderEntries();
+            return false;
+        }
+    }
+
+    const domIdx = domItems.indexOf(oldEl);
+    if (domIdx !== expectedIdx) {
+        renderEntries();
+        return false;
+    }
+    const prevDomUid = domIdx > 0 ? Number(domItems[domIdx - 1].dataset.uid) : null;
+    const nextDomUid = domIdx < domItems.length - 1 ? Number(domItems[domIdx + 1].dataset.uid) : null;
+    const prevExpUid = expectedIdx > 0 ? expectedUids[expectedIdx - 1] : null;
+    const nextExpUid = expectedIdx < expectedUids.length - 1 ? expectedUids[expectedIdx + 1] : null;
+    if (prevDomUid !== prevExpUid || nextDomUid !== nextExpUid) {
+        renderEntries();
+        return false;
+    }
+
+    const active = numUid === state.selectedUid;
+    const selected = state.entrySelectMode && state.selectedEntryUids.has(numUid);
+    const strat = entryStrategyMeta(entry);
+    const orderNum = entryNum(entry.order, 100);
+    const lampTitle = `${strat.label}${entry.disable ? '（未开启）' : ''} · 点击切换触发方式`;
+    const dragTitle = isCustomSort ? '拖动调整顺序' : '拖动调整顺序（将切换为自定义排序）';
+
+    oldEl.classList.toggle('is-active', active);
+    oldEl.classList.toggle('is-selected', selected);
+    oldEl.classList.toggle('is-disabled', Boolean(entry.disable));
+
+    const chk = oldEl.querySelector('.st-wi-echk');
+    if (chk) {
+        chk.classList.toggle('is-checked', selected);
+        chk.innerHTML = selected ? '<i class="fa-solid fa-check"></i>' : '';
+    }
+    const drag = oldEl.querySelector('.st-wi-edrag');
+    if (drag) {
+        drag.classList.toggle('is-prominent', isCustomSort);
+        drag.title = dragTitle;
+    }
+    const lampBtn = oldEl.querySelector('.st-wi-lamp-btn');
+    if (lampBtn) {
+        lampBtn.title = lampTitle;
+        const lampDot = lampBtn.querySelector('.st-wi-lamp');
+        if (lampDot) lampDot.className = `st-wi-lamp ${strat.lampClass}`;
+    }
+    const nameEl = oldEl.querySelector('.st-wi-ename');
+    if (nameEl) nameEl.textContent = entryDisplayName(entry);
+    const orderEl = oldEl.querySelector('.st-wi-eorder');
+    if (orderEl) {
+        orderEl.title = `顺序 (Order) #${orderNum}`;
+        orderEl.textContent = `#${orderNum}`;
+    }
+    const swInput = oldEl.querySelector('input[data-act="toggle-entry"]');
+    if (swInput) {
+        const wantChecked = !entry.disable;
+        if (swInput.checked !== wantChecked) swInput.checked = wantChecked;
+        const swLabel = swInput.closest('.st-wi-switch');
+        if (swLabel) swLabel.title = entry.disable ? '点击开启' : '点击关闭';
+    }
+    const subEl = oldEl.querySelector('.st-wi-eitem-sub');
+    if (subEl) {
+        subEl.innerHTML = entryCardSubHtml(entry, { sortId });
+    }
+
+    if (els.entryCount) {
+        els.entryCount.textContent = `${sorted.length} / ${all.length}`;
+    }
+    return true;
+}
+
 function entryCardHtml(entry, { sortId = 'priority', isCustomSort = false } = {}) {
     const uid = Number(entry.uid);
     const active = uid === state.selectedUid;
     const selected = state.entrySelectMode && state.selectedEntryUids.has(uid);
     const strat = entryStrategyMeta(entry);
-    const keys = (entry.key ?? []).filter(Boolean).slice(0, 3);
-    const len = String(entry.content ?? '').length;
     const orderNum = entryNum(entry.order, 100);
-    const probNum = entryNum(entry.probability, 100);
-    const showProb = (entry.useProbability !== false && probNum < 100) || sortId === 'prob_asc' || sortId === 'prob_desc';
-    const showUid = sortId === 'uid_asc' || sortId === 'uid_desc';
     const lampTitle = `${strat.label}${entry.disable ? '（未开启）' : ''} · 点击切换触发方式`;
     const dragTitle = isCustomSort
         ? '拖动调整顺序'
@@ -4263,12 +4621,7 @@ function entryCardHtml(entry, { sortId = 'priority', isCustomSort = false } = {}
                     <span></span>
                 </label>
             </div>
-            <div class="st-wi-eitem-sub">
-                <span class="st-wi-epos">${esc(posShortLabel(entry))}</span>
-                ${showProb ? `<span class="st-wi-emeta" title="触发概率">${probNum}%</span>` : ''}
-                ${showUid ? `<span class="st-wi-emeta" title="条目 UID">UID ${uid}</span>` : ''}
-                <span class="st-wi-elen">${len}字</span>
-                ${keys.length > 0 ? `<span class="st-wi-ekey-inline">${esc(keys.join(' · '))}</span>` : ''}
+            <div class="st-wi-eitem-sub">${entryCardSubHtml(entry, { sortId })}
             </div>
         </div>`;
 }
@@ -4356,9 +4709,11 @@ function syncSortSelectLabels(grouped) {
     sel.title = grouped ? '排序仅作用于各位置分组内部' : '条目排序方式';
 }
 
-function renderEntries() {
+function renderEntries({ resetScroll = false } = {}) {
     const els = state.els;
     if (!els) return;
+
+    const prevScrollTop = resetScroll ? 0 : els.entryList.scrollTop;
 
     const prefs = getPrefs();
     const sortId = SORT_OPTIONS.some(o => o.id === prefs.wiSort) ? prefs.wiSort : 'priority';
@@ -4386,6 +4741,7 @@ function renderEntries() {
         els.entryCount.textContent = '';
         if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm">返回书库选择一本世界书</div>`;
+        els.entryList.scrollTop = 0;
         renderEntryBatchBar([]);
         return;
     }
@@ -4394,6 +4750,7 @@ function renderEntries() {
         els.entryCount.textContent = '';
         if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm"><i class="fa-solid fa-spinner fa-spin"></i> 正在加载条目…</div>`;
+        els.entryList.scrollTop = 0;
         renderEntryBatchBar([]);
         return;
     }
@@ -4405,6 +4762,7 @@ function renderEntries() {
     if (sorted.length === 0) {
         if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm">${all.length === 0 ? '这本世界书还是空的，点上方「+ 新增」创建条目' : '没有符合当前筛选条件的条目'}</div>`;
+        els.entryList.scrollTop = 0;
         renderEntryBatchBar([]);
         return;
     }
@@ -4421,15 +4779,6 @@ function renderEntries() {
             groupMap.get(g.key).items.push(entry);
         }
         const groups = [...groupMap.values()].sort((a, b) => a.rank - b.rank);
-        const allCollapsed = groups.length > 0 && groups.every(g => state.collapsedGroups.has(g.key));
-
-        if (els.collapseGroupsBtn) {
-            els.collapseGroupsBtn.hidden = groups.length <= 1;
-            els.collapseGroupsBtn.title = allCollapsed ? '展开全部位置分组' : '折叠全部位置分组';
-            els.collapseGroupsBtn.innerHTML = allCollapsed
-                ? '<i class="fa-solid fa-angles-down"></i>'
-                : '<i class="fa-solid fa-angles-up"></i>';
-        }
 
         els.entryList.innerHTML = groups
             .map(g => {
@@ -4447,8 +4796,18 @@ function renderEntries() {
                     </div>`;
             })
             .join('');
+
+        syncCollapseAllGroupsButton();
     }
 
+    if (resetScroll) {
+        els.entryList.scrollTop = 0;
+    } else if (prevScrollTop > 0) {
+        const maxScroll = Math.max(0, els.entryList.scrollHeight - els.entryList.clientHeight);
+        els.entryList.scrollTop = Math.min(prevScrollTop, maxScroll);
+    }
+
+    scheduleEntryHeightCalibration();
     renderEntryBatchBar(sorted);
 }
 
@@ -4876,7 +5235,7 @@ export async function mountWorldInfoView(
                             </div>
                         </div>
 
-                        <div class="st-wi-entry-list"></div>
+                        <div class="st-wi-entry-list" tabindex="-1"></div>
                         <div class="st-wi-entry-batch-bar" hidden></div>
                         <div class="st-col-resizer st-wi-resizer-entries" title="拖动调整条目列宽度" aria-hidden="true"><span></span></div>
                     </section>
@@ -4999,6 +5358,7 @@ export async function mountWorldInfoView(
     });
 
     bindEntryPointerDrag(state.els.entryList);
+    state.entryListKeyCleanup = bindEntryListKeyboardNav(state.els.entryList);
 
     /* ---------- 搜索与排序 ---------- */
 
@@ -5038,23 +5398,23 @@ export async function mountWorldInfoView(
         window.clearTimeout(state.entrySearchTimer);
         if (!state.entryQuery.trim()) {
             state.entrySearchTimer = 0;
-            renderEntries();
+            renderEntries({ resetScroll: true });
             return;
         }
         state.entrySearchTimer = window.setTimeout(() => {
             state.entrySearchTimer = 0;
-            renderEntries();
+            renderEntries({ resetScroll: true });
         }, SEARCH_DEBOUNCE_MS);
     });
 
     state.els.posSelect.addEventListener('change', () => {
         state.posFilter = state.els.posSelect.value;
-        renderEntries();
+        renderEntries({ resetScroll: true });
     });
 
     state.els.sortSelect.addEventListener('change', () => {
         setPref('wiSort', state.els.sortSelect.value);
-        renderEntries();
+        renderEntries({ resetScroll: true });
     });
 
     state.els.gveil?.addEventListener('click', () => setMobileGroupDrawerOpen(false));
@@ -5408,7 +5768,7 @@ export async function mountWorldInfoView(
                 } else {
                     for (const u of vis) state.selectedEntryUids.add(u);
                 }
-                renderEntries();
+                syncEntrySelectUi();
                 return;
             }
             if (ebarAct === 'invert') {
@@ -5417,7 +5777,7 @@ export async function mountWorldInfoView(
                     if (state.selectedEntryUids.has(u)) state.selectedEntryUids.delete(u);
                     else state.selectedEntryUids.add(u);
                 }
-                renderEntries();
+                syncEntrySelectUi();
                 return;
             }
             if (ebarAct === 'pos') {
@@ -5563,14 +5923,22 @@ export async function mountWorldInfoView(
                 return;
             }
             if (act === 'toggle-all-groups') {
-                const keys = [...new Set(getVisibleSortedEntries().map(e => entryGroupInfo(e).key))];
+                const groupEls = [...(state.els?.entryList?.querySelectorAll('.st-wi-group') ?? [])];
+                if (groupEls.length === 0) return;
+                const keys = groupEls.map(g => g.dataset.wiGroup).filter(Boolean);
                 const allCollapsed = keys.length > 0 && keys.every(k => state.collapsedGroups.has(k));
-                if (allCollapsed) {
-                    for (const k of keys) state.collapsedGroups.delete(k);
-                } else {
-                    for (const k of keys) state.collapsedGroups.add(k);
+                for (const g of groupEls) {
+                    const k = g.dataset.wiGroup;
+                    if (!k) continue;
+                    if (allCollapsed) {
+                        state.collapsedGroups.delete(k);
+                        g.classList.remove('is-collapsed');
+                    } else {
+                        state.collapsedGroups.add(k);
+                        g.classList.add('is-collapsed');
+                    }
                 }
-                renderEntries();
+                syncCollapseAllGroupsButton();
                 return;
             }
             if (act === 'backfill-memos') return void backfillEmptyMemos();
@@ -5587,7 +5955,7 @@ export async function mountWorldInfoView(
                 const cur = entryStrategy(entry);
                 const next = order[(order.indexOf(cur) + 1) % order.length];
                 setEntryStrategy(state.bookData, entry, next);
-                renderEntries();
+                patchEntryCardInPlace(uid);
                 if (uid === state.selectedUid) renderEditor();
                 scheduleSave();
                 return;
@@ -5695,16 +6063,23 @@ export async function mountWorldInfoView(
         const grpBtn = event.target.closest('[data-group-key]');
         if (grpBtn) {
             const k = grpBtn.dataset.groupKey;
-            if (state.collapsedGroups.has(k)) state.collapsedGroups.delete(k);
-            else state.collapsedGroups.add(k);
-            renderEntries();
+            const willCollapse = !state.collapsedGroups.has(k);
+            if (willCollapse) state.collapsedGroups.add(k);
+            else state.collapsedGroups.delete(k);
+            const groupEl = grpBtn.closest('.st-wi-group');
+            if (groupEl) {
+                groupEl.classList.toggle('is-collapsed', willCollapse);
+                syncCollapseAllGroupsButton();
+            } else {
+                renderEntries();
+            }
             return;
         }
 
         const filterBtn = event.target.closest('[data-ef]');
         if (filterBtn) {
             state.entryFilter = filterBtn.dataset.ef;
-            renderEntries();
+            renderEntries({ resetScroll: true });
             return;
         }
 
@@ -5715,13 +6090,22 @@ export async function mountWorldInfoView(
                 return;
             }
             const uid = Number(entryItem.dataset.uid);
+            if (!Number.isFinite(uid)) return;
             if (state.entrySelectMode) {
                 toggleEntrySelect(uid, { shiftKey: event.shiftKey });
                 return;
             }
+            const isPc = window.innerWidth > PC_TWO_COL_MIN_WIDTH;
+            if (isPc) {
+                state.els.entryList?.focus?.({ preventScroll: true });
+            }
+            if (uid === state.selectedUid && isPc) {
+                syncActiveEntrySelection(uid);
+                return;
+            }
             state.selectedUid = uid;
             state.contentExpanded = defaultContentExpanded();
-            renderEntries();
+            syncActiveEntrySelection(uid);
             renderEditor();
             state.mobEdPane = 'editor';
             syncLayerDom();
@@ -5733,7 +6117,7 @@ export async function mountWorldInfoView(
             const entry = state.bookData?.entries?.[state.selectedUid];
             if (!entry) return;
             setEntryStrategy(state.bookData, entry, strategyBtn.dataset.strategy);
-            renderEntries();
+            patchEntryCardInPlace(entry.uid);
             renderEditor();
             scheduleSave();
         }
@@ -5758,7 +6142,7 @@ export async function mountWorldInfoView(
             if (!entry) return;
             entry.disable = !target.checked;
             syncOriginalEntryField(state.bookData, entry.uid, 'disable', entry.disable);
-            renderEntries();
+            patchEntryCardInPlace(uid);
             if (uid === state.selectedUid) renderEditor();
             scheduleSave();
             return;
@@ -5788,7 +6172,7 @@ export async function mountWorldInfoView(
                 const val = Boolean(target.checked);
                 entry[key] = val;
                 syncOriginalEntryField(state.bookData, entry.uid, key, val);
-                if (key === 'useProbability') renderEntries();
+                if (key === 'useProbability') patchEntryCardInPlace(entry.uid);
             }
             scheduleSave();
             return;
@@ -5811,7 +6195,7 @@ export async function mountWorldInfoView(
                 }
             }
             if (field === 'position' || field === 'role') {
-                renderEntries();
+                patchEntryCardInPlace(entry.uid);
                 renderEditor();
             }
             scheduleSave();
@@ -5866,7 +6250,9 @@ export async function mountWorldInfoView(
             }
             entry[field] = val;
             syncOriginalEntryField(state.bookData, entry.uid, field, val);
-            if (field === 'order' || field === 'depth' || field === 'probability') renderEntries();
+            if (field === 'order' || field === 'depth' || field === 'probability') {
+                patchEntryCardInPlace(entry.uid);
+            }
         }
 
         scheduleSave();
@@ -6050,6 +6436,10 @@ export function unmountWorldInfoView() {
     state.entrySearchTimer = 0;
     invalidateBoundCharsCache();
     cancelTokenCalibration();
+    cancelEntryHeightCalibration();
+    state.entryListKeyCleanup?.();
+    state.entryListKeyCleanup = null;
+    state.entryMeasuredContentH = 0;
     cancelActiveEntryDrag();
     if (state.saveTimer) {
         void flushSave();

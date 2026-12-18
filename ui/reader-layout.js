@@ -128,8 +128,8 @@ export function solveMobileReaderLayout(prefs = {}, viewport = {}, measures = {}
     const baseBox = { minX, maxX, minY, maxY };
 
     /* 1. 耳标（收起态单独展示，不与展开栏竞争空间） */
-    const tabSide = MOB_TAB_SIDES.has(prefs.mobReadTabSide) ? prefs.mobReadTabSide : 'left';
-    const tabOffset = clamp(Number(prefs.mobReadTabOffset ?? 4), 0, 100);
+    const tabSide = MOB_TAB_SIDES.has(prefs.mobReadTabSide) ? prefs.mobReadTabSide : 'right';
+    const tabOffset = clamp(Number(prefs.mobReadTabOffset ?? 50), 0, 100);
     const tabPct = tabOffset / 100;
     let ear;
     if (tabSide === 'left' || tabSide === 'right') {
@@ -150,13 +150,13 @@ export function solveMobileReaderLayout(prefs = {}, viewport = {}, measures = {}
     const usePcBars = Boolean(measures.usePcBars);
     const navPlace = normalizeBarPlacement(
         usePcBars ? prefs.pcReadNavDir : prefs.mobReadNavDir,
-        usePcBars ? prefs.pcReadNavV : prefs.mobReadNavV,
+        usePcBars ? (prefs.pcReadNavV ?? 'bottom') : (prefs.mobReadNavV ?? 'bottom'),
         usePcBars ? prefs.pcReadNavH : prefs.mobReadNavH,
-        'left',
+        'right',
     );
     const setPlace = normalizeBarPlacement(
         usePcBars ? prefs.pcReadSetDir : prefs.mobReadSetDir,
-        usePcBars ? prefs.pcReadSetV : prefs.mobReadSetV,
+        usePcBars ? (prefs.pcReadSetV ?? 'middle') : (prefs.mobReadSetV ?? 'middle'),
         usePcBars ? prefs.pcReadSetH : prefs.mobReadSetH,
         'right',
     );
@@ -357,8 +357,8 @@ export function solveDesktopReaderLayout(prefs = {}, viewport = {}, measures = {
     const availW = Math.max(240, maxX - minX);
     const availH = Math.max(140, maxY - minY);
 
-    const navPlace = normalizeBarPlacement(prefs.pcReadNavDir, prefs.pcReadNavV, prefs.pcReadNavH, 'left');
-    const setPlace = normalizeBarPlacement(prefs.pcReadSetDir, prefs.pcReadSetV, prefs.pcReadSetH, 'right');
+    const navPlace = normalizeBarPlacement(prefs.pcReadNavDir, prefs.pcReadNavV ?? 'bottom', prefs.pcReadNavH, 'right');
+    const setPlace = normalizeBarPlacement(prefs.pcReadSetDir, prefs.pcReadSetV ?? 'middle', prefs.pcReadSetH, 'right');
 
     const navItemCount = Math.max(3, Number(measures.navCount) || 4);
     const setItemCount = Math.max(4, Number(measures.setCount) || 10);

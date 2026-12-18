@@ -11,9 +11,15 @@
  *   4. 所有常规设置表单与原生角色页统一限制内容最大宽度（920px），世界书双层工作室与 TT 助手保持宽屏自适应。
  */
 
-import { esc, getCtx, isTauriTavern, syncPopupSkinState } from '../shelf/util.js';
+import { esc, getCtx, isTauriTavern } from '../shelf/util.js';
+import { syncPopupSkinState } from '../themes/palette.js';
 import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
-import { renderSettingsPage } from './settings.js';
+import {
+    renderSettingsPage,
+    handleSettingsModalBack,
+    closeSettingsConfirmModal,
+    unmountSettingsConfirmModal,
+} from './settings.js';
 import { syncNativeWorldInfoSelectUI, handleWorldInfoBack } from './worldinfo.js';
 
 const WS_ID = 'st-workspace';
@@ -55,7 +61,7 @@ const MODULE_SEARCH_ALIASES = {
     'extensions-settings-button': '扩展程序 插件 图像描述 Caption 总结 Summarize Agent Regex 正则 Quick Reply 快速回复 TTS',
     'persona-management-button': '用户设定 Persona 人设 头像 简介 绑定',
     rightNavHolder: '角色管理 角色卡 编辑 描述 开场白 群聊',
-    'st-ui-settings': '界面设置 皮肤 主题 浅色 文库纸 暮色纸 书架 卡片 宽度 平铺 分页 手机 阅读页 贴边按钮 耳标 布局 横向 纵向 双击',
+    'st-ui-settings': '界面设置 皮肤 主题 极简 纸质 液态玻璃 文库纸 暮色纸 书架 卡片 宽度 手机端工具栏 下滑隐藏 按键收起 始终显示 平铺 分页 手机 阅读页 贴边按钮 耳标 布局 横向 纵向 双击 模糊 缓存 清除 清理 存储 恢复默认 重置',
 };
 
 const ALL_CLEANUP_CLASSES = [
@@ -97,6 +103,15 @@ function saveCollapsedDrawerMap() {
     if (!collapsedDrawerMap) return;
     try {
         localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(collapsedDrawerMap));
+    } catch {
+        /* 忽略 */
+    }
+}
+
+function clearCollapsedDrawerMemory() {
+    collapsedDrawerMap = {};
+    try {
+        localStorage.removeItem(COLLAPSE_STORAGE_KEY);
     } catch {
         /* 忽略 */
     }
@@ -1942,6 +1957,7 @@ export function openWorkspace(moduleId, opts = {}) {
         renderSettingsPage(state.els.stage, {
             onSkinChange: () => state.onSkinChange?.(),
             onRerender: refreshSettingsAnchors,
+            onClearLocalCache: clearCollapsedDrawerMemory,
         });
         refreshSettingsAnchors();
         state.els.stage.scrollTop = 0;
@@ -2044,6 +2060,7 @@ function hostNativeDrawer(drawerId, mode) {
 
 export function closeWorkspace() {
     if (!state.mounted || !state.activeModule) return;
+    closeSettingsConfirmModal();
     setMobMoreMenuOpen(false);
     releaseHostedPanel();
     state.activeModule = null;
@@ -2064,6 +2081,9 @@ export function isWorkspaceOpen() {
 
 export function handleWorkspaceBack() {
     if (!state.mounted || !state.activeModule) return false;
+    if (handleSettingsModalBack()) {
+        return true;
+    }
     if (state.els?.mobMoreMenu && !state.els.mobMoreMenu.hidden) {
         setMobMoreMenuOpen(false);
         return true;
@@ -2129,6 +2149,7 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
 
     const root = document.createElement('div');
     root.id = WS_ID;
+    root.className = 'st-shell-root';
     root.setAttribute('aria-hidden', 'true');
     root.innerHTML = `
         <div class="st-ws-backdrop"></div>
@@ -2355,6 +2376,7 @@ export function mountWorkspace({ onStateChange, onMountWorldInfo, onUnmountWorld
 
     state.escHandler = event => {
         if (event.key === 'Escape' && isWorkspaceOpen()) {
+            if (handleSettingsModalBack()) return;
             if (document.querySelector('dialog[open], .popup[open]')) return;
             if (state.els?.mobMoreMenu && !state.els.mobMoreMenu.hidden) {
                 setMobMoreMenuOpen(false);
@@ -2381,6 +2403,7 @@ export function unmountWorkspace() {
     }
     state.unsubPrefs?.();
     state.unsubPrefs = null;
+    unmountSettingsConfirmModal();
     document.body.classList.remove('st-mob-fullscreen');
     closeWorkspace();
     state.root?.remove();

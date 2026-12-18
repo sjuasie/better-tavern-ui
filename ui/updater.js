@@ -11,7 +11,7 @@
 
 import { esc, getCtx } from '../shelf/util.js';
 
-const FALLBACK_VERSION = '0.5.11';
+const FALLBACK_VERSION = '0.6.0';
 const REPO_OWNER = 'sjuasie';
 const REPO_NAME = 'better-tavern-ui';
 const DEFAULT_BRANCH = 'master';
@@ -672,6 +672,7 @@ function ensureUpdateModal() {
     if (modalEl && document.body.contains(modalEl)) return modalEl;
     modalEl = document.createElement('div');
     modalEl.id = MODAL_ID;
+    modalEl.className = 'st-shell-root';
     modalEl.setAttribute('aria-hidden', 'true');
     modalEl.addEventListener('click', event => {
         if (event.target === modalEl && !updating) {

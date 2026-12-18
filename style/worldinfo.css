@@ -1972,6 +1972,9 @@ body.st-modern .st-wi-entry-list {
     flex: 1 1 0%;
     min-height: 0;
     overflow-y: auto;
+    overflow-x: hidden;
+    overflow-anchor: none;
+    scrollbar-gutter: stable;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
     padding: 8px 8px 24px;
@@ -1979,6 +1982,10 @@ body.st-modern .st-wi-entry-list {
     flex-direction: column;
     gap: 6px;
     scrollbar-width: thin;
+}
+
+body.st-modern .st-wi-entry-list:focus {
+    outline: none;
 }
 
 body.st-modern .st-wi-group {
@@ -2060,7 +2067,7 @@ body.st-modern .st-wi-eitem {
     flex-direction: column;
     gap: 5px;
     content-visibility: auto;
-    contain-intrinsic-size: auto 74px;
+    contain-intrinsic-size: auto var(--st-wi-eitem-ch, 46px);
     transition: border-color 110ms ease, background-color 110ms ease;
 }
 

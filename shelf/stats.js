@@ -77,6 +77,20 @@ export function onStatsChange(fn) {
     return () => listeners.delete(fn);
 }
 
+/** 清除本机游玩时长、字数统计与最近阅读本地缓存，并同步清空内存镜像防止后续定时回写 */
+export function clearLocalStats() {
+    store = {};
+    try {
+        localStorage.removeItem(STATS_KEY);
+        localStorage.removeItem(LEGACY_STATS_KEY);
+        localStorage.removeItem(LAST_SESSION_KEY);
+        localStorage.removeItem(LEGACY_LAST_SESSION_KEY);
+    } catch {
+        /* 忽略 */
+    }
+    notify();
+}
+
 /* ------------------------------------------------------------------ */
 /* 上次会话记忆（退出到原生欢迎首页后，仍可点「继续阅读」无缝回到原存档） */
 /* ------------------------------------------------------------------ */

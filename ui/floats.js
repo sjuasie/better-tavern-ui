@@ -11,7 +11,7 @@
  *      - 窄屏/手机端阅读页（body.st-read-edge-mode）随左侧耳标同步收起与展开；
  *      - 桌面宽屏阅读页紧贴左侧栏下方整齐排布，互不遮挡也不压正文。
  *   4. 完全无损可逆：仅通过 data-btu-float-managed 与 CSS 变量 --btu-float-x/y 定位，不改写插件原有内联坐标；
- *      用户可在「界面设置」随时关闭（默认开启），关闭瞬间立即恢复各扩展原始样式与位置。
+ *      用户可在「界面设置 -> 实验性功能」按需开启（默认关闭），关闭瞬间立即恢复各扩展原始样式与位置。
  */
 
 import { rectsOverlap } from './reader-layout.js';
@@ -35,6 +35,8 @@ const OWN_IDS = new Set([
     'st-wi-transfer-modal',
     'st-wi-apply-order-modal',
     'st-wi-del-modal',
+    'st-settings-confirm-modal',
+    'st-fast-blur-layer',
 ]);
 
 const NATIVE_ST_IDS = new Set([
@@ -420,7 +422,7 @@ export function setFloatingManagerEnabled(flag) {
     }
 }
 
-export function mountFloatingManager({ enabled: initEnabled = true, getReadLeft, getReadRight, isEdgeMode } = {}) {
+export function mountFloatingManager({ enabled: initEnabled = false, getReadLeft, getReadRight, isEdgeMode } = {}) {
     if (mounted) return;
     mounted = true;
     if (typeof getReadLeft === 'function') getReadLeftEl = getReadLeft;

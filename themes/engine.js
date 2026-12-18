@@ -8,19 +8,19 @@
  *   3. 按需加载/切换/卸载皮肤专属材质样式表（shellCss -> <link data-st-modern-skin-css>），零闲置开销；
  *   4. 规范管理 body[data-sh-skin] / body[data-rd-skin] / body[data-skin-*] 与 body.st-skin-popup 门控；
  *   5. 提供实时局部刷新 refreshSkinTokens()，支持取色器拖动时 <1ms 实时换色；
- *   6. 委托 native-bridge.js 同步具备阅读页能力的内置主题。
+ *   6. 提供快照安全的 onSkinApplied() 统一订阅入口，收拢外部模块同步；
+ *   7. 委托 native-bridge.js 同步具备阅读页能力的内置主题。
  */
 
 import { getPrefs, getSkinOptions } from '../shelf/prefs.js';
-import { syncPopupSkinState } from '../shelf/util.js';
+import { syncPopupSkinState } from './palette.js';
 import { getSkinById, resolveSkinOptions } from './registry.js';
 import { syncNativeBuiltinTheme } from './native-bridge.js';
 
 const PLUGIN_ROOT_URL = new URL('../', import.meta.url);
 const VARS_STYLE_ID = 'st-modern-skin-vars';
 
-const SHELL_CONTAINERS =
-    ':is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, #st-import-modal, #st-update-modal, #st-drop-veil)';
+const SHELL_ROOT_SELECTOR = '.st-shell-root';
 
 const POPUP_CONTAINERS =
     ':is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal)';
@@ -29,6 +29,27 @@ let cssLoadSeq = 0;
 let activeCssSkinId = '';
 let activeCssHref = '';
 let appliedBodyAttrKeys = new Set();
+const skinAppliedListeners = new Set();
+
+function notifySkinApplied(detail) {
+    for (const fn of [...skinAppliedListeners]) {
+        try {
+            fn(detail);
+        } catch {
+            /* 忽略 */
+        }
+    }
+}
+
+/**
+ * 订阅皮肤应用/令牌提交事件（采用快照遍历保证重入安全）。
+ * detail: { phase: 'sync' | 'ready' | 'tokens', skinId: string, scope: 'all' | 'shell' }
+ */
+export function onSkinApplied(fn) {
+    if (typeof fn !== 'function') return () => {};
+    skinAppliedListeners.add(fn);
+    return () => skinAppliedListeners.delete(fn);
+}
 
 function buildNativeCompatVars(tone, vars, overrides = {}) {
     const isLight = tone === 'light';
@@ -165,7 +186,7 @@ function writeSkinVarRule(skinId, resolved) {
         decls.push(`    ${key}: ${val};`);
     }
     const css = [
-        `body.st-modern[data-sh-skin='${skinId}'] ${SHELL_CONTAINERS},`,
+        `body.st-modern[data-sh-skin='${skinId}'] ${SHELL_ROOT_SELECTOR},`,
         `body.st-modern[data-popup-skin='${skinId}'] ${POPUP_CONTAINERS} {`,
         ...decls,
         '}',
@@ -305,8 +326,9 @@ export function unmountSkin() {
 
 /**
  * 极速局部刷新当前皮肤动态变量与属性（拖动取色器/滑块时调用，零样式表重载、零闪屏）。
+ * 当 overrideOptions 为空（已提交配置）且非静默模式时，同步通知 onSkinApplied 订阅方。
  */
-export function refreshSkinTokens(skinId = getPrefs().skin, overrideOptions = null) {
+export function refreshSkinTokens(skinId = getPrefs().skin, overrideOptions = null, { silent = false } = {}) {
     const skinDesc = getSkinById(skinId);
     if (!skinDesc?.capabilities?.shell) return;
     const rawOpts = overrideOptions ?? getSkinOptions(skinDesc.id);
@@ -314,12 +336,22 @@ export function refreshSkinTokens(skinId = getPrefs().skin, overrideOptions = nu
     const resolved = typeof skinDesc.resolveTokens === 'function' ? skinDesc.resolveTokens(options) : null;
     writeSkinVarRule(skinDesc.id, resolved);
     syncCustomBodyAttrs(skinDesc, options);
+    if (!silent && overrideOptions === null) {
+        const scope = getPrefs().skinScope === 'shell' ? 'shell' : 'all';
+        notifySkinApplied({ phase: 'tokens', skinId: skinDesc.id, scope });
+    }
 }
 
 /**
  * 应用当前偏好中的皮肤（同步更新变量与属性，异步等待专属材质 CSS 与可选原生主题同步）。
  */
-export function applySkin({ onThemeReady, syncNative = false, forceReloadCss = false, cacheBust = '' } = {}) {
+export function applySkin({
+    onThemeReady,
+    syncNative = false,
+    forceReloadCss = false,
+    cacheBust = '',
+    prevNativeTheme = '',
+} = {}) {
     const prefs = getPrefs();
     const skinDesc = getSkinById(prefs.skin);
     const scope = prefs.skinScope === 'shell' ? 'shell' : 'all';
@@ -354,13 +386,19 @@ export function applySkin({ onThemeReady, syncNative = false, forceReloadCss = f
     }
 
     syncPopupSkinState();
+    notifySkinApplied({ phase: 'sync', skinId: skinDesc.id, scope, nativeSwitched: false });
 
     const cssReady = syncSkinStylesheet(skinDesc, { forceReload: forceReloadCss, cacheBust });
     const nativeReady = syncNative
-        ? syncNativeBuiltinTheme({ skin: skinDesc.id, skinScope: scope, userAction: true })
-        : Promise.resolve();
+        ? syncNativeBuiltinTheme({ skin: skinDesc.id, skinScope: scope, userAction: true, prevNativeTheme }).catch(() => ({
+              switched: false,
+              targetName: '',
+          }))
+        : Promise.resolve({ switched: false, targetName: '' });
 
-    return Promise.all([cssReady, nativeReady]).finally(() => {
+    return Promise.all([cssReady.catch(() => {}), nativeReady]).then(([, nativeRes]) => {
+        const nativeSwitched = Boolean(nativeRes?.switched);
+        notifySkinApplied({ phase: 'ready', skinId: skinDesc.id, scope, nativeSwitched });
         onThemeReady?.();
     });
 }

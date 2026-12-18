@@ -409,6 +409,7 @@ body.st-modern #st-workspace .st-ws-stage {
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    scrollbar-gutter: stable;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
     padding: 20px 28px 64px;
@@ -467,6 +468,12 @@ body.st-modern #st-workspace .drawer-content.st-ws-hosted::before,
 body.st-modern #st-workspace .drawer-content.st-ws-hosted::after {
     content: none !important;
     display: none !important;
+}
+
+/* 屏蔽酒馆原生寄宿内容中的高斯模糊（如 .info-block 与 .ui-widget-content 的 2× 滑块模糊），防止未开禁用模糊时设置页掉帧 */
+body.st-modern #st-workspace .drawer-content.st-ws-hosted :is(.info-block, .ui-widget-content, .draggable) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
 }
 
 /* TauriTavern 内置应用助手（#tt-assistant 挂载在 #AdvancedFormatting 中，宽屏自适应不受 920px 约束） */
@@ -921,13 +928,18 @@ body.st-modern #st-workspace .avatar-container {
 /* ---------- 界面设置页（与设置工作台一致的清晰卡片层级 + 分组头 + 行分割线） ---------- */
 
 body.st-modern #st-workspace .st-set-page {
+    width: 100%;
     max-width: 920px;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 16px;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .st-set-card {
+    width: 100%;
+    min-width: 0;
     padding: 16px 20px;
     border-radius: var(--st-r-md);
     border: 1px solid var(--sh-line-strong);
@@ -937,6 +949,7 @@ body.st-modern #st-workspace .st-set-card {
     flex-direction: column;
     gap: 0;
     scroll-margin-top: 14px;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .st-set-card-head {
@@ -988,6 +1001,8 @@ body.st-modern #st-workspace .st-set-subhead {
 body.st-modern #st-workspace .st-set-group-list {
     display: flex;
     flex-direction: column;
+    width: 100%;
+    min-width: 0;
 }
 
 body.st-modern #st-workspace .st-set-row {
@@ -998,6 +1013,13 @@ body.st-modern #st-workspace .st-set-row {
     flex-wrap: wrap;
     padding: 13px 0;
     border-top: 1px solid var(--sh-line);
+    min-width: 0;
+}
+
+body.st-modern #st-workspace .st-set-row .st-seg {
+    max-width: 100%;
+    flex-wrap: wrap;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .st-set-group-list > .st-set-row:first-child {
@@ -1106,6 +1128,164 @@ body.st-modern #st-workspace .st-set-upd-acts {
     flex-wrap: wrap;
 }
 
+body.st-modern #st-workspace .st-set-storage-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-hover);
+    color: var(--sh-fg2);
+    font-size: var(--st-fs-sm);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    vertical-align: middle;
+}
+
+body.st-modern #st-workspace .st-set-clear-cache:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+/* ---------- 设置页二次确认警告弹窗 (#st-settings-confirm-modal) ---------- */
+
+body.st-modern #st-settings-confirm-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 3056;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: var(--sh-backdrop);
+    font-family: var(--st-font);
+    color: var(--sh-fg);
+    text-shadow: none;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-settings-confirm-modal.is-open {
+    display: flex;
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-card {
+    width: min(440px, 100%);
+    max-height: min(84dvh, 560px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: var(--st-r-lg);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-main);
+    box-shadow: var(--sh-shadow-md);
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-head {
+    flex: 0 0 var(--st-bar-h);
+    height: var(--st-bar-h);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 14px 0 16px;
+    border-bottom: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
+    box-sizing: border-box;
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-ico {
+    width: var(--st-ctl-sm);
+    height: var(--st-ctl-sm);
+    display: grid;
+    place-items: center;
+    border-radius: var(--st-r-sm);
+    background: rgba(235, 87, 87, 0.14);
+    color: #ef6461;
+    font-size: var(--st-ico-md);
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-title-wrap h3 {
+    margin: 0;
+    font-size: var(--st-fs-lg);
+    font-weight: 600;
+    color: var(--sh-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-lead {
+    margin: 0;
+    font-size: var(--st-fs-md);
+    line-height: 1.55;
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-warn-box {
+    padding: 10px 12px;
+    border-radius: var(--st-r-md);
+    border: 1px solid rgba(235, 87, 87, 0.28);
+    background: rgba(235, 87, 87, 0.08);
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-list {
+    margin: 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: var(--st-fs-md);
+    line-height: 1.5;
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-safe {
+    margin: 0;
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    font-size: var(--st-fs-sm);
+    line-height: 1.5;
+    color: var(--sh-fg2);
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-safe i {
+    margin-top: 2px;
+    color: var(--sh-accent-fg);
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-settings-confirm-modal .st-sc-foot {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
+}
+
 /* ---------- 主题选择器卡片网格与单皮肤声明式配置区 ---------- */
 
 body.st-modern #st-workspace .st-skin-ctrl-stack {
@@ -1120,15 +1300,21 @@ body.st-modern #st-workspace .st-skin-ctrl-stack .st-set-row-info {
 
 body.st-modern #st-workspace .st-skin-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-    gap: 9px;
+    grid-template-columns: repeat(auto-fill, 126px);
+    gap: 10px;
     width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .st-skin-card {
     display: flex;
     flex-direction: column;
+    justify-content: space-between;
     gap: 7px;
+    width: 100%;
+    min-width: 0;
+    height: 84px;
     padding: 7px;
     border-radius: var(--st-r-md);
     border: 1.5px solid var(--sh-line-strong);
@@ -1138,14 +1324,17 @@ body.st-modern #st-workspace .st-skin-card {
     text-align: left;
     cursor: pointer;
     box-sizing: border-box;
+    overflow: hidden;
     box-shadow: var(--sh-shadow-xs);
-    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }
 
-body.st-modern #st-workspace .st-skin-card:hover {
-    border-color: var(--sh-accent);
-    background: var(--sh-bg-card-hover);
-    transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+    body.st-modern #st-workspace .st-skin-card:hover {
+        border-color: var(--sh-accent);
+        background: var(--sh-bg-card-hover);
+        transform: translateY(-1px);
+    }
 }
 
 body.st-modern #st-workspace .st-skin-card.is-active {
@@ -1158,7 +1347,9 @@ body.st-modern #st-workspace .st-skin-preview {
     position: relative;
     display: flex;
     flex-direction: column;
+    flex: 0 0 46px;
     gap: 5px;
+    width: 100%;
     height: 46px;
     padding: 6px;
     border-radius: calc(var(--st-r-sm) - 1px);
@@ -1220,17 +1411,23 @@ body.st-modern #st-workspace .st-skin-card-meta {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex: 0 0 18px;
+    height: 18px;
+    line-height: 18px;
     gap: 4px;
+    min-width: 0;
     padding: 0 2px;
 }
 
 body.st-modern #st-workspace .st-skin-card-name {
     font-size: var(--st-fs-sm);
     font-weight: 600;
+    line-height: 18px;
     color: var(--sh-fg);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
 }
 
 body.st-modern #st-workspace .st-skin-card.is-active .st-skin-card-name {
@@ -1238,12 +1435,23 @@ body.st-modern #st-workspace .st-skin-card.is-active .st-skin-card-name {
 }
 
 body.st-modern #st-workspace .st-skin-card-chk {
+    width: 14px;
+    height: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-size: var(--st-ico-sm);
     color: var(--sh-accent-fg);
-    flex: 0 0 auto;
+    flex: 0 0 14px;
+}
+
+body.st-modern #st-workspace .st-skin-card:not(.is-active) .st-skin-card-chk {
+    visibility: hidden;
 }
 
 body.st-modern #st-workspace .st-skin-opts-box {
+    width: 100%;
+    min-width: 0;
     margin: 4px 0 6px;
     padding: 12px 14px 6px;
     border-radius: var(--st-r-md);
@@ -2301,12 +2509,25 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
     }
 
     body.st-modern #st-workspace .st-skin-grid {
-        grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-        gap: 7px;
+        grid-template-columns: repeat(auto-fill, 120px);
+        gap: 8px;
+    }
+
+    body.st-modern #st-workspace .st-skin-card {
+        height: 84px;
     }
 
     body.st-modern #st-workspace .st-skin-opts-box {
         padding: 10px 11px 4px;
+    }
+
+    body.st-modern #st-workspace .st-set-row .st-seg {
+        width: 100%;
+    }
+
+    body.st-modern #st-workspace .st-set-row .st-seg button {
+        padding: 0 8px;
+        min-width: 0;
     }
 
     body.st-modern #st-workspace .st-pc-editor,
@@ -2326,6 +2547,13 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
     }
 
     body.st-modern #st-workspace .st-phone-ctrl-row {
+        gap: 8px;
+    }
+}
+
+@media (max-width: 520px) {
+    body.st-modern #st-workspace .st-skin-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
     }
 }

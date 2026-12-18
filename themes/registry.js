@@ -6,7 +6,6 @@
 import themeSkin from './skins/theme.js';
 import lightSkin from './skins/light/index.js';
 import paperSkin from './skins/paper/index.js';
-import duskSkin from './skins/dusk/index.js';
 import glassSkin from './skins/glass/index.js';
 
 const skins = new Map();
@@ -98,8 +97,12 @@ export function getNextSkinId(currentId) {
 export function getBuiltinNativeThemeNames() {
     const names = new Set();
     for (const skin of skins.values()) {
-        if (skin.capabilities?.reader && skin.nativeThemeName) {
-            names.add(skin.nativeThemeName);
+        if (!skin.capabilities?.reader) continue;
+        if (skin.nativeThemeName) names.add(skin.nativeThemeName);
+        if (Array.isArray(skin.nativeThemeNames)) {
+            for (const n of skin.nativeThemeNames) {
+                if (n) names.add(String(n));
+            }
         }
     }
     return names;
@@ -107,6 +110,29 @@ export function getBuiltinNativeThemeNames() {
 
 export function isBuiltinNativeThemeName(name) {
     return getBuiltinNativeThemeNames().has(String(name ?? ''));
+}
+
+export function matchSkinByNativeThemeName(name) {
+    const target = String(name ?? '').trim();
+    if (!target) return null;
+    for (const skin of skins.values()) {
+        if (!skin.capabilities?.reader) continue;
+        if (typeof skin.matchNativeThemeOptions === 'function') {
+            const patch = skin.matchNativeThemeOptions(target);
+            if (patch) return { skin, optionsPatch: patch };
+        }
+        if (skin.nativeThemeName === target) {
+            return { skin, optionsPatch: null };
+        }
+        if (Array.isArray(skin.nativeThemeNames) && skin.nativeThemeNames.includes(target)) {
+            return { skin, optionsPatch: null };
+        }
+    }
+    return null;
+}
+
+export function findSkinByNativeThemeName(name) {
+    return matchSkinByNativeThemeName(name)?.skin ?? null;
 }
 
 /**
@@ -139,5 +165,4 @@ export function resolveSkinOptions(skinDesc, storedOptions = null) {
 registerSkin(themeSkin);
 registerSkin(lightSkin);
 registerSkin(paperSkin);
-registerSkin(duskSkin);
 registerSkin(glassSkin);

@@ -11,7 +11,8 @@
  *      - 队列 > 50 项时提供「紧凑行 / 完整卡片」一键切换的虚拟列表、内嵌世界书批量开关、进度条、暂停与失败重试
  */
 
-import { esc, getCtx, syncModalOpenClass } from '../shelf/util.js';
+import { esc, getCtx } from '../shelf/util.js';
+import { syncModalOpenClass } from '../themes/palette.js';
 import { getPrefs } from '../shelf/prefs.js';
 
 const DROP_ID = 'st-drop-veil';
@@ -3189,6 +3190,7 @@ export function mountImporter({ onImported } = {}) {
 
     dropVeil = document.createElement('div');
     dropVeil.id = DROP_ID;
+    dropVeil.className = 'st-shell-root';
     dropVeil.setAttribute('aria-hidden', 'true');
     dropVeil.innerHTML = `
         <div class="st-drop-box">
@@ -3200,6 +3202,7 @@ export function mountImporter({ onImported } = {}) {
 
     modal = document.createElement('div');
     modal.id = MODAL_ID;
+    modal.className = 'st-shell-root';
     modal.setAttribute('aria-hidden', 'true');
     modal.innerHTML = `
         <div class="st-imp-card" role="dialog" aria-label="导入中心">

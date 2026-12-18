@@ -14,10 +14,12 @@ import { MOB_TAB_SIDES, MOB_BAR_DIRS, MOB_V_ALIGNS, MOB_H_ALIGNS } from '../ui/r
 
 const STORAGE_KEY = 'better-tavern-ui:prefs:v6';
 const LEGACY_STORAGE_KEY = 'st-modern-ui:prefs:v6';
+export const SHELF_MOB_TOOLBAR_MODES = new Set(['scroll', 'button', 'fixed']);
 
 export const DEFAULTS = {
     view: 'cover', // cover | grid | list
     shelfSort: 'recent', // recent | name_asc | name_desc | newest | oldest | fav | most_chats | least_chats | most_tokens | least_tokens | random | play | words
+    shelfMobToolbarMode: 'scroll', // scroll (下滑隐藏、上滑展开) | button (按键收起) | fixed (始终显示)
     cardWidthDesktop: 156, // 电脑端封面墙单卡宽度（px）
     cardWidthMobile: 108, // 手机端封面墙单卡宽度（px）
     sidebarWidth: 236, // 首页书架分组列宽
@@ -33,29 +35,31 @@ export const DEFAULTS = {
     wsLayoutMode: 'scroll', // scroll (全量平铺) | paged (每页一组)
     mobHubLayout: 'grid', // grid (多行网格) | list (竖向列表) —— 手机端底栏「酒馆」弹出样式
     clickAction: 'open', // open | detail
-    skin: 'theme', // 已注册的皮肤 ID（如 theme | light | paper | dusk | glass）
+    skin: 'theme', // 已注册的皮肤 ID（如 theme | light | paper | glass）
     skinScope: 'all', // all(全部界面) | shell(仅书架) —— 仅支持阅读页的皮肤生效
-    skinOptions: {}, // 按 skinId 隔离的单皮肤专属配置（如液态玻璃的色板/自定义色/明暗/底板）
+    skinOptions: {}, // 按 skinId 隔离的单皮肤专属配置（如文库纸日夜配色、液态玻璃色板/自定义色/明暗/底板）
     prevNativeTheme: '', // 切至内置全开启主题前记住的原酒馆主题名，便于切回时自动还原
     syncThemeChrome: true, // 跟随主题时同步社区主题的顶/边栏样式与自定义图标（仅锁定位置与盒模型，关闭则退回统一原生图标）
     showBadge: true,
     showTime: true,
-    manageFloatingWidgets: true, // 是否自动收纳管理社区工具悬浮按钮（互不重叠，随阅读页侧栏同步显隐）
+    manageFloatingWidgets: false, // 实验性：自动整理收纳社区工具悬浮按钮（默认关闭）
     experimentalBatchImporter: false, // 实验性：千卡级极速大批量导入引擎（IDAT 跳过切片 + 并发导入 + 可选紧凑虚拟列表）
-    mobReadTabSide: 'left', // 手机/窄屏阅读页耳标停靠边：left | right | top | bottom
-    mobReadTabOffset: 4, // 手机/窄屏阅读页耳标沿边偏移百分比（0–100）
+    experimentalFastBlur: false, // 实验性：离屏预缓存壁纸模糊引擎，替代酒馆原生高频实时模糊（默认关闭）
+    fastBlurStrength: 10, // 实验性轻量壁纸模糊强度（2–28px）
+    mobReadTabSide: 'right', // 手机/窄屏阅读页耳标停靠边：left | right | top | bottom
+    mobReadTabOffset: 50, // 手机/窄屏阅读页耳标沿边偏移百分比（0–100）
     mobReadNavDir: 'vertical', // 手机/窄屏阅读页导航栏方向：vertical | horizontal
-    mobReadNavV: 'top', // 手机/窄屏阅读页导航栏垂直位置：top | middle | bottom
-    mobReadNavH: 'left', // 手机/窄屏阅读页导航栏水平位置：left | center | right
+    mobReadNavV: 'bottom', // 手机/窄屏阅读页导航栏垂直位置：top | middle | bottom
+    mobReadNavH: 'right', // 手机/窄屏阅读页导航栏水平位置：left | center | right
     mobReadSetDir: 'vertical', // 手机/窄屏阅读页设置栏方向：vertical | horizontal
-    mobReadSetV: 'bottom', // 手机/窄屏阅读页设置栏垂直位置：top | middle | bottom
+    mobReadSetV: 'middle', // 手机/窄屏阅读页设置栏垂直位置：top | middle | bottom
     mobReadSetH: 'right', // 手机/窄屏阅读页设置栏水平位置：left | center | right
     mobReadDoubleTap: false, // 手机/窄屏阅读页双击聊天阅读区展开设置栏
     pcReadNavDir: 'vertical', // 电脑端阅读页导航栏方向：vertical | horizontal
-    pcReadNavV: 'top', // 电脑端阅读页导航栏垂直位置：top | middle | bottom
-    pcReadNavH: 'left', // 电脑端阅读页导航栏水平位置：left | center | right
+    pcReadNavV: 'bottom', // 电脑端阅读页导航栏垂直位置：top | middle | bottom
+    pcReadNavH: 'right', // 电脑端阅读页导航栏水平位置：left | center | right
     pcReadSetDir: 'vertical', // 电脑端阅读页设置栏方向：vertical | horizontal
-    pcReadSetV: 'bottom', // 电脑端阅读页设置栏垂直位置：top | middle | bottom
+    pcReadSetV: 'middle', // 电脑端阅读页设置栏垂直位置：top | middle | bottom
     pcReadSetH: 'right', // 电脑端阅读页设置栏水平位置：left | center | right
 };
 
@@ -142,13 +146,30 @@ function sanitizeOverrides(raw) {
             }
         }
     }
+    // 兼容旧版独立 dusk 皮肤：平滑合并至文库纸夜间配色（skin: 'paper', skinOptions.paper.variant: 'dusk'）
+    if (out.skin === 'dusk') {
+        out.skin = 'paper';
+        out.skinOptions = {
+            ...(out.skinOptions || {}),
+            paper: {
+                ...(out.skinOptions?.paper || {}),
+                variant: 'dusk',
+            },
+        };
+    }
     // 兼容老版本 skinScope（both / read 均平滑迁移为 all，已彻底移除「仅阅读页」）
     if (out.skinScope && out.skinScope !== 'shell') {
         out.skinScope = 'all';
     }
+    if (out.shelfMobToolbarMode && !SHELF_MOB_TOOLBAR_MODES.has(out.shelfMobToolbarMode)) {
+        delete out.shelfMobToolbarMode;
+    }
     if (out.mobReadTabSide && !MOB_TAB_SIDES.has(out.mobReadTabSide)) delete out.mobReadTabSide;
     if (out.mobReadTabOffset !== undefined) {
         out.mobReadTabOffset = Math.min(100, Math.max(0, Math.round(out.mobReadTabOffset)));
+    }
+    if (out.fastBlurStrength !== undefined) {
+        out.fastBlurStrength = Math.min(28, Math.max(2, Math.round(out.fastBlurStrength)));
     }
     if (out.mobReadNavDir && !MOB_BAR_DIRS.has(out.mobReadNavDir)) delete out.mobReadNavDir;
     if (out.mobReadNavV && !MOB_V_ALIGNS.has(out.mobReadNavV)) delete out.mobReadNavV;
@@ -304,6 +325,14 @@ export function setPref(key, value) {
         prefs.skinOptions = clean;
         persistPrefs(prefs);
         return;
+    }
+    if (key === 'fastBlurStrength') {
+        const n = Math.round(Number(value));
+        if (!Number.isFinite(n)) return;
+        value = Math.min(28, Math.max(2, n));
+    }
+    if (key === 'shelfMobToolbarMode') {
+        value = SHELF_MOB_TOOLBAR_MODES.has(value) ? value : DEFAULTS.shelfMobToolbarMode;
     }
     if (prefs[key] === value) return;
     prefs[key] = value;

@@ -13,7 +13,8 @@
  */
 
 import { BUILTIN_DRAWER_IDS, openWorkspace, closeWorkspace, getActiveWorkspaceModule, isWorkspaceOpen } from './workspace.js';
-import { esc, applyThemePalette, scheduleThemePalette, isTauriTavern } from '../shelf/util.js';
+import { esc, isTauriTavern } from '../shelf/util.js';
+import { applyThemePalette, scheduleThemePalette } from '../themes/palette.js';
 import { getPrefs, onPrefsChange } from '../shelf/prefs.js';
 import { solveMobileReaderLayout, solveDesktopReaderLayout } from './reader-layout.js';
 import {
@@ -71,6 +72,8 @@ const OWN_OVERLAY_IDS = new Set([
     'st-wi-transfer-modal',
     'st-wi-apply-order-modal',
     'st-wi-del-modal',
+    'st-settings-confirm-modal',
+    'st-fast-blur-layer',
 ]);
 
 const NATIVE_CORE_IDS = new Set([
@@ -179,6 +182,12 @@ const NON_ITEM_TAGS = new Set([...NON_VISUAL_TAGS, 'HR', 'BR', 'INPUT', 'FORM'])
 /** TauriTavern 全部内置快捷工具定义（优先代理触发原菜单 DOM 节点，若未勾选到魔棒菜单则直调对应模块） */
 const TT_BUILTIN_ACTIONS = [
     {
+        id: 'tauritavern_shortcut_settings',
+        label: 'TauriTavern 设置',
+        icon: 'fa-solid fa-gear',
+        fallback: () => openTauriTavernSettingsFromRail(),
+    },
+    {
         id: 'tauritavern_shortcut_sync',
         label: '同步面板',
         icon: 'fa-solid fa-rotate',
@@ -247,6 +256,9 @@ let railSettingsBtn = null;
 let railPopupMenu = null;
 let activeRailMenu = null; // 'tt' | 'community' | null
 let railMenuItems = []; // 当前弹出纵向菜单的条目列表
+let ttSettingsOpening = false;
+let ttSettingsReparkTimer = 0;
+let ttSettingsWokeSlotId = '';
 
 let readLeft = null;
 let readRight = null;
@@ -1373,7 +1385,7 @@ function collectInputMenuEntries() {
         }
     }
 
-    // 3. 汇总 TT 菜单：完整包含 5 项内置快捷工具 + 任何动态发现的新增 TT 菜单项
+    // 3. 汇总 TT 菜单：完整包含内置快捷工具（含 TauriTavern 设置及 5 项魔棒快捷项）+ 任何动态发现的新增 TT 菜单项
     const tt = [];
     if (isTauriTavern()) {
         const usedIds = new Set();
@@ -1466,6 +1478,86 @@ function bindInputMenuObserver() {
 /* ------------------------------------------------------------------ */
 /* 首页纵向弹出菜单（TT 按钮 & 社区扩展按钮） + 手机底栏整合弹窗          */
 /* ------------------------------------------------------------------ */
+
+/** 首页「TT 工具」打开 TauriTavern 设置弹窗（兼容 Panel Runtime 休眠与动态主题保存异步读取 #themes） */
+async function openTauriTavernSettingsFromRail() {
+    if (ttSettingsOpening) return;
+    if (ttSettingsReparkTimer) {
+        clearTimeout(ttSettingsReparkTimer);
+        ttSettingsReparkTimer = 0;
+    }
+
+    ttSettingsOpening = true;
+    let fellBackToClick = false;
+
+    try {
+        // 兼容契约 #7：仅在 #themes 因休眠未挂载且 #user-settings-block 仍在文档树内时临时唤醒槽位
+        if (!(document.getElementById('themes') instanceof HTMLSelectElement)) {
+            const mgr = globalThis.__TAURITAVERN_PANEL_RUNTIME__;
+            const panel = document.getElementById('user-settings-block');
+            const slotId = panel?.dataset?.ttRuntimeSlotId;
+            if (mgr && panel instanceof HTMLElement && panel.isConnected && typeof slotId === 'string' && slotId) {
+                try {
+                    mgr.setVisible?.(slotId, true);
+                    mgr.reconcile?.();
+                    ttSettingsWokeSlotId = slotId;
+                } catch (err) {
+                    log('唤醒用户设置槽位失败:', err);
+                }
+            }
+        }
+
+        let openTauriTavernSettingsPopup = null;
+        let runTaskOrPopup = null;
+        try {
+            const [settingsMod, popupUtilsMod] = await Promise.all([
+                import('/scripts/tauri/setting/setting-panel/settings-popup.js'),
+                import('/scripts/tauri/setting/setting-panel/popup-utils.js').catch(() => null),
+            ]);
+            if (typeof settingsMod?.openTauriTavernSettingsPopup !== 'function') {
+                throw new Error('未找到 TauriTavern 设置入口');
+            }
+            openTauriTavernSettingsPopup = settingsMod.openTauriTavernSettingsPopup;
+            if (typeof popupUtilsMod?.runTaskOrPopup === 'function') {
+                runTaskOrPopup = popupUtilsMod.runTaskOrPopup;
+            }
+        } catch (importErr) {
+            const nativeBtn = document.getElementById('tauritavern_settings_button');
+            if (nativeBtn instanceof HTMLElement && nativeBtn.isConnected) {
+                fellBackToClick = true;
+                ttSettingsWokeSlotId = '';
+                nativeBtn.click();
+                return;
+            }
+            throw importErr;
+        }
+
+        if (runTaskOrPopup) {
+            await runTaskOrPopup(() => openTauriTavernSettingsPopup());
+        } else {
+            await openTauriTavernSettingsPopup();
+        }
+    } finally {
+        ttSettingsOpening = false;
+        if (ttSettingsWokeSlotId && !fellBackToClick) {
+            ttSettingsReparkTimer = window.setTimeout(() => {
+                ttSettingsReparkTimer = 0;
+                const slotId = ttSettingsWokeSlotId;
+                ttSettingsWokeSlotId = '';
+                if (!slotId || ttSettingsOpening) return;
+                const curPanel = document.getElementById('user-settings-block');
+                if (!(curPanel instanceof HTMLElement) || !curPanel.isConnected) return;
+                if (curPanel.classList.contains('openDrawer') || curPanel.classList.contains('st-ws-hosted')) return;
+                if (document.querySelector('dialog.tt-tauritavern-panel-popup[open]')) return;
+                try {
+                    globalThis.__TAURITAVERN_PANEL_RUNTIME__?.setVisible?.(slotId, false);
+                } catch {
+                    /* 忽略未注册或已销毁的槽位 */
+                }
+            }, 600);
+        }
+    }
+}
 
 function closeRailPopupMenu() {
     activeRailMenu = null;
@@ -2279,7 +2371,7 @@ function maybeShowReadHint() {
         textEl.textContent =
             mode === 'mob'
                 ? '点击贴边按钮展开工具栏，点击空白处或「收起」隐藏'
-                : '两侧为阅读导航与酒馆设置栏，可自由调整位置与排布';
+                : '阅读导航与酒馆设置栏可自由调整位置与排布';
     }
     activeHintMode = mode;
     readHint.classList.add('is-show');
@@ -2293,7 +2385,7 @@ function isDoubleTapEligibleTarget(target) {
     if (!target.closest('#sheld')) return false;
     if (
         target.closest(
-            '#form_sheld, #st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
+            '#form_sheld, #st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, #st-settings-confirm-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
         )
     ) {
         return false;
@@ -2586,6 +2678,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
 
     rail = document.createElement('nav');
     rail.id = 'st-rail';
+    rail.classList.add('st-shell-root');
     if (showTtTools) rail.classList.add('is-tt');
     rail.dataset.mobHubLayout = getPrefs().mobHubLayout === 'list' ? 'list' : 'grid';
     rail.setAttribute('aria-label', '主导航');
@@ -2625,6 +2718,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     /* 1.5 首页纵向弹出菜单（TT 按钮 & 社区扩展按钮） */
     railPopupMenu = document.createElement('div');
     railPopupMenu.id = RAIL_MENU_ID;
+    railPopupMenu.className = 'st-shell-root';
     railPopupMenu.setAttribute('role', 'menu');
     railPopupMenu.setAttribute('aria-hidden', 'true');
     document.body.appendChild(railPopupMenu);
@@ -2795,13 +2889,13 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     document.addEventListener('pointerdown', handleDocumentOutsideClick, { passive: true });
 
     mountFloatingManager({
-        enabled: getPrefs().manageFloatingWidgets !== false,
+        enabled: Boolean(getPrefs().manageFloatingWidgets),
         getReadLeft: () => readLeft,
         getReadRight: () => readRight,
         isEdgeMode: () => edgeMode,
     });
     unsubPrefs = onPrefsChange(p => {
-        setFloatingManagerEnabled(p.manageFloatingWidgets !== false);
+        setFloatingManagerEnabled(Boolean(p.manageFloatingWidgets));
         syncMobileHubLayoutPref(p);
         scheduleSyncThemeChrome();
         if (!document.body.classList.contains('st-shelf-open')) {
@@ -2912,6 +3006,12 @@ export function unmountChrome() {
     if (rafId) cancelAnimationFrame(rafId);
     clearTimeout(idleFadeTimer);
     clearTimeout(hintAutoTimer);
+    if (ttSettingsReparkTimer) {
+        clearTimeout(ttSettingsReparkTimer);
+        ttSettingsReparkTimer = 0;
+    }
+    ttSettingsOpening = false;
+    ttSettingsWokeSlotId = '';
 
     const holder = document.getElementById('top-settings-holder');
     if (holder) {

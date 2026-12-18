@@ -113,11 +113,11 @@ body.st-modern {
 }
 
 /* 跟随酒馆主题模式时，让原生表单控件（复选框/滚动条等）自动同步明暗配色方案 */
-body.st-modern[data-st-theme-tone='dark'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
+body.st-modern[data-st-theme-tone='dark'] .st-shell-root {
     color-scheme: dark;
 }
 
-body.st-modern[data-st-theme-tone='light'] :is(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-import-modal, #st-update-modal, #st-drop-veil) {
+body.st-modern[data-st-theme-tone='light'] .st-shell-root {
     color-scheme: light;
     --sh-warn: #b8640b;
 }
@@ -238,70 +238,33 @@ body.st-modern.st-skin-popup :is(#options, #extensionsMenu, .list-group) :is(a:h
     background-color: var(--sh-hover) !important;
 }
 
-/* ---------- 全局外壳级自定义 CSS 屏蔽（只保护插件自身外壳，不碰 #chat / #form_sheld） ---------- */
+/* ---------- 全局外壳级自定义 CSS 屏蔽（统一基于 .st-shell-root，只保护插件自身外壳，不碰 #chat / #form_sheld） ---------- */
 
-body.st-modern #st-rail,
-body.st-modern #st-rail-menu,
-body.st-modern #st-shelf,
-body.st-modern #st-workspace,
-body.st-modern #st-detail,
-body.st-modern #st-tag-manager,
-body.st-modern #st-batch-tag-modal,
-body.st-modern #st-batch-del-modal,
-body.st-modern #st-wi-del-modal,
-body.st-modern #st-wi-group-modal,
-body.st-modern #st-import-modal,
-body.st-modern #st-update-modal {
+body.st-modern :is(.st-shell-root, #st-workspace) {
     font-family: var(--st-font) !important;
     text-shadow: none !important;
     scrollbar-color: var(--sh-line-strong) transparent;
     scrollbar-width: thin;
 }
 
-/* 屏蔽第三方主题（如嘎嘎白/简约灰）对裸 p / h1-h6 / strong / em / span / button 的字体与间距污染 */
-body.st-modern #st-shelf button,
-body.st-modern #st-shelf input,
-body.st-modern #st-shelf select,
-body.st-modern #st-detail button,
-body.st-modern #st-detail input,
-body.st-modern #st-detail select,
-body.st-modern #st-detail textarea,
-body.st-modern #st-tag-manager button,
-body.st-modern #st-tag-manager input,
-body.st-modern #st-tag-manager select,
-body.st-modern #st-batch-tag-modal button,
-body.st-modern #st-batch-tag-modal input,
-body.st-modern #st-batch-del-modal button,
-body.st-modern #st-batch-del-modal input,
-body.st-modern #st-wi-del-modal button,
-body.st-modern #st-wi-del-modal input,
-body.st-modern #st-wi-group-modal button,
-body.st-modern #st-wi-group-modal input,
-body.st-modern #st-import-modal button,
-body.st-modern #st-import-modal input,
-body.st-modern #st-import-modal select,
-body.st-modern #st-import-modal textarea,
-body.st-modern #st-update-modal button {
+/* 屏蔽第三方主题（如嘎嘎白/简约灰）对裸 p / h1-h6 / strong / em / span / button 的字体与间距污染
+ * 排除 #st-rail（保护放行态第三方原生抽屉）、#st-rail-menu 与 #st-workspace（后者由 workspace.css 单独规范） */
+body.st-modern :is(.st-shell-root, #st-shelf):where(:not(#st-rail, #st-rail-menu, #st-workspace)) :is(button, input, select, textarea) {
     font-family: var(--st-font) !important;
     text-shadow: none !important;
     box-shadow: none;
 }
 
 /* 屏蔽社区主题（如简约灰）对裸 i（斜体）与 strong 的全局着色，避免把插件外壳里的 FontAwesome <i> 图标全部染成灰色 */
-body.st-modern :where(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) i,
-body.st-modern :where(#st-rail, #st-rail-menu, #st-shelf, #st-workspace, #st-detail, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-import-modal, #st-update-modal, #st-drop-veil) strong {
+body.st-modern :where(.st-shell-root) i,
+body.st-modern :where(.st-shell-root) strong {
     color: inherit;
 }
 
 /* 屏蔽 ST 原生 input[type='checkbox'] 的 appearance:none + background: var(--SmartThemeBodyColor) 污染
- * （否则在浅色/文库纸皮肤下未勾选复选框会变成一整块黑/深灰方块，且 accent-color 完全失效） */
-body.st-modern #st-shelf input[type='checkbox'],
-body.st-modern #st-workspace input[type='checkbox'],
-body.st-modern #st-detail input[type='checkbox'],
-body.st-modern #st-tag-manager input[type='checkbox'],
-body.st-modern #st-batch-del-modal input[type='checkbox'],
-body.st-modern #st-wi-del-modal input[type='checkbox'],
-body.st-modern #st-import-modal input[type='checkbox'],
+ * （否则在浅色/文库纸皮肤下未勾选复选框会变成一整块黑/深灰方块，且 accent-color 完全失效）
+ * 注意：排除 #st-rail / #st-rail-menu 以保护放行态第三方顶栏原生抽屉（兼容契约 #2） */
+body.st-modern :is(.st-shell-root, #st-workspace):where(:not(#st-rail, #st-rail-menu)) input[type='checkbox'],
 body.st-modern.st-skin-popup :is(dialog.popup, .popup) input[type='checkbox'] {
     appearance: auto !important;
     -webkit-appearance: checkbox !important;
@@ -318,57 +281,27 @@ body.st-modern.st-skin-popup :is(dialog.popup, .popup) input[type='checkbox'] {
     cursor: pointer;
 }
 
-body.st-modern #st-shelf input[type='checkbox']:focus-visible,
-body.st-modern #st-workspace input[type='checkbox']:focus-visible,
-body.st-modern #st-detail input[type='checkbox']:focus-visible,
-body.st-modern #st-tag-manager input[type='checkbox']:focus-visible,
-body.st-modern #st-batch-del-modal input[type='checkbox']:focus-visible,
-body.st-modern #st-wi-del-modal input[type='checkbox']:focus-visible,
-body.st-modern #st-import-modal input[type='checkbox']:focus-visible {
+body.st-modern :is(.st-shell-root, #st-workspace):where(:not(#st-rail, #st-rail-menu)) input[type='checkbox']:focus-visible {
     outline: 2px solid var(--sh-ring) !important;
     outline-offset: 2px;
 }
 
-body.st-modern #st-shelf input[type='checkbox']::before,
-body.st-modern #st-shelf input[type='checkbox']::after,
-body.st-modern #st-workspace input[type='checkbox']::before,
-body.st-modern #st-workspace input[type='checkbox']::after,
-body.st-modern #st-detail input[type='checkbox']::before,
-body.st-modern #st-detail input[type='checkbox']::after,
-body.st-modern #st-tag-manager input[type='checkbox']::before,
-body.st-modern #st-tag-manager input[type='checkbox']::after,
-body.st-modern #st-batch-del-modal input[type='checkbox']::before,
-body.st-modern #st-batch-del-modal input[type='checkbox']::after,
-body.st-modern #st-wi-del-modal input[type='checkbox']::before,
-body.st-modern #st-wi-del-modal input[type='checkbox']::after,
-body.st-modern #st-import-modal input[type='checkbox']::before,
-body.st-modern #st-import-modal input[type='checkbox']::after,
+body.st-modern :is(.st-shell-root, #st-workspace):where(:not(#st-rail, #st-rail-menu)) input[type='checkbox']::before,
+body.st-modern :is(.st-shell-root, #st-workspace):where(:not(#st-rail, #st-rail-menu)) input[type='checkbox']::after,
 body.st-modern.st-skin-popup :is(dialog.popup, .popup) input[type='checkbox']::before,
 body.st-modern.st-skin-popup :is(dialog.popup, .popup) input[type='checkbox']::after {
     display: none !important;
     content: none !important;
 }
 
-body.st-modern #st-shelf input[type='radio'],
-body.st-modern #st-workspace input[type='radio'],
-body.st-modern #st-detail input[type='radio'],
-body.st-modern #st-tag-manager input[type='radio'],
-body.st-modern #st-import-modal input[type='radio'],
-body.st-modern #st-shelf input[type='range'],
-body.st-modern #st-workspace input[type='range'],
-body.st-modern #st-detail input[type='range'],
-body.st-modern #st-tag-manager input[type='range'],
-body.st-modern #st-import-modal input[type='range'] {
+body.st-modern :is(.st-shell-root, #st-workspace):where(:not(#st-rail, #st-rail-menu)) input[type='radio'],
+body.st-modern :is(.st-shell-root, #st-workspace):where(:not(#st-rail, #st-rail-menu)) input[type='range'] {
     color-scheme: inherit !important;
     accent-color: var(--sh-accent);
     filter: none !important;
 }
 
-body.st-modern #st-shelf select option,
-body.st-modern #st-workspace select option,
-body.st-modern #st-detail select option,
-body.st-modern #st-tag-manager select option,
-body.st-modern #st-import-modal select option {
+body.st-modern :is(.st-shell-root, #st-workspace):where(:not(#st-rail, #st-rail-menu)) select option {
     background-color: var(--sh-bg-card);
     color: var(--sh-fg);
 }
@@ -380,4 +313,78 @@ body.st-modern .dragover {
     filter: none !important;
     outline: none !important;
     animation: none !important;
+}
+
+/* ==================================================================
+ * 实验性：高性能预缓存壁纸模糊引擎（body.st-fast-blur）
+ *   · 由 themes/fast-blur.js 将 #bg1 离屏降采样预模糊一次后铺于 #sheld 下方（z-index: 1）
+ *   · 自动关闭酒馆原生 17+ 处高频实时 backdrop-filter，滚动与流式输出零模糊开销
+ *   · 不干扰液态玻璃壳层独立模糊，且严守兼容红线 #2（不触碰 #st-rail / #st-read-right 定位）
+ * ================================================================== */
+
+body.st-modern.st-fast-blur #bg1 {
+    background-attachment: scroll !important;
+}
+
+body.st-modern.st-fast-blur #st-fast-blur-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background-size: 100% 100%;
+    background-position: center;
+    background-repeat: no-repeat;
+    overflow: hidden;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 140ms ease;
+}
+
+body.st-modern.st-fast-blur #st-fast-blur-layer.is-ready.is-visible {
+    opacity: 1;
+    visibility: visible;
+}
+
+body.st-modern.st-fast-blur #st-fast-blur-layer .st-fb-fallback {
+    display: none;
+    position: absolute;
+    inset: -24px;
+    background-repeat: no-repeat;
+    transform: translateZ(0);
+    pointer-events: none;
+}
+
+body.st-modern.st-fast-blur #st-fast-blur-layer.is-fallback .st-fb-fallback {
+    display: block;
+}
+
+/* 屏蔽酒馆原生全屏/高频实时高斯模糊，交由静态预缓存壁纸层接管 */
+body.st-modern.st-fast-blur :is(
+    #chat,
+    #send_form,
+    #top-bar,
+    .drawer-content,
+    .info-block,
+    .ui-widget-content,
+    .draggable,
+    #character_popup,
+    #shadow_popup,
+    #shadow_character_popup,
+    #shadow_select_chat_popup,
+    #character_popup_ok,
+    .autoComplete,
+    .autoComplete-details
+) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+body.st-modern.st-fast-blur:not([data-popup-skin='glass']) :is(#options, #extensionsMenu, .list-group) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+body.st-modern.st-fast-blur .popup[open]::backdrop {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
 }
