@@ -132,7 +132,6 @@ body.st-modern #st-import-modal .st-imp-controls {
     overflow-y: auto;
     border-bottom: 1px solid var(--sh-line);
     background: var(--sh-bg-card);
-    scrollbar-width: thin;
 }
 
 body.st-modern #st-import-modal .st-imp-controls[hidden] {
@@ -261,7 +260,6 @@ body.st-modern #st-import-modal .st-imp-list {
     flex-direction: column;
     gap: 10px;
     box-sizing: border-box;
-    scrollbar-width: thin;
 }
 
 body.st-modern #st-import-modal.is-exp-fast .st-imp-list {

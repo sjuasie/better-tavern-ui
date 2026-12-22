@@ -69,6 +69,8 @@ function buildNativeCompatVars(tone, vars, overrides = {}) {
 
     const base = isLight
         ? {
+              '--sh-scroll-thumb': '#7d7e87',
+              '--sh-scroll-thumb-hover': '#676872',
               '--SmartThemeBodyColor': fg,
               '--SmartThemeEmColor': fg2,
               '--SmartThemeUnderlineColor': accent,
@@ -110,6 +112,8 @@ function buildNativeCompatVars(tone, vars, overrides = {}) {
               '--extensions_settings-box-shadow': 'transparent',
           }
         : {
+              '--sh-scroll-thumb': '#7d7e87',
+              '--sh-scroll-thumb-hover': '#93949f',
               '--SmartThemeBodyColor': fg,
               '--SmartThemeEmColor': accent,
               '--SmartThemeUnderlineColor': accentFg,

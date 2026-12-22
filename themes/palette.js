@@ -347,6 +347,8 @@ export function applyThemePalette() {
             '--sh-fg3': rgbStr(safeFg, isDark ? 0.48 : 0.46),
             '--sh-line': isDark ? 'rgba(255, 255, 255, 0.085)' : 'rgba(15, 23, 42, 0.085)',
             '--sh-line-strong': isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.15)',
+            '--sh-scroll-thumb': '#7d7e87',
+            '--sh-scroll-thumb-hover': isDark ? '#93949f' : '#676872',
             '--sh-hover': isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.048)',
             '--sh-inset-hi': isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 255, 255, 0.9)',
             '--sh-accent': rgbStr(accent),

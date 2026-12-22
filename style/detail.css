@@ -364,7 +364,6 @@ body.st-modern #st-detail .st-tpop-list {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    scrollbar-width: thin;
 }
 
 body.st-modern #st-detail .st-tpop-item {
@@ -466,18 +465,6 @@ body.st-modern #st-detail .st-d-body {
     overflow-y: auto;
     padding: 18px 22px 28px;
     scrollbar-gutter: stable;
-    scrollbar-width: thin;
-}
-
-body.st-modern #st-detail .st-d-body::-webkit-scrollbar {
-    width: 10px;
-}
-
-body.st-modern #st-detail .st-d-body::-webkit-scrollbar-thumb {
-    background: var(--sh-line-strong);
-    border-radius: 10px;
-    border: 3px solid transparent;
-    background-clip: content-box;
 }
 
 /* ---------- 统计卡片 ---------- */
@@ -606,6 +593,13 @@ body.st-modern #st-detail .st-chats-head .st-d-h {
     margin: 0;
 }
 
+body.st-modern #st-detail .st-chats-head-ops {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
 body.st-modern #st-detail .st-btn-xs {
     height: var(--st-ctl-sm);
     padding: 0 10px;
@@ -714,6 +708,7 @@ body.st-modern #st-detail .st-chat-pill.is-branch {
     color: #2aa77a;
 }
 
+body.st-modern #st-detail .st-chat-rename-btn,
 body.st-modern #st-detail .st-chat-del-btn {
     flex: 0 0 auto;
     width: var(--st-ctl-sm);
@@ -730,6 +725,14 @@ body.st-modern #st-detail .st-chat-del-btn {
     transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
 }
 
+body.st-modern #st-detail .st-chat-rename-btn:hover,
+body.st-modern #st-detail .st-chat-rename-btn:focus-visible {
+    background: var(--sh-sel-bg);
+    border-color: var(--sh-sel-line);
+    color: var(--sh-accent-fg);
+    outline: none;
+}
+
 body.st-modern #st-detail .st-chat-del-btn:hover,
 body.st-modern #st-detail .st-chat-del-btn:focus-visible {
     background: var(--sh-danger-bg);
@@ -738,6 +741,7 @@ body.st-modern #st-detail .st-chat-del-btn:focus-visible {
     outline: none;
 }
 
+body.st-modern #st-detail .st-chat-rename-btn:disabled,
 body.st-modern #st-detail .st-chat-del-btn:disabled {
     opacity: 0.6;
     cursor: wait;
@@ -834,7 +838,28 @@ body.st-modern #st-detail .st-d-card-s {
 body.st-modern #st-detail .st-d-card-ops {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
+}
+
+body.st-modern #st-detail .st-d-embed-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg3);
+    line-height: 1.45;
+}
+
+body.st-modern #st-detail .st-d-embed-meta i {
+    color: var(--sh-accent-fg);
+    font-size: var(--st-ico-sm);
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-detail .st-d-embed-meta strong {
+    color: var(--sh-fg2);
+    font-weight: 500;
 }
 
 body.st-modern #st-detail .st-d-select {

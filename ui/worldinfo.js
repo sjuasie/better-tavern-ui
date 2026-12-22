@@ -17,6 +17,7 @@
 
 import { esc, getCtx, coverUrl, zhCollator, isTauriTavern } from '../shelf/util.js';
 import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
+import { bindSwipeDrawer } from './swipe-drawer.js';
 import {
     WI_GROUP_COLORS,
     getWorldInfoGroups,
@@ -124,6 +125,7 @@ const state = {
     els: null,
     layer: 'hub', // 'hub' (第一层：书库与分组) | 'editor' (第二层：条目选择 + 编辑)
     mobEdPane: 'entries', // 手机端第二层：'entries' | 'editor'
+    unbindSwipe: null,
 
     // 第一层状态
     books: [],
@@ -5250,6 +5252,19 @@ export async function mountWorldInfoView(
     const studio = host.querySelector('.st-wi-studio');
     const gcol = studio.querySelector('.st-wi-gcol');
     const entriesCol = studio.querySelector('.st-wi-col-entries');
+    state.unbindSwipe?.();
+    state.unbindSwipe = bindSwipeDrawer(studio, {
+        maxWidth: 768,
+        isOpen: () => Boolean(state.els?.studio?.classList.contains('is-gside-open')),
+        canOpen: () =>
+            state.layer === 'hub' &&
+            !document.querySelector(
+                '#st-wi-group-modal.is-open, #st-wi-transfer-modal.is-open, #st-wi-apply-order-modal.is-open, #st-wi-del-modal.is-open',
+            ),
+        canClose: () => state.layer === 'hub',
+        onOpen: () => setMobileGroupDrawerOpen(true),
+        onClose: () => setMobileGroupDrawerOpen(false),
+    });
 
     state.els = {
         studio,
@@ -6458,6 +6473,8 @@ export function unmountWorldInfoView() {
     state.unsubPrefs = null;
     state.editorResizeObserver?.disconnect();
     state.editorResizeObserver = null;
+    state.unbindSwipe?.();
+    state.unbindSwipe = null;
     closeApplyOrderModal();
     state.applyOrderModalEl?.remove();
     state.applyOrderModalEl = null;

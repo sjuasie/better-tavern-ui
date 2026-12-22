@@ -76,6 +76,8 @@ body.st-modern {
 
     --sh-line: rgba(255, 255, 255, 0.085);
     --sh-line-strong: rgba(255, 255, 255, 0.16);
+    --sh-scroll-thumb: #7d7e87;
+    --sh-scroll-thumb-hover: #93949f;
     --sh-hover: rgba(255, 255, 255, 0.07);
     --sh-inset-hi: rgba(255, 255, 255, 0.06);
 
@@ -120,6 +122,8 @@ body.st-modern[data-st-theme-tone='dark'] .st-shell-root {
 body.st-modern[data-st-theme-tone='light'] .st-shell-root {
     color-scheme: light;
     --sh-warn: #b8640b;
+    --sh-scroll-thumb: #7d7e87;
+    --sh-scroll-thumb-hover: #676872;
 }
 
 /* ==================================================================
@@ -243,8 +247,207 @@ body.st-modern.st-skin-popup :is(#options, #extensionsMenu, .list-group) :is(a:h
 body.st-modern :is(.st-shell-root, #st-workspace) {
     font-family: var(--st-font) !important;
     text-shadow: none !important;
-    scrollbar-color: var(--sh-line-strong) transparent;
-    scrollbar-width: thin;
+}
+
+/* 统一全站外壳与原生弹窗滚动条：
+ * 1. 轨道底色（--sh-scroll-track）严格跟随各区域主题背景色（主区/侧栏/导航条/浮层/输入框），
+ *    彻底避免透明轨道在 Windows Chromium/WebView2 合成层下透出深黑底色或与主题割裂；
+ * 2. 滑块统一采用通吃明暗主题的中性雾灰 #7d7e87（圆角细条 + 主题色留白边距）；
+ * 3. 绝不使用 :where(...)::-webkit-scrollbar（Blink 会丢弃附着在 :where() 后的规则）；
+ * 4. Firefox 通过 @supports (-moz-appearance: none) 精确回退，绝不误伤 Chromium 的 ::-webkit-scrollbar。 */
+body.st-modern .st-shell-root,
+body.st-modern.st-skin-popup :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
+    --sh-scroll-track: var(--sh-scroll-track-main, var(--sh-bg-main));
+}
+
+body.st-modern #st-shelf .st-col,
+body.st-modern #st-workspace .st-ws-sub,
+body.st-modern .st-wi-gcol {
+    --sh-scroll-track: var(--sh-scroll-track-side, var(--sh-bg-side));
+}
+
+body.st-modern #st-workspace .st-ws-mrail {
+    --sh-scroll-track: var(--sh-scroll-track-rail, var(--sh-bg-rail));
+}
+
+body.st-modern #st-shelf .st-pop-menu,
+body.st-modern #st-shelf .st-search-pop,
+body.st-modern #st-detail .st-tpop,
+body.st-modern #st-rail-menu,
+body.st-modern #st-import-modal .st-imp-controls,
+body.st-modern.st-skin-popup .select2-dropdown {
+    --sh-scroll-track: var(--sh-scroll-track-card, var(--sh-bg-card));
+}
+
+body.st-modern .st-shell-root textarea,
+body.st-modern .st-shell-root .text_pole,
+body.st-modern.st-skin-popup dialog.popup textarea,
+body.st-modern.st-skin-popup .popup textarea {
+    --sh-scroll-track: var(--sh-scroll-track-input, var(--sh-bg-input));
+}
+
+@supports not (-moz-appearance: none) {
+    body.st-modern .st-shell-root,
+    body.st-modern .st-shell-root *,
+    body.st-modern.st-skin-popup dialog.popup,
+    body.st-modern.st-skin-popup dialog.popup *,
+    body.st-modern.st-skin-popup .popup,
+    body.st-modern.st-skin-popup .popup * {
+        scrollbar-color: auto !important;
+    }
+
+    body.st-modern :where(.st-shell-root, .st-shell-root :not(.no-scrollbar)) {
+        scrollbar-width: auto;
+    }
+}
+
+body.st-modern .st-shell-root::-webkit-scrollbar,
+body.st-modern .st-shell-root *::-webkit-scrollbar,
+body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar,
+body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar,
+body.st-modern.st-skin-popup .popup::-webkit-scrollbar,
+body.st-modern.st-skin-popup .popup *::-webkit-scrollbar,
+body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+    background: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+    background-color: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+}
+
+body.st-modern .st-shell-root::-webkit-scrollbar-button,
+body.st-modern .st-shell-root *::-webkit-scrollbar-button,
+body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-button,
+body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-button,
+body.st-modern.st-skin-popup .popup::-webkit-scrollbar-button,
+body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-button {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+}
+
+body.st-modern .st-shell-root::-webkit-scrollbar-track,
+body.st-modern .st-shell-root *::-webkit-scrollbar-track,
+body.st-modern .st-shell-root::-webkit-scrollbar-track:hover,
+body.st-modern .st-shell-root *::-webkit-scrollbar-track:hover,
+body.st-modern .st-shell-root::-webkit-scrollbar-track-piece,
+body.st-modern .st-shell-root *::-webkit-scrollbar-track-piece,
+body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-track,
+body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-track,
+body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-track:hover,
+body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-track:hover,
+body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-track-piece,
+body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-track-piece,
+body.st-modern.st-skin-popup .popup::-webkit-scrollbar-track,
+body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-track,
+body.st-modern.st-skin-popup .popup::-webkit-scrollbar-track:hover,
+body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-track:hover,
+body.st-modern.st-skin-popup .popup::-webkit-scrollbar-track-piece,
+body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-track-piece,
+body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-track,
+body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-track:hover,
+body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-track-piece {
+    background: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+    background-color: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+    box-shadow: none !important;
+    border: none !important;
+}
+
+body.st-modern .st-shell-root::-webkit-scrollbar-thumb,
+body.st-modern .st-shell-root *::-webkit-scrollbar-thumb,
+body.st-modern .st-shell-root::-webkit-scrollbar-thumb:vertical,
+body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:vertical,
+body.st-modern .st-shell-root::-webkit-scrollbar-thumb:horizontal,
+body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:horizontal,
+body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-thumb,
+body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-thumb,
+body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-thumb:vertical,
+body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-thumb:vertical,
+body.st-modern.st-skin-popup .popup::-webkit-scrollbar-thumb,
+body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-thumb,
+body.st-modern.st-skin-popup .popup::-webkit-scrollbar-thumb:vertical,
+body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-thumb:vertical,
+body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-thumb,
+body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-thumb:vertical {
+    background-color: var(--sh-scroll-thumb, #7d7e87) !important;
+    box-shadow: none !important;
+    border-radius: 999px !important;
+    border: 2px solid var(--sh-scroll-track, var(--sh-bg-main)) !important;
+    background-clip: padding-box !important;
+    min-height: 32px;
+}
+
+body.st-modern .st-shell-root::-webkit-scrollbar-thumb:hover,
+body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:hover,
+body.st-modern .st-shell-root::-webkit-scrollbar-thumb:active,
+body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:active,
+body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-thumb:hover,
+body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-thumb:hover,
+body.st-modern.st-skin-popup .popup::-webkit-scrollbar-thumb:hover,
+body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-thumb:hover,
+body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-thumb:hover {
+    background-color: var(--sh-scroll-thumb-hover, #93949f) !important;
+}
+
+body.st-modern .st-shell-root::-webkit-scrollbar-corner,
+body.st-modern .st-shell-root *::-webkit-scrollbar-corner,
+body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-corner,
+body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-corner,
+body.st-modern.st-skin-popup .popup::-webkit-scrollbar-corner,
+body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-corner {
+    background: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+    background-color: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+    body.st-modern .st-shell-root::-webkit-scrollbar,
+    body.st-modern .st-shell-root *::-webkit-scrollbar,
+    body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar,
+    body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar,
+    body.st-modern.st-skin-popup .popup::-webkit-scrollbar,
+    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+    }
+
+    body.st-modern .st-shell-root::-webkit-scrollbar-thumb,
+    body.st-modern .st-shell-root *::-webkit-scrollbar-thumb,
+    body.st-modern .st-shell-root::-webkit-scrollbar-thumb:vertical,
+    body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:vertical,
+    body.st-modern .st-shell-root::-webkit-scrollbar-thumb:horizontal,
+    body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:horizontal {
+        border-width: 1px !important;
+    }
+}
+
+@supports (-moz-appearance: none) {
+    body.st-modern .st-shell-root,
+    body.st-modern .st-shell-root * {
+        scrollbar-color: var(--sh-scroll-thumb, #7d7e87) var(--sh-scroll-track, var(--sh-bg-main));
+    }
+
+    body.st-modern :where(
+        #st-shelf .st-col-scroll,
+        #st-shelf .st-main-scroll,
+        #st-shelf .st-pop-menu,
+        #st-shelf .st-search-pop-list,
+        #st-tag-manager .st-tm-list,
+        #st-batch-tag-modal .st-bt-list,
+        #st-detail .st-d-body,
+        #st-detail .st-tpop-list,
+        #st-workspace .st-ws-sub-list,
+        #st-workspace .st-ws-stage,
+        #st-import-modal .st-imp-controls,
+        #st-import-modal .st-imp-list,
+        .st-wi-gcol-scroll,
+        .st-wi-hub-scroll,
+        .st-wi-entry-list,
+        .st-wi-ed-scroll,
+        #st-wi-group-modal .st-wigm-list,
+        #st-wi-transfer-modal .st-wigm-list,
+        #st-rail-menu .st-rm-list
+    ) {
+        scrollbar-width: thin;
+    }
 }
 
 /* 屏蔽第三方主题（如嘎嘎白/简约灰）对裸 p / h1-h6 / strong / em / span / button 的字体与间距污染

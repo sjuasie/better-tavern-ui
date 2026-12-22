@@ -15,6 +15,7 @@
  */
 
 import { rectsOverlap } from './reader-layout.js';
+import { isHtmlElement } from '../shelf/util.js';
 
 const OWN_IDS = new Set([
     'st-rail',
@@ -22,6 +23,7 @@ const OWN_IDS = new Set([
     'st-shelf',
     'st-workspace',
     'st-detail',
+    'st-timeline-modal',
     'st-read-left',
     'st-read-right',
     'st-read-hint',
@@ -31,6 +33,7 @@ const OWN_IDS = new Set([
     'st-tag-manager',
     'st-batch-tag-modal',
     'st-batch-del-modal',
+    'st-batch-lore-modal',
     'st-wi-group-modal',
     'st-wi-transfer-modal',
     'st-wi-apply-order-modal',
@@ -119,7 +122,7 @@ let getReadRightEl = () => document.getElementById('st-read-right');
 let isEdgeModeFn = () => document.body.classList.contains('st-read-edge-mode');
 
 function isExcludedElement(el) {
-    if (!(el instanceof HTMLElement)) return true;
+    if (!isHtmlElement(el)) return true;
     if (EXCLUDED_TAGS.has(el.tagName.toUpperCase())) return true;
     const id = el.id || '';
     if (OWN_IDS.has(id) || NATIVE_ST_IDS.has(id)) return true;
@@ -204,7 +207,7 @@ function getEdgeObstacles() {
     for (const host of [getReadLeftEl?.(), getReadRightEl?.()]) {
         if (!host) continue;
         const panel = host.querySelector('.st-rl-panel, .st-rr-panel');
-        if (!(panel instanceof HTMLElement)) continue;
+        if (!isHtmlElement(panel)) continue;
         const cs = getComputedStyle(panel);
         if (cs.display === 'none' || cs.visibility === 'hidden') continue;
         const r = panel.getBoundingClientRect();
@@ -386,7 +389,7 @@ function scanAndLayout() {
 
     // 2. 扫描 body 直接子节点中新增或刚显示的社区悬浮按钮（即便处于隐藏态也及时打标，以便 CSS 立即同步隐藏）
     for (const child of document.body.children) {
-        if (!(child instanceof HTMLElement)) continue;
+        if (!isHtmlElement(child)) continue;
         if (managedSet.has(child)) continue;
         if (isCommunityFloatingWidget(child)) {
             adoptWidget(child);

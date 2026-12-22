@@ -179,6 +179,11 @@ function buildGlassPalette(options) {
             '--sh-bg-card': rgba('#ffffff', aCard),
             '--sh-bg-card-hover': rgba('#ffffff', clamp(aCard + 0.16, 0.64, 0.88)),
             '--sh-bg-input': rgba('#ffffff', aInput),
+            '--sh-scroll-track-main': canvasSolid,
+            '--sh-scroll-track-side': mixHex(canvasSolid, '#ffffff', aCard),
+            '--sh-scroll-track-rail': mixHex(canvasSolid, '#ffffff', aPanel),
+            '--sh-scroll-track-card': mixHex(canvasSolid, '#ffffff', aPop),
+            '--sh-scroll-track-input': mixHex(canvasSolid, '#ffffff', aInput),
 
             '--sh-fg': fg,
             '--sh-fg2': fg2,
@@ -357,6 +362,11 @@ function buildGlassPalette(options) {
         '--sh-bg-card': rgba(cardTint, aCard),
         '--sh-bg-card-hover': rgba(mixHex(cardTint, '#ffffff', 0.12), clamp(aCard + 0.14, 0.62, 0.88)),
         '--sh-bg-input': rgba(inputTint, aInput),
+        '--sh-scroll-track-main': canvasSolid,
+        '--sh-scroll-track-side': mixHex(canvasSolid, cardTint, aCard),
+        '--sh-scroll-track-rail': mixHex(canvasSolid, railTint, aPanel),
+        '--sh-scroll-track-card': mixHex(canvasSolid, cardTint, aPop),
+        '--sh-scroll-track-input': mixHex(canvasSolid, inputTint, aInput),
 
         '--sh-fg': fg,
         '--sh-fg2': fg2,

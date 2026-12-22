@@ -10,7 +10,7 @@
  *   - 安全删除角色卡弹窗：支持勾选连带删除全部聊天记录与绑定的世界书（附跨角色共用风险提醒）
  */
 
-import { esc, coverUrl, getCtx, isFav, relTime, getCharacterTags, getEmbeddedCharacterTags, deleteCharactersSilently } from './util.js';
+import { esc, coverUrl, getCtx, isFav, isTauriTavern, relTime, getCharacterTags, getEmbeddedCharacterTags, deleteCharactersSilently } from './util.js';
 import { syncModalOpenClass } from '../themes/palette.js';
 import { deleteWorldBooksSilently } from '../ui/worldinfo.js';
 import {
@@ -20,6 +20,7 @@ import {
     fetchCharacterChats,
     computeChatWordStats,
     removeChatFromStats,
+    renameChatInStats,
 } from './stats.js';
 
 const DETAIL_ID = 'st-detail';
@@ -46,6 +47,8 @@ let tagSearchQuery = '';
 let deleteConfirmOpen = false;
 let deleteBusy = false;
 let deletingChatFile = null;
+let renamingChatFile = null;
+let hydratingAvatar = null;
 
 // 防抖自动保存状态（#1 角色卡详情全项可编辑）
 let pendingPatch = null; // { avatar, idx, top: {}, data: {}, depthPrompt: null }
@@ -62,6 +65,7 @@ let scriptModCache = null;
 
 let onOpenChat = null;
 let onNewChat = null;
+let onOpenTimeline = null;
 let onOpenWorldInfo = null;
 let onOpenNativeChars = null;
 let onChanged = null;
@@ -134,12 +138,54 @@ export function getField(ch, ctx = getCtx()) {
         },
         tags: getCharacterTags(ch, ctx),
         world: d.extensions?.world ?? '',
-        characterBook: d.character_book ?? null,
+        characterBook: d.character_book ?? ch?.character_book ?? null,
     };
 }
 
 function getWorldNames() {
     return Array.isArray(wiModCache?.world_names) ? wiModCache.world_names : [];
+}
+
+function isWorldNamesLoaded() {
+    return Array.isArray(wiModCache?.world_names);
+}
+
+async function hydrateShallowCharacter(idx, avatar) {
+    const ctx = getCtx();
+    const ch = ctx?.characters?.[idx];
+    if (!ch || ch.avatar !== avatar || !ch.shallow) return false;
+
+    hydratingAvatar = avatar;
+    try {
+        const scriptMod = await getScriptMod();
+        if (typeof scriptMod?.unshallowCharacter === 'function') {
+            await scriptMod.unshallowCharacter(idx);
+        }
+        const after = getCtx()?.characters?.[idx];
+        if (after && after.avatar === avatar && after.shallow) {
+            const headers =
+                typeof ctx?.getRequestHeaders === 'function'
+                    ? ctx.getRequestHeaders()
+                    : { 'Content-Type': 'application/json' };
+            const res = await fetch('/api/characters/get', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ avatar_url: avatar }),
+            });
+            if (res.ok) {
+                const full = await res.json();
+                if (full && typeof full === 'object' && getCtx()?.characters?.[idx]?.avatar === avatar) {
+                    getCtx().characters[idx] = full;
+                }
+            }
+        }
+        return true;
+    } catch (err) {
+        console.warn('[BetterTavern UI] 加载完整角色卡数据失败:', err);
+        return false;
+    } finally {
+        if (hydratingAvatar === avatar) hydratingAvatar = null;
+    }
 }
 
 function getAuxWorlds(ch) {
@@ -384,7 +430,7 @@ async function toggleFavorite() {
     }
 }
 
-async function setPrimaryWorld(worldName) {
+async function setPrimaryWorld(worldName, { silent = false } = {}) {
     const ch = getChar();
     if (!ch) return;
     try {
@@ -397,7 +443,9 @@ async function setPrimaryWorld(worldName) {
         renderHead();
         renderBody();
         notifyChanged();
-        toast('success', worldName ? `已绑定主世界书「${worldName}」` : '已解除主世界书绑定');
+        if (!silent) {
+            toast('success', worldName ? `已绑定主世界书「${worldName}」` : '已解除主世界书绑定');
+        }
     } catch (err) {
         toast('error', `绑定主世界书失败：${err.message}`);
     }
@@ -692,9 +740,15 @@ async function importEmbeddedTags() {
 }
 
 async function importEmbeddedLore() {
-    const ch = getChar();
+    let ch = getChar();
+    const ctx = getCtx();
     if (!ch) return;
-    const book = ch?.data?.character_book;
+    if (ch.shallow && currentIdx !== null) {
+        await hydrateShallowCharacter(currentIdx, ch.avatar);
+        ch = getChar();
+        if (!ch) return;
+    }
+    const book = ch?.data?.character_book ?? ch?.character_book;
     if (!book || !book.entries || (Array.isArray(book.entries) ? book.entries.length === 0 : Object.keys(book.entries).length === 0)) {
         toast('info', '该角色卡没有内嵌世界书。');
         return;
@@ -703,12 +757,38 @@ async function importEmbeddedLore() {
     try {
         const wi = await getWiMod();
         const bookName = String(book.name || `${ch.name} 内嵌世界书`).trim();
-        const converted = typeof wi.convertCharacterBook === 'function' ? wi.convertCharacterBook(book) : { entries: {} };
+        const existingNames = Array.isArray(wi.world_names) ? wi.world_names : [];
+        if (existingNames.includes(bookName)) {
+            let confirmed = false;
+            if (typeof ctx?.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
+                const res = await ctx.callGenericPopup(
+                    `<p style="margin:0 0 6px;">已存在同名世界书 <strong>${esc(bookName)}</strong>。</p><p style="margin:0;opacity:.75;">继续导入将覆盖同名世界书并绑定到当前角色，确定继续吗？</p>`,
+                    ctx.POPUP_TYPE.CONFIRM,
+                    '',
+                    { okButton: '覆盖并绑定', cancelButton: '取消' },
+                );
+                const affirmative = ctx.POPUP_RESULT?.AFFIRMATIVE ?? 1;
+                confirmed = res === affirmative || res === true;
+            } else {
+                confirmed = window.confirm(`已存在同名世界书「${bookName}」，是否覆盖并绑定到当前角色？`);
+            }
+            if (!confirmed) return;
+        }
+        const normalizedBook = Array.isArray(book.entries)
+            ? book
+            : { ...book, entries: Object.values(book.entries) };
+        const converted = typeof wi.convertCharacterBook === 'function' ? wi.convertCharacterBook(normalizedBook) : { entries: {} };
         if (typeof wi.saveWorldInfo === 'function') {
             await wi.saveWorldInfo(bookName, converted, true);
             await wi.updateWorldInfoList?.();
-            await setPrimaryWorld(bookName);
-            toast('success', `已导入内嵌世界书「${bookName}」并绑定到当前角色`);
+            await setPrimaryWorld(bookName, { silent: true });
+            try {
+                const { accountStorage } = await import('/scripts/util/AccountStorage.js');
+                accountStorage.setItem(`AlertWI_${ch.avatar}`, 'true');
+            } catch {
+                /* 忽略 */
+            }
+            toast('success', `已导入内嵌世界书「${bookName}」并绑定为主世界书`);
         }
     } catch (err) {
         toast('error', `导入内嵌世界书失败：${err.message}`);
@@ -1130,11 +1210,12 @@ function renderTagPopover() {
 function renderMorePopover() {
     const ch = getChar();
     if (!ch || !refs?.morePop || refs.morePop.hidden) return;
+    const embedBook = ch?.data?.character_book ?? ch?.character_book;
     const hasEmbedLore = Boolean(
-        ch?.data?.character_book?.entries &&
-            (Array.isArray(ch.data.character_book.entries)
-                ? ch.data.character_book.entries.length > 0
-                : Object.keys(ch.data.character_book.entries).length > 0),
+        embedBook?.entries &&
+            (Array.isArray(embedBook.entries)
+                ? embedBook.entries.length > 0
+                : Object.keys(embedBook.entries).length > 0),
     );
     const sourceUrl = getCharSourceUrl(ch);
     const embedTagCount = getEmbeddedCharacterTags(ch).length;
@@ -1239,10 +1320,150 @@ function formatChatDateLabel(raw) {
     return str;
 }
 
+async function renameSingleChat(fileName) {
+    const ch = getChar();
+    const ctx = getCtx();
+    if (!ch || !fileName || deletingChatFile || renamingChatFile) return;
+
+    const oldStem = String(fileName).replace(/\.jsonl$/i, '').trim();
+    if (!oldStem) return;
+
+    const promptHtml = `
+        <h3 style="margin:0 0 8px;">输入聊天的新名称：</h3>
+        <p style="margin:0 0 4px;opacity:.82;font-size:.92em;">注意：与其他聊天记录重名会导致失败。</p>
+        <p style="margin:0;opacity:.72;font-size:.88em;">此举会将此聊天与标记为“检查点”的聊天解绑（无需添加 .jsonl 后缀）。</p>`;
+
+    let rawNext = '';
+    if (typeof ctx?.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
+        const res = await ctx.callGenericPopup(promptHtml, ctx.POPUP_TYPE.INPUT, oldStem, {
+            okButton: '确定',
+            cancelButton: '取消',
+        });
+        rawNext = typeof res === 'string' ? res : '';
+    } else {
+        rawNext = String(window.prompt('输入聊天的新名称（无需添加 .jsonl 后缀）：', oldStem) ?? '');
+    }
+
+    const nextStem = rawNext.trim().replace(/\.jsonl$/i, '').trim();
+    if (!nextStem || nextStem === oldStem) return;
+
+    if (oldStem.localeCompare(nextStem, undefined, { sensitivity: 'base' }) === 0) {
+        toast('warning', '新名称与原名称相同（忽略大小写），未作修改');
+        return;
+    }
+
+    const dup = cachedChats.some(
+        c => c.fileName !== oldStem && c.fileName.localeCompare(nextStem, undefined, { sensitivity: 'base' }) === 0,
+    );
+    if (dup) {
+        toast('warning', `已存在名为「${nextStem}」的聊天记录，请换一个名称`);
+        return;
+    }
+
+    const targetAvatar = ch.avatar;
+    const targetIdx = currentIdx;
+    const isCharActive = isCurrentActiveChar(targetIdx);
+    const activeChatId = String(ctx?.chatId ?? '').replace(/\.jsonl$/i, '').trim();
+    const isCurrentlyOpenChat = isCharActive && activeChatId === oldStem;
+    const isLatestChat = String(ch.chat ?? '').replace(/\.jsonl$/i, '').trim() === oldStem;
+
+    renamingChatFile = oldStem;
+    if (currentTab === 'chats') renderBody();
+
+    try {
+        const scriptMod = await getScriptMod();
+        let committedName = '';
+
+        if (isTauriTavern() && typeof scriptMod?.renameGroupOrCharacterChat === 'function') {
+            const committed = await scriptMod.renameGroupOrCharacterChat({
+                characterId: targetIdx,
+                groupId: null,
+                oldFileName: oldStem,
+                newFileName: nextStem,
+                loader: false,
+            });
+            if (!committed) {
+                renamingChatFile = null;
+                if (currentIdx !== null && currentTab === 'chats') renderBody();
+                return;
+            }
+            committedName = String(committed).replace(/\.jsonl$/i, '').trim();
+        } else {
+            if (isCurrentlyOpenChat && typeof scriptMod?.saveChatConditional === 'function') {
+                await scriptMod.saveChatConditional();
+            }
+
+            const headers =
+                typeof ctx?.getRequestHeaders === 'function'
+                    ? ctx.getRequestHeaders()
+                    : { 'Content-Type': 'application/json' };
+            const res = await fetch('/api/chats/rename', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    is_group: false,
+                    avatar_url: targetAvatar,
+                    original_file: `${oldStem}.jsonl`,
+                    renamed_file: `${nextStem}.jsonl`,
+                }),
+            });
+            let data = null;
+            try {
+                data = await res.json();
+            } catch {
+                data = null;
+            }
+            if (!res.ok || data?.error) {
+                throw new Error(data?.details || (typeof data?.error === 'string' ? data.error : `HTTP ${res.status}`));
+            }
+
+            committedName = String(data?.sanitizedFileName || nextStem).replace(/\.jsonl$/i, '').trim();
+
+            if (isLatestChat) {
+                ch.chat = committedName;
+                if (isCharActive) {
+                    const pole = document.getElementById('selected_chat_pole');
+                    if (pole instanceof HTMLInputElement || pole instanceof HTMLTextAreaElement) {
+                        pole.value = committedName;
+                    }
+                }
+                await mergeCharacterAttributes(targetAvatar, { chat: committedName });
+            }
+
+            if (isCurrentlyOpenChat && typeof scriptMod?.reloadCurrentChat === 'function') {
+                await scriptMod.reloadCurrentChat();
+            }
+
+            await ctx?.eventSource?.emit?.(ctx?.eventTypes?.CHAT_RENAMED, {
+                avatarId: targetAvatar,
+                groupId: null,
+                oldFileName: `${oldStem}.jsonl`,
+                newFileName: `${committedName}.jsonl`,
+            });
+        }
+
+        renameChatInStats(targetAvatar, oldStem, committedName);
+        renamingChatFile = null;
+        toast('success', `已将聊天记录重命名为「${committedName}」`);
+
+        const latestChar = getChar();
+        if (latestChar && latestChar.avatar === targetAvatar) {
+            await loadChatsForCurrent(latestChar);
+            renderHead();
+            renderBody();
+        }
+        notifyChanged();
+    } catch (err) {
+        renamingChatFile = null;
+        if (currentIdx !== null && currentTab === 'chats') renderBody();
+        toast('error', `重命名聊天记录失败：${err?.message || err}`);
+    }
+}
+
 async function deleteSingleChat(fileName) {
     const ch = getChar();
     const ctx = getCtx();
-    if (!ch || !fileName || deletingChatFile) return;
+    if (!ch || !fileName || deletingChatFile || renamingChatFile) return;
 
     const cleanStem = String(fileName).replace(/\.jsonl$/i, '').trim();
     if (!cleanStem) return;
@@ -1332,6 +1553,8 @@ function tabChats(ch) {
                 const wordBadge = cStat?.totalChars ? `<span>${esc(formatWordCount(cStat.totalChars))}</span>` : '';
                 const dateLabel = formatChatDateLabel(item.lastMes);
                 const isDeleting = deletingChatFile === item.fileName;
+                const isRenaming = renamingChatFile === item.fileName;
+                const isRowBusy = Boolean(deletingChatFile || renamingChatFile);
                 return `
                     <div class="st-chat-item${isLatest ? ' is-active' : ''}" role="button" tabindex="0" data-chat-file="${esc(item.fileName)}">
                         <div class="st-chat-top">
@@ -1341,7 +1564,10 @@ function tabChats(ch) {
                             </span>
                             ${isLatest ? '<span class="st-chat-pill">默认最新</span>' : ''}
                             ${item.isBranch ? '<span class="st-chat-pill is-branch">分支</span>' : ''}
-                            <button type="button" class="st-chat-del-btn" data-del-chat="${esc(item.fileName)}" title="删除此聊天记录" aria-label="删除聊天记录 ${esc(item.fileName)}"${isDeleting ? ' disabled' : ''}>
+                            <button type="button" class="st-chat-rename-btn" data-rename-chat="${esc(item.fileName)}" title="重命名此聊天记录" aria-label="重命名聊天记录 ${esc(item.fileName)}"${isRowBusy ? ' disabled' : ''}>
+                                <i class="${isRenaming ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-pen'}"></i>
+                            </button>
+                            <button type="button" class="st-chat-del-btn" data-del-chat="${esc(item.fileName)}" title="删除此聊天记录" aria-label="删除聊天记录 ${esc(item.fileName)}"${isRowBusy ? ' disabled' : ''}>
                                 <i class="${isDeleting ? 'fa-solid fa-spinner fa-spin' : 'fa-regular fa-trash-can'}"></i>
                             </button>
                         </div>
@@ -1362,9 +1588,14 @@ function tabChats(ch) {
         <section class="st-d-section st-chats-sec">
             <div class="st-chats-head">
                 <h4 class="st-d-h">全部聊天记录 / 分支（${cachedChats.length}）</h4>
-                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="new-chat">
-                    <i class="fa-solid fa-plus"></i> 新开对话
-                </button>
+                <div class="st-chats-head-ops">
+                    <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="open-timeline" title="查看分支与存档时间线"${cachedChats.length === 0 && !chatsLoading ? ' disabled' : ''}>
+                        <i class="fa-solid fa-diagram-project"></i> 时间线
+                    </button>
+                    <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="new-chat">
+                        <i class="fa-solid fa-plus"></i> 新开对话
+                    </button>
+                </div>
             </div>
             ${
                 cachedChats.length > 3
@@ -1381,8 +1612,13 @@ function tabWorld(ch) {
     const isCurrent = isCurrentActiveChar();
     const chatWorld = isCurrent ? String(ctx?.chatMetadata?.world_info ?? '') : '';
     const allWorlds = getWorldNames();
+    const wiLoaded = isWorldNamesLoaded();
     const auxWorlds = getAuxWorlds(ch);
     const availAux = allWorlds.filter(w => !auxWorlds.includes(w) && w !== f.world);
+    const primaryWorldExists = Boolean(f.world && (!wiLoaded || allWorlds.includes(f.world)));
+    const primaryWorldMissing = Boolean(f.world && wiLoaded && !allWorlds.includes(f.world));
+    const chatWorldExists = Boolean(chatWorld && (!wiLoaded || allWorlds.includes(chatWorld)));
+    const isHydratingEmbed = Boolean(ch.shallow && hydratingAvatar === ch.avatar);
 
     const bookEntries = Array.isArray(f.characterBook?.entries)
         ? f.characterBook.entries.length
@@ -1390,11 +1626,21 @@ function tabWorld(ch) {
           ? Object.keys(f.characterBook.entries).length
           : 0;
 
-    const optionsHtml = selected =>
-        `<option value="">（未绑定）</option>` +
-        allWorlds
-            .map(w => `<option value="${esc(w)}"${w === selected ? ' selected' : ''}>${esc(w)}</option>`)
-            .join('');
+    const optionsHtml = selected => {
+        const missingOpt =
+            selected && wiLoaded && !allWorlds.includes(selected)
+                ? `<option value="${esc(selected)}" selected>${esc(selected)}（世界书已不存在）</option>`
+                : '';
+        return (
+            `<option value="">（未绑定）</option>` +
+            missingOpt +
+            allWorlds
+                .map(w => `<option value="${esc(w)}"${w === selected ? ' selected' : ''}>${esc(w)}</option>`)
+                .join('')
+        );
+    };
+
+    const embedBookName = String(f.characterBook?.name || '未命名').trim();
 
     return `
         <div class="st-d-world-wrap">
@@ -1402,16 +1648,34 @@ function tabWorld(ch) {
                 <div class="st-d-card-head">
                     <div class="st-d-card-head-text">
                         <h4 class="st-d-card-t"><i class="fa-solid fa-globe"></i> 角色主世界书</h4>
-                        <span class="st-d-card-s">对话时自动激活</span>
+                        <span class="st-d-card-s">${primaryWorldMissing ? '原绑定世界书已不存在，可重新选择或导入内嵌' : '对话时自动激活'}</span>
                     </div>
                     <div class="st-d-card-ops">
-                        ${f.world ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-open-world="${esc(f.world)}"><i class="fa-solid fa-book-open"></i> 打开编辑</button>` : ''}
+                        ${
+                            bookEntries > 0
+                                ? `<button type="button" class="st-btn ${!primaryWorldExists ? 'st-btn-primary' : 'st-btn-ghost'} st-btn-xs" data-act="import-embed-lore" title="内嵌世界书「${esc(embedBookName)}」（共 ${bookEntries} 条），点击导入并绑定为主世界书"><i class="fa-solid fa-download"></i> 导入内嵌</button>`
+                                : ''
+                        }
+                        ${primaryWorldExists ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-open-world="${esc(f.world)}"><i class="fa-solid fa-book-open"></i> 打开编辑</button>` : ''}
                         <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="new-primary-world"><i class="fa-solid fa-plus"></i> 新建并绑定</button>
                     </div>
                 </div>
                 <select class="st-d-select" data-bind="primary-world">
                     ${optionsHtml(f.world)}
                 </select>
+                ${
+                    bookEntries > 0
+                        ? `<div class="st-d-embed-meta">
+                               <i class="fa-solid fa-book-bookmark"></i>
+                               <span>角色卡内嵌世界书：<strong>${esc(embedBookName)}</strong> · 共 ${bookEntries} 条</span>
+                           </div>`
+                        : isHydratingEmbed
+                          ? `<div class="st-d-embed-meta">
+                                 <i class="fa-solid fa-spinner fa-spin"></i>
+                                 <span>正在检查角色卡内嵌世界书…</span>
+                             </div>`
+                          : ''
+                }
             </div>
 
             <div class="st-d-card is-compact">
@@ -1455,7 +1719,7 @@ function tabWorld(ch) {
                         <span class="st-d-card-s">仅对当前存档生效</span>
                     </div>
                     ${
-                        isCurrent && chatWorld
+                        isCurrent && chatWorldExists
                             ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-open-world="${esc(chatWorld)}"><i class="fa-solid fa-book-open"></i> 打开编辑</button>`
                             : ''
                     }
@@ -1468,20 +1732,6 @@ function tabWorld(ch) {
                                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="enter-for-chat-world">进入最新对话</button>
                            </div>`
                 }
-            </div>
-
-            <div class="st-d-card is-compact">
-                <div class="st-d-card-head">
-                    <div class="st-d-card-head-text">
-                        <h4 class="st-d-card-t"><i class="fa-solid fa-book-bookmark"></i> 角色卡内嵌世界书</h4>
-                        <span class="st-d-card-s">${bookEntries > 0 ? `内含「${esc(f.characterBook?.name || '未命名')}」· 共 ${bookEntries} 条` : '该角色卡未携带内嵌世界书'}</span>
-                    </div>
-                    ${
-                        bookEntries > 0
-                            ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="import-embed-lore"><i class="fa-solid fa-download"></i> 导入并绑定</button>`
-                            : ''
-                    }
-                </div>
             </div>
         </div>`;
 }
@@ -1748,8 +1998,12 @@ function renderHead() {
     refs.favBtn.title = fav ? '取消收藏' : '加入收藏';
     refs.favBtn.innerHTML = `<i class="${fav ? 'fa-solid' : 'fa-regular'} fa-star"></i><span>${fav ? '已收藏' : '收藏'}</span>`;
 
-    const hasWorld = Boolean(f.world || (isCurrentActiveChar() && ctx?.chatMetadata?.world_info));
-    refs.worldBtn.classList.toggle('is-bound', hasWorld);
+    const allWorlds = getWorldNames();
+    const wiLoaded = isWorldNamesLoaded();
+    const primaryBound = Boolean(f.world && (!wiLoaded || allWorlds.includes(f.world)));
+    const chatWorld = isCurrentActiveChar() ? String(ctx?.chatMetadata?.world_info ?? '') : '';
+    const chatBound = Boolean(chatWorld && (!wiLoaded || allWorlds.includes(chatWorld)));
+    refs.worldBtn.classList.toggle('is-bound', primaryBound || chatBound);
 
     const onShelf = document.body.classList.contains('st-shelf-open');
     refs.openBtn.textContent = onShelf ? '进入最新对话' : '返回阅读';
@@ -1814,21 +2068,35 @@ export async function open(idx, { tab = 'chats' } = {}) {
     deleteConfirmOpen = false;
     deleteBusy = false;
     deletingChatFile = null;
+    renamingChatFile = null;
     setPopover(null);
     renderDeleteOverlay();
 
     root.classList.add('is-open');
     root.setAttribute('aria-hidden', 'false');
     syncModalOpenClass();
+    hydratingAvatar = ch.shallow ? ch.avatar : null;
     renderHead();
     renderBody();
+
+    // 若角色卡为延迟加载的浅拷贝（TauriTavern / ST lazyLoadCharacters），补全完整字段（含内嵌世界书）
+    if (ch.shallow) {
+        const targetAvatar = ch.avatar;
+        void hydrateShallowCharacter(n, targetAvatar).then(() => {
+            if (currentIdx !== n || !isOpen()) return;
+            renderHead();
+            renderBody();
+            if (openPopover === 'more') renderMorePopover();
+        });
+    }
 
     // 静默预载 world-info 模块，让世界书绑定与删除检测拥有最新书目列表
     getWiMod()
         .then(() => {
-            if (currentIdx === n && (currentTab === 'world' || deleteConfirmOpen)) {
-                renderBody();
-                renderDeleteOverlay();
+            if (currentIdx === n && isOpen()) {
+                renderHead();
+                if (currentTab === 'world') renderBody();
+                if (deleteConfirmOpen) renderDeleteOverlay();
             }
         })
         .catch(() => {});
@@ -1851,6 +2119,8 @@ export function close() {
     deleteConfirmOpen = false;
     deleteBusy = false;
     deletingChatFile = null;
+    renamingChatFile = null;
+    hydratingAvatar = null;
     renderDeleteOverlay();
     root.classList.remove('is-open');
     root.setAttribute('aria-hidden', 'true');
@@ -1869,6 +2139,7 @@ export function isOpen() {
 export function mount({
     onOpenChat: openChat,
     onNewChat: newChat,
+    onOpenTimeline: openTimeline,
     onOpenWorldInfo: openWI,
     onOpenNativeChars: openNative,
     onChanged: changed,
@@ -1877,6 +2148,7 @@ export function mount({
 
     onOpenChat = openChat ?? null;
     onNewChat = newChat ?? null;
+    onOpenTimeline = openTimeline ?? null;
     onOpenWorldInfo = openWI ?? null;
     onOpenNativeChars = openNative ?? null;
     onChanged = changed ?? null;
@@ -2135,6 +2407,13 @@ export function mount({
 
     /* 主体区域事件委托 */
     refs.body.addEventListener('click', event => {
+        const renameChatBtn = event.target.closest('[data-rename-chat]');
+        if (renameChatBtn && currentIdx !== null) {
+            event.stopPropagation();
+            void renameSingleChat(renameChatBtn.dataset.renameChat);
+            return;
+        }
+
         const delChatBtn = event.target.closest('[data-del-chat]');
         if (delChatBtn && currentIdx !== null) {
             event.stopPropagation();
@@ -2213,6 +2492,12 @@ export function mount({
         if (act === 'recalc-stats' && currentIdx !== null) {
             const ch = getChar();
             if (ch) void triggerStatsCompute(ch);
+        } else if (act === 'open-timeline' && currentIdx !== null) {
+            const idx = currentIdx;
+            void flushPendingSave().then(() => {
+                close();
+                onOpenTimeline?.(idx);
+            });
         } else if (act === 'new-chat' && currentIdx !== null) {
             const idx = currentIdx;
             void flushPendingSave().then(() => {
@@ -2308,5 +2593,6 @@ export function unmount() {
     refs = null;
     currentIdx = null;
     deletingChatFile = null;
+    renamingChatFile = null;
     cachedChats = [];
 }

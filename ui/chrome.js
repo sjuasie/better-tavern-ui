@@ -12,8 +12,17 @@
  *   - 完全保留酒馆原生输入框左下角 #options_button / #extensionsMenuButton 与两侧磁吸工具条，零改动。
  */
 
-import { BUILTIN_DRAWER_IDS, openWorkspace, closeWorkspace, getActiveWorkspaceModule, isWorkspaceOpen } from './workspace.js';
-import { esc, isTauriTavern } from '../shelf/util.js';
+import {
+    BUILTIN_DRAWER_IDS,
+    FAVORITES_MODULE_ID,
+    openWorkspace,
+    closeWorkspace,
+    getActiveWorkspaceModule,
+    isWorkspaceOpen,
+    getFavoritesCount,
+    onFavoritesChange,
+} from './workspace.js';
+import { esc, isTauriTavern, isDomNode, isDomElement, isHtmlElement } from '../shelf/util.js';
 import { applyThemePalette, scheduleThemePalette } from '../themes/palette.js';
 import { getPrefs, onPrefsChange } from '../shelf/prefs.js';
 import { solveMobileReaderLayout, solveDesktopReaderLayout } from './reader-layout.js';
@@ -59,6 +68,7 @@ const OWN_OVERLAY_IDS = new Set([
     'st-shelf',
     'st-workspace',
     'st-detail',
+    'st-timeline-modal',
     'st-read-left',
     'st-read-right',
     'st-read-hint',
@@ -68,6 +78,7 @@ const OWN_OVERLAY_IDS = new Set([
     'st-tag-manager',
     'st-batch-tag-modal',
     'st-batch-del-modal',
+    'st-batch-lore-modal',
     'st-wi-group-modal',
     'st-wi-transfer-modal',
     'st-wi-apply-order-modal',
@@ -248,12 +259,14 @@ const TT_BUILTIN_ACTIONS = [
 
 let rail = null;
 let railDrawers = null;
+let railFavBtn = null;
 let railShelfBtn = null;
 let railMobHubBtn = null;
 let railTtBtn = null;
 let railExtMenuBtn = null;
 let railSettingsBtn = null;
 let railPopupMenu = null;
+let unsubFavs = null;
 let activeRailMenu = null; // 'tt' | 'community' | null
 let railMenuItems = []; // 当前弹出纵向菜单的条目列表
 let ttSettingsOpening = false;
@@ -263,6 +276,7 @@ let ttSettingsWokeSlotId = '';
 let readLeft = null;
 let readRight = null;
 let readRightDrawers = null;
+let readFavBtn = null;
 let readSettingsBtn = null;
 let readHint = null;
 
@@ -919,7 +933,7 @@ function auditDrawerIcons(surfaceInfo = null) {
     const icons = holder.querySelectorAll(':scope > .drawer > .drawer-toggle > .drawer-icon');
 
     for (const icon of icons) {
-        if (!(icon instanceof HTMLElement)) continue;
+        if (!isHtmlElement(icon)) continue;
 
         // 1. 先清除历史修复标记，让浏览器原始层叠干净重算
         delete icon.dataset.btuIconFix;
@@ -1104,7 +1118,7 @@ function bindThemeChromeObservers() {
             let relevant = false;
             for (const rec of records) {
                 for (const node of [...rec.addedNodes, ...rec.removedNodes]) {
-                    if (!(node instanceof Element)) continue;
+                    if (!isDomElement(node)) continue;
                     if (node.id === 'custom-style' || node.tagName === 'STYLE' || node.tagName === 'LINK') {
                         relevant = true;
                         break;
@@ -1183,7 +1197,7 @@ function unbindThemeChromeObservers() {
 /* ------------------------------------------------------------------ */
 
 function isOwnElementHidden(el) {
-    if (!(el instanceof HTMLElement)) return true;
+    if (!isHtmlElement(el)) return true;
     if (el.hidden || el.classList.contains('displayNone')) return true;
     if (el.style.display === 'none' || el.style.visibility === 'hidden') return true;
     try {
@@ -1196,10 +1210,10 @@ function isOwnElementHidden(el) {
 }
 
 function isMenuItemHidden(el, stopRoot = null) {
-    if (!(el instanceof HTMLElement)) return true;
-    if (!(stopRoot instanceof HTMLElement)) return isOwnElementHidden(el);
+    if (!isHtmlElement(el)) return true;
+    if (!isHtmlElement(stopRoot)) return isOwnElementHidden(el);
     let cur = el;
-    while (cur instanceof HTMLElement && cur !== stopRoot) {
+    while (isHtmlElement(cur) && cur !== stopRoot) {
         if (isOwnElementHidden(cur)) return true;
         cur = cur.parentElement;
     }
@@ -1207,7 +1221,7 @@ function isMenuItemHidden(el, stopRoot = null) {
 }
 
 function isTtMenuElement(el) {
-    if (!(el instanceof HTMLElement)) return false;
+    if (!isHtmlElement(el)) return false;
     const id = String(el.id || '').toLowerCase();
     if (id === 'tauritavern_extensions_menu_shortcuts') return false;
     if (id.startsWith('tauritavern_') || id.startsWith('tt_shortcut_') || id.startsWith('tt-shortcut-')) return true;
@@ -1216,7 +1230,7 @@ function isTtMenuElement(el) {
 }
 
 function isNativeMenuElement(el, source) {
-    if (!(el instanceof HTMLElement)) return true;
+    if (!isHtmlElement(el)) return true;
     const id = el.id || '';
     if (source === 'options') {
         if (NATIVE_OPTIONS_IDS.has(id)) return true;
@@ -1232,7 +1246,7 @@ function extractMenuIconClass(el) {
     const candidates = [];
     if (el.matches(iconSelector)) candidates.push(el);
     for (const node of el.querySelectorAll(iconSelector)) {
-        if (node instanceof HTMLElement && !isMenuItemHidden(node, el)) {
+        if (isHtmlElement(node) && !isMenuItemHidden(node, el)) {
             candidates.push(node);
         }
     }
@@ -1249,12 +1263,12 @@ function extractMenuIconClass(el) {
 }
 
 function extractVisibleText(el) {
-    if (!(el instanceof HTMLElement)) return '';
+    if (!isHtmlElement(el)) return '';
     let out = '';
     for (const node of el.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
             out += node.nodeValue || '';
-        } else if (node instanceof HTMLElement) {
+        } else if (isHtmlElement(node)) {
             if (NON_VISUAL_TAGS.has(node.tagName) || isOwnElementHidden(node)) continue;
             out += extractVisibleText(node);
         }
@@ -1274,7 +1288,7 @@ function collectTopLevelInteractiveItems(root, stopRoot) {
     const matchedSet = new Set(all);
     const visible = [];
     for (const el of all) {
-        if (!(el instanceof HTMLElement)) continue;
+        if (!isHtmlElement(el)) continue;
         let parent = el.parentElement;
         let hasMatchedAncestor = false;
         while (parent && parent !== root) {
@@ -1298,7 +1312,7 @@ function collectInputMenuEntries() {
     const seenTargets = new Set();
 
     const pushCandidate = (el, source, stopRoot) => {
-        if (!(el instanceof HTMLElement) || seenTargets.has(el)) return;
+        if (!isHtmlElement(el) || seenTargets.has(el)) return;
         if (el.classList.contains('extension_container')) return;
         if (isMenuItemHidden(el, stopRoot)) return;
         const label = extractMenuLabel(el);
@@ -1330,9 +1344,9 @@ function collectInputMenuEntries() {
 
     // 1. 扫描 #extensionsMenu（魔棒扩展菜单）
     const extMenu = document.getElementById('extensionsMenu');
-    if (extMenu instanceof HTMLElement) {
+    if (isHtmlElement(extMenu)) {
         for (const child of [...extMenu.children]) {
-            if (!(child instanceof HTMLElement) || NON_ITEM_TAGS.has(child.tagName)) continue;
+            if (!isHtmlElement(child) || NON_ITEM_TAGS.has(child.tagName)) continue;
             if (NATIVE_BUILTIN_WAND_CONTAINER_IDS.has(child.id)) continue;
             if (isOwnElementHidden(child)) continue;
 
@@ -1345,7 +1359,7 @@ function collectInputMenuEntries() {
 
                 // 兼容社区扩展在 .extension_container 下直放普通 <div>（无 .list-group-item / a / button）
                 for (const sub of [...child.children]) {
-                    if (!(sub instanceof HTMLElement) || NON_ITEM_TAGS.has(sub.tagName)) continue;
+                    if (!isHtmlElement(sub) || NON_ITEM_TAGS.has(sub.tagName)) continue;
                     if (sub.classList.contains('extension_container') || NATIVE_WAND_SLOT_IDS.has(sub.id)) continue;
                     if (sub.matches(INTERACTIVE_MENU_SELECTOR) || sub.querySelector(INTERACTIVE_MENU_SELECTOR)) {
                         continue;
@@ -1372,9 +1386,9 @@ function collectInputMenuEntries() {
 
     // 2. 扫描 #options > .options-content（左下角选项菜单）
     const optContent = document.querySelector('#options > .options-content') || document.getElementById('options');
-    if (optContent instanceof HTMLElement) {
+    if (isHtmlElement(optContent)) {
         for (const child of [...optContent.children]) {
-            if (!(child instanceof HTMLElement) || NON_ITEM_TAGS.has(child.tagName)) continue;
+            if (!isHtmlElement(child) || NON_ITEM_TAGS.has(child.tagName)) continue;
             if (isOwnElementHidden(child)) continue;
             if (child.matches(`${INTERACTIVE_MENU_SELECTOR}, .interactable`)) {
                 pushCandidate(child, 'options', optContent);
@@ -1407,6 +1421,88 @@ function collectInputMenuEntries() {
     }
 
     return { tt, community };
+}
+
+function collectThirdPartyTopbarTools() {
+    const holder = document.getElementById('top-settings-holder');
+    if (!holder) return [];
+    const list = [];
+    for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
+        const id = drawer.id || '';
+        if (id && BUILTIN_DRAWER_IDS.has(id)) continue;
+        const toggle = drawer.querySelector(':scope > .drawer-toggle');
+        if (!isHtmlElement(toggle)) continue;
+        const icon = toggle.querySelector('.drawer-icon');
+        const label = String(
+            icon?.getAttribute('title') ||
+                toggle.getAttribute('title') ||
+                icon?.getAttribute('aria-label') ||
+                id ||
+                '',
+        )
+            .replace(/[\r\n].*$/, '')
+            .trim();
+        if (!label) continue;
+        const iconClass =
+            [...(icon?.classList ?? [])].filter(c => c.startsWith('fa-') || c === 'fa').join(' ') ||
+            'fa-solid fa-puzzle-piece';
+        list.push({
+            key: id || label,
+            label,
+            icon: iconClass.includes('fa-solid') || iconClass.includes('fa-regular') || iconClass.includes('fa-brands')
+                ? iconClass
+                : `fa-solid ${iconClass}`,
+            toggleEl: toggle,
+            iconEl: icon || toggle,
+        });
+    }
+    return list;
+}
+
+export function getRailQuickTools() {
+    const { tt, community } = collectInputMenuEntries();
+    const topbar = collectThirdPartyTopbarTools();
+    return {
+        tt: tt.map(x => ({ key: x.key, label: x.label, icon: x.icon, source: 'tt' })),
+        community: community.map(x => ({ key: x.key, label: x.label, icon: x.icon, source: 'community' })),
+        topbar: topbar.map(x => ({ key: x.key, label: x.label, icon: x.icon, source: 'topbar' })),
+    };
+}
+
+export function triggerRailQuickTool(source, key, labelHint = '') {
+    if (source === 'topbar') {
+        const list = collectThirdPartyTopbarTools();
+        const hit = list.find(x => x.key === key) || (labelHint ? list.find(x => x.label === labelHint) : null);
+        if (!hit) return false;
+        closeWorkspace();
+        setMobileHubOpen(false);
+        closeRailPopupMenu();
+        window.setTimeout(() => {
+            if (isHtmlElement(hit.iconEl) && hit.iconEl.isConnected) hit.iconEl.click();
+            else if (isHtmlElement(hit.toggleEl) && hit.toggleEl.isConnected) hit.toggleEl.click();
+        }, 20);
+        return true;
+    }
+
+    const { tt, community } = collectInputMenuEntries();
+    const pool = source === 'tt' ? tt : community;
+    const hit = pool.find(x => x.key === key) || (labelHint ? pool.find(x => x.label === labelHint) : null);
+    if (!hit) return false;
+
+    closeWorkspace();
+    setMobileHubOpen(false);
+    closeRailPopupMenu();
+    window.setTimeout(() => {
+        if (isHtmlElement(hit.targetEl) && hit.targetEl.isConnected) {
+            hit.targetEl.click();
+        } else if (typeof hit.fallback === 'function') {
+            void hit.fallback().catch(err => {
+                log('执行快捷工具失败:', hit.label, err);
+                globalThis.toastr?.error?.(`打开「${hit.label}」失败：${err?.message ?? err}`);
+            });
+        }
+    }, 20);
+    return true;
 }
 
 function syncCommunityMenuButtonVisibility() {
@@ -1660,7 +1756,7 @@ function syncDrawerShortLabels() {
     if (!holder) return;
     for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
         const toggle = drawer.querySelector(':scope > .drawer-toggle');
-        if (!(toggle instanceof HTMLElement)) continue;
+        if (!isHtmlElement(toggle)) continue;
         if (CORE_DRAWER_LABELS[drawer.id]) {
             toggle.dataset.btuLabel = CORE_DRAWER_LABELS[drawer.id];
             toggle.dataset.btuLabelFull = CORE_DRAWER_FULL_LABELS[drawer.id] || CORE_DRAWER_LABELS[drawer.id];
@@ -1688,7 +1784,7 @@ function syncMobileHubLayoutPref(prefs = getPrefs()) {
 
 function handleDocumentOutsideClick(event) {
     const target = event.target;
-    if (!(target instanceof Node)) return;
+    if (!isDomNode(target)) return;
     if (activeRailMenu) {
         if (!railPopupMenu?.contains(target) && !railTtBtn?.contains(target) && !railExtMenuBtn?.contains(target)) {
             closeRailPopupMenu();
@@ -1705,10 +1801,31 @@ function handleDocumentOutsideClick(event) {
 /* 同步左侧栏 / 右下栏激活态                                            */
 /* ------------------------------------------------------------------ */
 
+function syncRailFavVisibility(count = getFavoritesCount()) {
+    const enabled = getPrefs().showWorkspaceFavorites !== false;
+    if (railFavBtn) {
+        railFavBtn.hidden = !enabled;
+        const badge = railFavBtn.querySelector('.st-rail-fav-cnt');
+        if (badge) {
+            badge.textContent = count > 0 ? String(count) : '';
+            badge.hidden = count <= 0;
+        }
+    }
+    if (readFavBtn) {
+        readFavBtn.hidden = !enabled;
+    }
+}
+
 export function syncRailHighlight(activeModule = getActiveWorkspaceModule()) {
     const onShelf = document.body.classList.contains('st-shelf-open');
     if (railShelfBtn) {
         railShelfBtn.classList.toggle('is-active', onShelf && !activeModule);
+    }
+    if (railFavBtn) {
+        railFavBtn.classList.toggle('is-active', activeModule === FAVORITES_MODULE_ID);
+    }
+    if (readFavBtn) {
+        readFavBtn.classList.toggle('is-active', activeModule === FAVORITES_MODULE_ID);
     }
     if (railSettingsBtn) {
         railSettingsBtn.classList.toggle('is-active', activeModule === 'st-ui-settings');
@@ -1744,7 +1861,7 @@ export function closeThirdPartyNativeDrawers() {
     for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
         if (BUILTIN_DRAWER_IDS.has(drawer.id)) continue;
         const panel = drawer.querySelector(':scope > .drawer-content.openDrawer');
-        if (panel instanceof HTMLElement) {
+        if (isHtmlElement(panel)) {
             panel.classList.remove('openDrawer');
             panel.classList.add('closedDrawer');
             panel.style.removeProperty('display');
@@ -1764,7 +1881,7 @@ export function closeActiveWorkspace() {
 }
 
 function isElCurrentlyVisible(el) {
-    if (!(el instanceof HTMLElement) || !el.isConnected) return false;
+    if (!isHtmlElement(el) || !el.isConnected) return false;
     try {
         const cs = getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden') return false;
@@ -1791,11 +1908,11 @@ function findOverlayCloseControl(root) {
         'button[class*="close" i]',
     ].join(', ');
     for (const btn of root.querySelectorAll(closeSelectors)) {
-        if (btn instanceof HTMLElement && isElCurrentlyVisible(btn)) return btn;
+        if (isHtmlElement(btn) && isElCurrentlyVisible(btn)) return btn;
     }
     for (const ico of root.querySelectorAll('.fa-xmark, .fa-times, .fa-close')) {
         const clickable = ico.closest('button, [role="button"], .menu_button, span, div');
-        if (clickable instanceof HTMLElement && clickable !== root && isElCurrentlyVisible(clickable)) {
+        if (isHtmlElement(clickable) && clickable !== root && isElCurrentlyVisible(clickable)) {
             const r = clickable.getBoundingClientRect();
             if (r.width <= 64 && r.height <= 64) return clickable;
         }
@@ -1804,7 +1921,7 @@ function findOverlayCloseControl(root) {
 }
 
 function attachAutoUnhideOnClassChange(el) {
-    if (!(el instanceof HTMLElement) || typeof MutationObserver !== 'function') return;
+    if (!isHtmlElement(el) || typeof MutationObserver !== 'function') return;
     overlayRestoreObservers.get(el)?.disconnect();
     const obs = new MutationObserver(() => {
         if (!el.isConnected) {
@@ -1845,7 +1962,7 @@ const NATIVE_POPUP_SINGLETON_IDS = new Set([
 ]);
 
 function getOverlayNodeSignature(el) {
-    if (!(el instanceof HTMLElement)) return '';
+    if (!isHtmlElement(el)) return '';
     return `${el.id ? `${el.id}:` : ''}${String(el.textContent || '').trim().slice(0, 64)}`;
 }
 
@@ -1857,7 +1974,7 @@ function findBlockingOverlayCandidates() {
 
     for (const parent of roots) {
         for (const el of [...parent.children]) {
-            if (!(el instanceof HTMLElement)) continue;
+            if (!isHtmlElement(el)) continue;
             if (NON_VISUAL_TAGS.has(el.tagName)) continue;
             if (OWN_OVERLAY_IDS.has(el.id) || NATIVE_CORE_IDS.has(el.id)) continue;
             if (el.dataset.btuFloatManaged === '1') continue;
@@ -1896,19 +2013,19 @@ function findBlockingOverlayCandidates() {
 function collectVisibleThirdPartyOverlays() {
     const snap = new Map();
     for (const dlg of document.querySelectorAll('dialog[open]')) {
-        if (!(dlg instanceof HTMLElement) || OWN_OVERLAY_IDS.has(dlg.id)) continue;
+        if (!isHtmlElement(dlg) || OWN_OVERLAY_IDS.has(dlg.id)) continue;
         snap.set(dlg, getOverlayNodeSignature(dlg));
     }
     for (const id of NATIVE_POPUP_SINGLETON_IDS) {
         const el = document.getElementById(id);
-        if (el instanceof HTMLElement && isElCurrentlyVisible(el)) {
+        if (isHtmlElement(el) && isElCurrentlyVisible(el)) {
             snap.set(el, getOverlayNodeSignature(el));
         }
     }
     for (const closeBtn of document.querySelectorAll('#movingDivs .floating_panel_close')) {
-        if (!(closeBtn instanceof HTMLElement) || !isElCurrentlyVisible(closeBtn)) continue;
+        if (!isHtmlElement(closeBtn) || !isElCurrentlyVisible(closeBtn)) continue;
         const panel = closeBtn.closest('#movingDivs > *') || closeBtn;
-        if (panel instanceof HTMLElement && !snap.has(panel)) {
+        if (isHtmlElement(panel) && !snap.has(panel)) {
             snap.set(panel, getOverlayNodeSignature(panel));
         }
     }
@@ -1935,7 +2052,7 @@ export function dismissStaleThirdPartyOverlays({ onlySnapshots = null } = {}) {
     const preSnapshot = hasScope ? null : collectVisibleThirdPartyOverlays();
     const matchesStaleScope = el => {
         if (!hasScope) return true;
-        if (!(el instanceof HTMLElement) || !onlySnapshots.has(el)) return false;
+        if (!isHtmlElement(el) || !onlySnapshots.has(el)) return false;
         // 常驻单例弹窗若已被前一步关闭并被后续流程以新内容复用，禁止误关
         if (NATIVE_POPUP_SINGLETON_IDS.has(el.id)) {
             return onlySnapshots.get(el) === getOverlayNodeSignature(el);
@@ -1952,7 +2069,7 @@ export function dismissStaleThirdPartyOverlays({ onlySnapshots = null } = {}) {
         if (OWN_OVERLAY_IDS.has(dlg.id) || !matchesStaleScope(dlg)) continue;
         try {
             const closeBtn = dlg.querySelector('.popup-button-close, .popup-button-cancel');
-            if (closeBtn instanceof HTMLElement && isElCurrentlyVisible(closeBtn)) {
+            if (isHtmlElement(closeBtn) && isElCurrentlyVisible(closeBtn)) {
                 closeBtn.click();
             } else if (typeof dlg.close === 'function') {
                 dlg.close();
@@ -1967,7 +2084,7 @@ export function dismissStaleThirdPartyOverlays({ onlySnapshots = null } = {}) {
         const host = document.getElementById(hostId);
         if (host && isElCurrentlyVisible(host) && matchesStaleScope(host)) {
             const btn = document.getElementById(btnId);
-            if (btn instanceof HTMLElement && isElCurrentlyVisible(btn)) {
+            if (isHtmlElement(btn) && isElCurrentlyVisible(btn)) {
                 try {
                     btn.click();
                 } catch {
@@ -1983,7 +2100,7 @@ export function dismissStaleThirdPartyOverlays({ onlySnapshots = null } = {}) {
         }
     }
     for (const closeBtn of [...document.querySelectorAll('#movingDivs .floating_panel_close')]) {
-        if (!(closeBtn instanceof HTMLElement) || !isElCurrentlyVisible(closeBtn)) continue;
+        if (!isHtmlElement(closeBtn) || !isElCurrentlyVisible(closeBtn)) continue;
         const panel = closeBtn.closest('#movingDivs > *') || closeBtn;
         if (!matchesStaleScope(panel)) continue;
         try {
@@ -2381,11 +2498,11 @@ function maybeShowReadHint() {
 }
 
 function isDoubleTapEligibleTarget(target) {
-    if (!(target instanceof Element)) return false;
+    if (!isDomElement(target)) return false;
     if (!target.closest('#sheld')) return false;
     if (
         target.closest(
-            '#form_sheld, #st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, #st-settings-confirm-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
+            '#form_sheld, #st-read-left, #st-read-right, #st-workspace, #st-detail, #st-timeline-modal, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-batch-lore-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, #st-settings-confirm-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
         )
     ) {
         return false;
@@ -2488,7 +2605,7 @@ function handleChatAreaTap(event) {
     if (!edgeMode || edgeCollapsed || document.body.classList.contains('st-shelf-open')) return;
     if (
         event.target.closest(
-            '#st-read-left, #st-read-right, #st-workspace, #st-detail, #st-read-hint, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
+            '#st-read-left, #st-read-right, #st-workspace, #st-detail, #st-timeline-modal, #st-read-hint, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
         )
     ) {
         return;
@@ -2694,7 +2811,13 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
             <i class="fa-solid fa-table-cells-large"></i>
             <span class="st-rail-text">酒馆</span>
         </button>
-        <div class="st-rail-drawers" aria-label="酒馆功能模块"></div>
+        <div class="st-rail-drawers" aria-label="酒馆功能模块">
+            <button type="button" class="st-rail-fav-btn" data-act="favorites" title="收藏的设置" aria-label="收藏的设置" hidden>
+                <i class="fa-solid fa-star"></i>
+                <span class="st-rail-fav-label">收藏的设置</span>
+                <em class="st-rail-fav-cnt"></em>
+            </button>
+        </div>
         <div class="st-rail-tail${showTtTools ? ' is-tt' : ''}">
             ${
                 showTtTools
@@ -2762,6 +2885,9 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     readRight.setAttribute('aria-label', '阅读设置与酒馆工具');
     readRight.innerHTML = `
         <div class="st-rr-panel">
+            <button type="button" class="st-rr-btn st-rr-fav-btn" data-act="favorites" title="收藏的设置" aria-label="收藏的设置">
+                <i class="fa-solid fa-star"></i>
+            </button>
             <div class="st-rr-drawers"></div>
             <div class="st-rr-sep" aria-hidden="true"></div>
             <button type="button" class="st-rr-btn" data-act="settings" title="界面设置" aria-label="界面设置">
@@ -2784,12 +2910,14 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     document.body.appendChild(readHint);
 
     railDrawers = rail.querySelector('.st-rail-drawers');
+    railFavBtn = rail.querySelector('[data-act="favorites"]');
     railShelfBtn = rail.querySelector('[data-act="home-shelf"]');
     railMobHubBtn = rail.querySelector('[data-act="toggle-mob-hub"]');
     railTtBtn = rail.querySelector('[data-act="tt-menu"]');
     railExtMenuBtn = rail.querySelector('[data-act="community-menu"]');
     railSettingsBtn = rail.querySelector('[data-act="settings"]');
     readRightDrawers = readRight.querySelector('.st-rr-drawers');
+    readFavBtn = readRight.querySelector('[data-act="favorites"]');
     readSettingsBtn = readRight.querySelector('[data-act="settings"]');
 
     /* 捕获阶段拦截酒馆原顶栏抽屉点击，转交统一现代工作台 */
@@ -2819,7 +2947,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         const entry = railMenuItems[idx];
         closeRailPopupMenu();
         if (!entry) return;
-        if (entry.targetEl instanceof HTMLElement && entry.targetEl.isConnected) {
+        if (isHtmlElement(entry.targetEl) && entry.targetEl.isConnected) {
             entry.targetEl.click();
         } else if (typeof entry.fallback === 'function') {
             void entry.fallback().catch(err => {
@@ -2829,11 +2957,27 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         }
     });
 
+    railFavBtn?.addEventListener('click', () => {
+        setMobileHubOpen(false);
+        closeRailPopupMenu();
+        closeThirdPartyNativeDrawers();
+        openWorkspace(FAVORITES_MODULE_ID);
+    });
+    syncRailFavVisibility();
+    unsubFavs?.();
+    unsubFavs = onFavoritesChange(syncRailFavVisibility);
+
     railSettingsBtn.addEventListener('click', () => {
         setMobileHubOpen(false);
         closeRailPopupMenu();
         closeThirdPartyNativeDrawers();
         openWorkspace('st-ui-settings');
+    });
+
+    readFavBtn?.addEventListener('click', () => {
+        closeThirdPartyNativeDrawers();
+        if (edgeMode) setEdgeCollapsed(true);
+        openWorkspace(FAVORITES_MODULE_ID);
     });
 
     readSettingsBtn.addEventListener('click', () => {
@@ -2897,6 +3041,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     unsubPrefs = onPrefsChange(p => {
         setFloatingManagerEnabled(Boolean(p.manageFloatingWidgets));
         syncMobileHubLayoutPref(p);
+        syncRailFavVisibility();
         scheduleSyncThemeChrome();
         if (!document.body.classList.contains('st-shelf-open')) {
             syncReadingAnchors(true);
@@ -3002,6 +3147,8 @@ export function unmountChrome() {
     resetDoubleTapState();
     unsubPrefs?.();
     unsubPrefs = null;
+    unsubFavs?.();
+    unsubFavs = null;
     unmountFloatingManager();
     if (rafId) cancelAnimationFrame(rafId);
     clearTimeout(idleFadeTimer);
@@ -3017,7 +3164,7 @@ export function unmountChrome() {
     if (holder) {
         delete holder.dataset.btuSampling;
         for (const icon of holder.querySelectorAll(':scope > .drawer > .drawer-toggle > .drawer-icon')) {
-            if (icon instanceof HTMLElement) clearIconAuditAttrs(icon);
+            if (isHtmlElement(icon)) clearIconAuditAttrs(icon);
         }
     }
     const topBar = document.getElementById('top-bar');
@@ -3038,6 +3185,7 @@ export function unmountChrome() {
 
     rail = null;
     railDrawers = null;
+    railFavBtn = null;
     railShelfBtn = null;
     railMobHubBtn = null;
     railTtBtn = null;
@@ -3049,6 +3197,7 @@ export function unmountChrome() {
     readLeft = null;
     readRight = null;
     readRightDrawers = null;
+    readFavBtn = null;
     readSettingsBtn = null;
     readHint = null;
     document.body.classList.remove('st-read-compact', 'st-read-edge-mode', 'st-read-edge-collapsed', 'st-chrome-lock-visual');

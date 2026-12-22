@@ -309,6 +309,36 @@ export function removeChatFromStats(avatar, fileName) {
     notify();
 }
 
+/**
+ * 在重命名单条聊天记录后，同步迁移该存档的统计缓存与上次阅读记录。
+ */
+export function renameChatInStats(avatar, oldFileName, newFileName) {
+    if (!avatar || !oldFileName || !newFileName) return;
+    const oldStem = String(oldFileName).replace(/\.jsonl$/i, '').trim();
+    const newStem = String(newFileName).replace(/\.jsonl$/i, '').trim();
+    if (!oldStem || !newStem || oldStem === newStem) return;
+
+    const db = loadStore();
+    const entry = db[avatar];
+    if (entry) {
+        if (entry.chats && Object.prototype.hasOwnProperty.call(entry.chats, oldStem)) {
+            entry.chats[newStem] = entry.chats[oldStem];
+            delete entry.chats[oldStem];
+        }
+        if (entry.lastChatFile === oldStem) {
+            entry.lastChatFile = newStem;
+        }
+        entry.updatedAt = Date.now();
+        saveStore();
+    }
+
+    const last = getLastSession();
+    if (last?.avatar === avatar && String(last.chat ?? '').replace(/\.jsonl$/i, '').trim() === oldStem) {
+        saveLastSession({ avatar: last.avatar, name: last.name, chat: newStem });
+    }
+    notify();
+}
+
 /* ------------------------------------------------------------------ */
 /* 读取统计与格式化                                                     */
 /* ------------------------------------------------------------------ */

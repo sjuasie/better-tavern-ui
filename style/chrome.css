@@ -106,6 +106,62 @@ body.st-modern #st-rail .st-rail-drawers::-webkit-scrollbar {
     height: 0;
 }
 
+/* 首页左栏「收藏」入口（与导航栏图标配色完全统一；手机端收进「酒馆」弹层顶部） */
+body.st-modern #st-rail .st-rail-fav-btn {
+    position: relative;
+    flex: 0 0 auto;
+    width: 44px;
+    height: 38px;
+    margin: 0 0 4px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--st-r-md);
+    background: transparent;
+    color: var(--st-theme-rail-fg2, var(--sh-fg2));
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+body.st-modern #st-rail .st-rail-fav-btn[hidden] {
+    display: none !important;
+}
+
+body.st-modern #st-rail .st-rail-fav-btn i {
+    font-size: var(--st-ico-lg, 16px);
+    line-height: 1;
+}
+
+body.st-modern #st-rail .st-rail-fav-btn .st-rail-fav-label,
+body.st-modern #st-rail .st-rail-fav-btn .st-rail-fav-cnt {
+    display: none;
+}
+
+body.st-modern #st-rail .st-rail-fav-btn:hover {
+    background: var(--st-theme-rail-hover, var(--sh-hover));
+    color: var(--st-theme-rail-fg, var(--sh-fg));
+}
+
+body.st-modern #st-rail .st-rail-fav-btn.is-active {
+    background: var(--st-theme-rail-active-bg, var(--sh-bg-main));
+    color: var(--st-theme-rail-active-fg, var(--sh-accent-fg));
+}
+
+body.st-modern #st-rail .st-rail-fav-btn.is-active::before {
+    content: '';
+    position: absolute;
+    left: -10px;
+    top: 8px;
+    bottom: 8px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--sh-accent);
+}
+
 body.st-modern #st-rail .st-rail-tail {
     flex: 0 0 auto;
     width: 100%;
@@ -457,7 +513,6 @@ body.st-modern #st-rail-menu .st-rm-list {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    scrollbar-width: thin;
 }
 
 body.st-modern #st-rail-menu .st-rm-item {
@@ -568,6 +623,82 @@ body.st-modern #st-rail-menu .st-rm-empty {
         border: 0;
         box-shadow: none;
         pointer-events: none;
+    }
+
+    body.st-modern #st-rail:not(.is-mob-hub-open) .st-rail-fav-btn {
+        display: none !important;
+    }
+
+    body.st-modern #st-rail.is-mob-hub-open .st-rail-fav-btn {
+        width: 100%;
+        height: 36px;
+        margin: 0 0 8px;
+        padding: 0 12px;
+        gap: 8px;
+        justify-content: flex-start;
+        border: 1px solid var(--sh-line);
+        border-radius: var(--st-r-sm);
+        background: var(--sh-bg-side);
+        color: var(--sh-fg);
+    }
+
+    body.st-modern #st-rail.is-mob-hub-open .st-rail-fav-btn i {
+        color: var(--sh-fg2);
+        font-size: var(--st-ico-md, 14px);
+    }
+
+    body.st-modern #st-rail.is-mob-hub-open .st-rail-fav-btn.is-active i {
+        color: var(--sh-accent-fg);
+    }
+
+    body.st-modern #st-rail.is-mob-hub-open .st-rail-fav-btn .st-rail-fav-cnt[hidden] {
+        display: none !important;
+    }
+
+    body.st-modern #st-rail.is-mob-hub-open .st-rail-fav-btn .st-rail-fav-label {
+        display: inline;
+        font-size: var(--st-fs-md);
+        font-weight: 500;
+        color: var(--sh-fg);
+    }
+
+    body.st-modern #st-rail.is-mob-hub-open .st-rail-fav-btn .st-rail-fav-cnt {
+        display: inline-block;
+        margin-left: auto;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 6px;
+        border-radius: 999px;
+        background: var(--sh-sel-bg);
+        color: var(--sh-accent-fg);
+        font-style: normal;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 18px;
+        text-align: center;
+    }
+
+    body.st-modern #st-rail.is-mob-hub-open .st-rail-fav-btn.is-active {
+        background: var(--sh-sel-bg);
+        border-color: var(--sh-sel-line);
+    }
+
+    body.st-modern #st-rail.is-mob-hub-open .st-rail-fav-btn.is-active::before {
+        display: none;
+    }
+
+    body.st-modern #st-rail.is-mob-hub-open[data-mob-hub-layout='list'] .st-rail-fav-btn {
+        height: 38px;
+        margin: 0 0 4px;
+        padding: 0 10px;
+        gap: 10px;
+        border: 0;
+        background: transparent;
+    }
+
+    body.st-modern #st-rail.is-mob-hub-open[data-mob-hub-layout='list'] .st-rail-fav-btn i {
+        width: 24px;
+        text-align: center;
     }
 
     body.st-modern #st-rail#st-rail#st-rail#st-rail:not(.is-mob-hub-open) #top-settings-holder > .drawer > .drawer-toggle {
@@ -1249,6 +1380,19 @@ body.st-modern #st-read-right .st-rr-btn.is-active {
     color: var(--st-theme-rr-active-fg, var(--rd-accent)) !important;
 }
 
+body.st-modern #st-read-right .st-rr-fav-btn[hidden] {
+    display: none !important;
+}
+
+body.st-modern #st-read-right:not([data-dir='horizontal']) .st-rr-fav-btn {
+    border-radius: calc(var(--st-r-md) - 1px) calc(var(--st-r-md) - 1px) 0 0 !important;
+    border-bottom: 1px solid var(--st-theme-rr-line, var(--rd-border)) !important;
+}
+
+body.st-modern #st-read-right:not([data-dir='horizontal']) .st-rr-fav-btn:not([hidden]) + .st-rr-drawers #top-settings-holder > .drawer:first-child > .drawer-toggle > .drawer-icon {
+    border-radius: 0 !important;
+}
+
 /* 桌面端与手机/窄屏共用的阅读页设置栏横向排布（#st-read-right[data-dir='horizontal']） */
 body.st-modern #st-read-right[data-dir='horizontal'] {
     align-items: center;
@@ -1332,6 +1476,16 @@ body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right
 body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-btn {
     border-radius: 0 calc(var(--st-r-md) - 1px) calc(var(--st-r-md) - 1px) 0 !important;
     font-size: var(--st-ico-md, 14px) !important;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-fav-btn {
+    border-radius: calc(var(--st-r-md) - 1px) 0 0 calc(var(--st-r-md) - 1px) !important;
+    border-bottom: 0 !important;
+    border-right: 1px solid var(--st-theme-rr-line, var(--rd-border)) !important;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-fav-btn:not([hidden]) + .st-rr-drawers #top-settings-holder > .drawer:first-child > .drawer-toggle > .drawer-icon {
+    border-radius: 0 !important;
 }
 
 /* ------------------------------------------------------------------

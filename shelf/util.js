@@ -3,9 +3,27 @@
  */
 
 const ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
 
 export function esc(value) {
     return String(value ?? '').replace(/[&<>"']/g, ch => ESCAPE_MAP[ch]);
+}
+
+/* 跨 realm（如酒馆助手 iframe 中由 Vue/React 创建再挂载到主文档的节点）安全 DOM 类型判断 */
+export function isDomNode(value) {
+    return value != null && typeof value === 'object' && typeof value.nodeType === 'number';
+}
+
+export function isDomElement(value) {
+    return value != null && typeof value === 'object' && value.nodeType === 1;
+}
+
+export function isHtmlElement(value) {
+    return isDomElement(value) && (value.namespaceURI === HTML_NS || !value.namespaceURI);
+}
+
+export function isHtmlTag(value, tagName) {
+    return isHtmlElement(value) && value.tagName?.toUpperCase() === tagName;
 }
 
 export function relTime(ts) {

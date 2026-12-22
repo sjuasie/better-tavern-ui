@@ -310,7 +310,6 @@ body.st-modern .st-wi-gcol-scroll {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
     padding: 10px 9px 16px;
-    scrollbar-width: thin;
 }
 
 body.st-modern .st-wi-glist-group {
@@ -1184,7 +1183,6 @@ body.st-modern .st-wi-hub-scroll {
     overscroll-behavior-y: contain;
     padding: 16px 18px 28px;
     box-sizing: border-box;
-    scrollbar-width: thin;
 }
 
 body.st-modern .st-wi-book-grid {
@@ -1981,7 +1979,6 @@ body.st-modern .st-wi-entry-list {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    scrollbar-width: thin;
 }
 
 body.st-modern .st-wi-entry-list:focus {
@@ -2593,7 +2590,6 @@ body.st-modern .st-wi-ed-scroll {
     display: flex;
     flex-direction: column;
     gap: 14px;
-    scrollbar-width: thin;
 }
 
 body.st-modern .st-wi-card {
@@ -2996,7 +2992,6 @@ body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-list {
     display: flex;
     flex-direction: column;
     gap: 5px;
-    scrollbar-width: thin;
 }
 
 body.st-modern :is(#st-wi-group-modal, #st-wi-transfer-modal) .st-wigm-row {

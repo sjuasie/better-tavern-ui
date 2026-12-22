@@ -1,0 +1,1215 @@
+/* ------------------------------------------------------------------
+ * 分支与存档可视化时间线非模态浮窗（#st-timeline-modal）
+ * 无全屏遮罩、点击外部不关闭、支持标题栏拖动与右下角缩放，
+ * 全量沿用 --sh-* 主题令牌，自动适配文库纸 / 暮色纸 / 跟随主题 / 液态玻璃。
+ * ------------------------------------------------------------------ */
+
+body.st-modern #st-timeline-modal {
+    position: fixed;
+    z-index: 3046;
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--sh-bg-main);
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-lg);
+    color: var(--sh-fg);
+    font-family: var(--st-font);
+    text-shadow: none;
+    box-sizing: border-box;
+    box-shadow:
+        0 20px 60px rgba(0, 0, 0, 0.38),
+        0 2px 10px rgba(0, 0, 0, 0.16),
+        inset 0 1px 0 var(--sh-inset-hi);
+}
+
+body.st-modern #st-timeline-modal [hidden] {
+    display: none !important;
+}
+
+body.st-modern #st-timeline-modal.is-open {
+    display: flex;
+}
+
+body.st-modern #st-timeline-modal.is-maximized {
+    left: 14px !important;
+    top: 14px !important;
+    width: calc(100vw - 28px) !important;
+    height: calc(100dvh - 28px) !important;
+}
+
+body.st-modern #st-timeline-modal.is-dragging {
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+/* ---------- 顶部可拖拽标题与工具栏 ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--sh-bg-side);
+    border-bottom: 1px solid var(--sh-line);
+    cursor: grab;
+    touch-action: none;
+    min-height: 48px;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-timeline-modal.is-dragging .st-tl-head {
+    cursor: grabbing;
+}
+
+body.st-modern #st-timeline-modal .st-tl-head-id {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 0 1 auto;
+}
+
+body.st-modern #st-timeline-modal .st-tl-head-ico {
+    color: var(--sh-accent);
+    font-size: 14px;
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-timeline-modal .st-tl-title {
+    font-size: var(--st-fs-md);
+    font-weight: 600;
+    color: var(--sh-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 190px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-count {
+    font-size: var(--st-fs-xs);
+    color: var(--sh-fg3);
+    padding: 2px 7px;
+    border-radius: var(--st-r-pill);
+    background: var(--sh-bg-card);
+    border: 1px solid var(--sh-line);
+    white-space: nowrap;
+}
+
+body.st-modern #st-timeline-modal .st-tl-head-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 1 auto;
+    margin-left: auto;
+    cursor: default;
+}
+
+body.st-modern #st-timeline-modal .st-tl-win-ops {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+    cursor: default;
+}
+
+body.st-modern #st-timeline-modal .st-tl-search-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-input);
+    border: 1px solid var(--sh-line-strong);
+    color: var(--sh-fg3);
+    font-size: var(--st-fs-xs);
+}
+
+body.st-modern #st-timeline-modal .st-tl-search-wrap:focus-within {
+    border-color: var(--sh-accent);
+}
+
+body.st-modern #st-timeline-modal .st-tl-search {
+    width: 132px;
+    border: 0 !important;
+    outline: none !important;
+    background: transparent !important;
+    color: var(--sh-fg) !important;
+    font-size: var(--st-fs-sm) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    height: 100%;
+}
+
+body.st-modern #st-timeline-modal .st-tl-search::placeholder {
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-timeline-modal .st-tl-search-meta {
+    font-size: 11px;
+    color: var(--sh-accent-fg);
+    white-space: nowrap;
+}
+
+body.st-modern #st-timeline-modal .st-tl-head-tools .st-btn.is-active {
+    border-color: var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+}
+
+/* ---------- 纤细加载进度条 ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-progress {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 14px;
+    background: var(--sh-bg-side);
+    border-bottom: 1px solid var(--sh-line);
+    font-size: var(--st-fs-xs);
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-timeline-modal .st-tl-progress-track {
+    flex: 1 1 auto;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--sh-line);
+    overflow: hidden;
+}
+
+body.st-modern #st-timeline-modal .st-tl-progress-bar {
+    height: 100%;
+    border-radius: 99px;
+    background: var(--sh-accent);
+    transition: width 120ms ease;
+}
+
+/* ---------- 主体：左侧画布 + 右侧可收起检查栏 ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-main {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+}
+
+body.st-modern #st-timeline-modal .st-tl-canvas-wrap {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
+    background-color: var(--sh-bg-main);
+    background-image: radial-gradient(color-mix(in srgb, var(--sh-fg3) 20%, transparent) 1px, transparent 1px);
+    background-size: 22px 22px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-canvas-wrap.is-panning {
+    cursor: grabbing;
+}
+
+body.st-modern #st-timeline-modal .st-tl-canvas-inner {
+    position: absolute;
+    inset: 0;
+}
+
+body.st-modern #st-timeline-modal .st-tl-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    color: var(--sh-fg3);
+    font-size: var(--st-fs-md);
+}
+
+body.st-modern #st-timeline-modal .st-tl-empty i {
+    font-size: 24px;
+    opacity: 0.65;
+}
+
+body.st-modern #st-timeline-modal .st-tl-stage {
+    position: relative;
+    transform-origin: 0 0;
+}
+
+body.st-modern #st-timeline-modal .st-tl-svg {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    overflow: visible;
+}
+
+body.st-modern #st-timeline-modal .st-tl-edge {
+    fill: none;
+    stroke: var(--tl-c, var(--sh-accent));
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    opacity: 0.68;
+    transition: opacity 150ms ease, stroke-width 150ms ease;
+}
+
+body.st-modern #st-timeline-modal .st-tl-edge.is-stub {
+    stroke-dasharray: 5 4;
+    stroke-width: 1.8;
+}
+
+body.st-modern #st-timeline-modal .st-tl-edge.is-active {
+    stroke-width: 3;
+    opacity: 0.96;
+}
+
+body.st-modern #st-timeline-modal .st-tl-edge.is-dim {
+    opacity: 0.25;
+}
+
+body.st-modern #st-timeline-modal .st-tl-layer {
+    position: absolute;
+    inset: 0;
+}
+
+/* ---------- 节点样式（角色圆点 / 用户圆角菱形 / 分叉双环 / 检查点旗标） ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-node {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    margin: 0;
+    border-radius: 50%;
+    border: 2.5px solid var(--tl-c, var(--sh-accent));
+    background: var(--sh-bg-card);
+    color: var(--tl-c, var(--sh-accent));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    cursor: pointer;
+    box-sizing: border-box;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+    transition: transform 120ms ease, opacity 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+body.st-modern #st-timeline-modal .st-tl-node.is-char {
+    background: color-mix(in srgb, var(--tl-c, var(--sh-accent)) 22%, var(--sh-bg-card));
+}
+
+body.st-modern #st-timeline-modal .st-tl-node.is-user {
+    width: 15px;
+    height: 15px;
+    border-radius: 4px;
+    transform: translate(-50%, -50%) rotate(45deg);
+    background: var(--sh-bg-main);
+}
+
+body.st-modern #st-timeline-modal .st-tl-node.is-user > i {
+    transform: rotate(-45deg);
+}
+
+body.st-modern #st-timeline-modal .st-tl-node.is-root {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--sh-bg-side);
+    border-color: var(--sh-accent);
+    color: var(--sh-accent);
+    font-size: 10px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-node.is-fork {
+    width: 21px;
+    height: 21px;
+    box-shadow:
+        0 0 0 3px var(--sh-bg-main),
+        0 0 0 5px color-mix(in srgb, var(--tl-c, var(--sh-accent)) 55%, transparent);
+}
+
+body.st-modern #st-timeline-modal .st-tl-node.is-cp {
+    width: 21px;
+    height: 21px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-node.is-dim {
+    opacity: 0.34;
+}
+
+body.st-modern #st-timeline-modal .st-tl-node:hover {
+    opacity: 1;
+    z-index: 4;
+    transform: translate(-50%, -50%) scale(1.2);
+}
+
+body.st-modern #st-timeline-modal .st-tl-node.is-user:hover {
+    transform: translate(-50%, -50%) rotate(45deg) scale(1.2);
+}
+
+body.st-modern #st-timeline-modal .st-tl-node.is-selected {
+    opacity: 1;
+    z-index: 6;
+    background: var(--tl-c, var(--sh-accent));
+    color: #fff;
+    box-shadow:
+        0 0 0 3px var(--sh-bg-main),
+        0 0 0 6px color-mix(in srgb, var(--tl-c, var(--sh-accent)) 42%, transparent);
+}
+
+body.st-modern #st-timeline-modal .st-tl-node.is-hit {
+    opacity: 1;
+    z-index: 5;
+    box-shadow:
+        0 0 0 3px var(--sh-bg-main),
+        0 0 0 7px rgba(232, 166, 46, 0.55);
+}
+
+/* 极简楼层号角标 */
+body.st-modern #st-timeline-modal .st-tl-floor-num {
+    position: absolute;
+    font-size: 10px;
+    line-height: 1;
+    color: var(--sh-fg3);
+    opacity: 0.72;
+    pointer-events: none;
+    user-select: none;
+    font-variant-numeric: tabular-nums;
+}
+
+body.st-modern #st-timeline-modal .st-tl-floor-num.is-h {
+    transform: translate(-50%, -50%);
+}
+
+body.st-modern #st-timeline-modal .st-tl-floor-num.is-v {
+    transform: translate(-100%, -50%);
+}
+
+body.st-modern #st-timeline-modal .st-tl-floor-num.is-active {
+    opacity: 0.95;
+    color: var(--sh-fg2);
+}
+
+/* ---------- 折叠直链胶囊（点击直接打开区间楼层列表） ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-capsule {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--st-r-pill);
+    border: 1px dashed color-mix(in srgb, var(--tl-c, var(--sh-accent)) 62%, var(--sh-line-strong));
+    background: var(--sh-bg-card);
+    color: var(--sh-fg2);
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: var(--sh-shadow-xs);
+    transition: border-color 120ms ease, background-color 120ms ease, opacity 140ms ease, transform 120ms ease;
+}
+
+body.st-modern #st-timeline-modal .st-tl-capsule.is-dim {
+    opacity: 0.38;
+}
+
+body.st-modern #st-timeline-modal .st-tl-capsule.is-selected,
+body.st-modern #st-timeline-modal .st-tl-capsule:hover {
+    opacity: 1;
+    border-style: solid;
+    border-color: var(--tl-c, var(--sh-accent));
+    background: color-mix(in srgb, var(--tl-c, var(--sh-accent)) 14%, var(--sh-bg-card));
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-timeline-modal .st-tl-cap-range {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+body.st-modern #st-timeline-modal .st-tl-cap-cnt {
+    opacity: 0.78;
+}
+
+/* ---------- 自定义分支分叉口浮标（严格限宽防撞） ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-fork-tags {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    z-index: 2;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fork-tags.is-h {
+    transform: translate(-10px, -50%);
+}
+
+body.st-modern #st-timeline-modal .st-tl-fork-tags.is-v {
+    transform: translate(0, -50%);
+}
+
+body.st-modern #st-timeline-modal .st-tl-fork-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 156px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: var(--st-r-pill);
+    border: 1px solid color-mix(in srgb, var(--tl-c, var(--sh-accent)) 68%, transparent);
+    background: color-mix(in srgb, var(--tl-c, var(--sh-accent)) 14%, var(--sh-bg-card));
+    color: var(--sh-fg);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: var(--sh-shadow-xs);
+    transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fork-tag > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fork-tag i {
+    font-size: 10px;
+    color: var(--tl-c, var(--sh-accent));
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fork-tag.is-active,
+body.st-modern #st-timeline-modal .st-tl-fork-tag:hover {
+    border-color: var(--tl-c, var(--sh-accent));
+}
+
+/* ---------- 末端存档铭牌卡片（横向靠右，纵向正下方居中零重叠） ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-end-group {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    z-index: 3;
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-group.is-h {
+    transform: translate(0, -50%);
+    align-items: flex-start;
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-group.is-v {
+    transform: translate(-50%, 0);
+    align-items: center;
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-card {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 212px;
+    padding: 6px 10px;
+    border-radius: var(--st-r-md);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+    color: var(--sh-fg);
+    text-align: left;
+    cursor: pointer;
+    box-shadow: var(--sh-shadow-xs);
+    transition: border-color 120ms ease, background-color 120ms ease, opacity 140ms ease, transform 120ms ease;
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-card.is-custom {
+    border-color: color-mix(in srgb, var(--tl-c, var(--sh-accent)) 56%, var(--sh-line-strong));
+    background: color-mix(in srgb, var(--tl-c, var(--sh-accent)) 10%, var(--sh-bg-card));
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-card.is-active {
+    border-color: var(--tl-c, var(--sh-accent));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--tl-c, var(--sh-accent)) 45%, transparent), var(--sh-shadow-sm);
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-card.is-dim {
+    opacity: 0.5;
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-card:hover {
+    opacity: 1;
+    border-color: var(--tl-c, var(--sh-accent));
+    transform: translateY(-1px);
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--tl-c, var(--sh-accent));
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-name {
+    font-size: var(--st-fs-sm);
+    font-weight: 600;
+    color: var(--sh-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-bm {
+    margin-right: 4px;
+    font-size: 10px;
+    color: var(--tl-c, var(--sh-accent));
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-sub {
+    font-size: 11px;
+    color: var(--sh-fg3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-pill {
+    flex: 0 0 auto;
+    padding: 2px 6px;
+    border-radius: var(--st-r-pill);
+    background: var(--sh-sel-bg);
+    border: 1px solid var(--sh-sel-line);
+    color: var(--sh-accent-fg);
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+body.st-modern #st-timeline-modal .st-tl-end-pill.is-reading {
+    background: color-mix(in srgb, var(--sh-accent) 22%, transparent);
+}
+
+/* ---------- 画布左下角极简图例 & 右下角缩放条 ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-legend {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    padding: 5px 10px;
+    border-radius: var(--st-r-pill);
+    background: color-mix(in srgb, var(--sh-bg-side) 88%, transparent);
+    border: 1px solid var(--sh-line);
+    color: var(--sh-fg3);
+    font-size: 11px;
+    pointer-events: none;
+}
+
+body.st-modern #st-timeline-modal .st-tl-legend > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-lg-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border: 2px solid var(--sh-accent);
+    border-radius: 50%;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-timeline-modal .st-tl-lg-dot.is-char {
+    background: color-mix(in srgb, var(--sh-accent) 28%, transparent);
+}
+
+body.st-modern #st-timeline-modal .st-tl-lg-dot.is-user {
+    border-radius: 2px;
+    transform: rotate(45deg);
+    width: 8px;
+    height: 8px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-lg-dot.is-fork {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--sh-accent) 36%, transparent);
+}
+
+body.st-modern #st-timeline-modal .st-tl-zoom-bar {
+    position: absolute;
+    right: 14px;
+    bottom: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--st-r-md);
+    background: color-mix(in srgb, var(--sh-bg-side) 92%, transparent);
+    border: 1px solid var(--sh-line-strong);
+    box-shadow: var(--sh-shadow-sm);
+    z-index: 6;
+}
+
+body.st-modern #st-timeline-modal .st-tl-zbtn {
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: var(--st-r-sm);
+    background: transparent;
+    color: var(--sh-fg2);
+    font-size: 11px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+}
+
+body.st-modern #st-timeline-modal .st-tl-zbtn:hover {
+    background: var(--sh-hover);
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-timeline-modal .st-tl-zval {
+    min-width: 40px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--sh-fg2);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 右侧检查栏（节点正文 + 区间/沿线楼层目录） ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-inspector {
+    flex: 0 0 0;
+    width: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: var(--sh-bg-side);
+    border-left: 0 solid var(--sh-line);
+    transition: width 160ms ease, flex-basis 160ms ease;
+}
+
+body.st-modern #st-timeline-modal .st-tl-inspector.is-open {
+    flex: 0 0 336px;
+    width: 336px;
+    border-left-width: 1px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-tabs {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 10px 8px 12px;
+    border-bottom: 1px solid var(--sh-line);
+}
+
+body.st-modern #st-timeline-modal .st-tl-itab {
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: var(--st-r-sm);
+    background: transparent;
+    color: var(--sh-fg3);
+    font-size: var(--st-fs-xs);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+body.st-modern #st-timeline-modal .st-tl-itab:hover {
+    color: var(--sh-fg);
+    background: var(--sh-hover);
+}
+
+body.st-modern #st-timeline-modal .st-tl-itab.is-active {
+    background: var(--sh-sel-bg);
+    border-color: var(--sh-sel-line);
+    color: var(--sh-accent-fg);
+    font-weight: 600;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-close {
+    margin-left: auto;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-who-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    padding: 10px 14px 8px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-role {
+    font-size: var(--st-fs-md);
+    font-weight: 600;
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-role.is-user {
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-floor {
+    font-size: var(--st-fs-xs);
+    color: var(--sh-fg2);
+    padding: 2px 7px;
+    border-radius: var(--st-r-pill);
+    background: var(--sh-bg-card);
+    border: 1px solid var(--sh-line);
+    white-space: nowrap;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-time {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-sec {
+    flex: 0 0 auto;
+    padding: 0 14px 10px;
+    border-bottom: 1px solid var(--sh-line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-lab {
+    font-size: var(--st-fs-xs);
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-timeline-modal .st-tl-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-height: 76px;
+    overflow-y: auto;
+}
+
+body.st-modern #st-timeline-modal .st-tl-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--st-r-pill);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+    color: var(--sh-fg2);
+    font-size: 11px;
+    cursor: pointer;
+}
+
+body.st-modern #st-timeline-modal .st-tl-chip.is-active {
+    border-color: var(--tl-c, var(--sh-accent));
+    background: color-mix(in srgb, var(--tl-c, var(--sh-accent)) 14%, var(--sh-bg-card));
+    color: var(--sh-fg);
+    font-weight: 600;
+}
+
+body.st-modern #st-timeline-modal .st-tl-chip-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--tl-c, var(--sh-accent));
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-timeline-modal .st-tl-chip-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-timeline-modal .st-tl-chip-tag {
+    font-size: 10px;
+    color: var(--sh-accent-fg);
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-file {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-file > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-words {
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 14px;
+    font-size: var(--st-fs-sm);
+    line-height: 1.65;
+    color: var(--sh-fg);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-body.is-muted {
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-foot {
+    flex: 0 0 auto;
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--sh-line);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-foot > .st-btn {
+    width: 100%;
+    justify-content: center;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-subops {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-subops > .st-btn {
+    flex: 1 1 0;
+    justify-content: center;
+}
+
+body.st-modern #st-timeline-modal .st-tl-insp-subops > .st-btn.is-danger:hover {
+    border-color: var(--sh-danger-line);
+    background: var(--sh-danger-bg);
+    color: var(--sh-danger);
+}
+
+/* ---------- 区间 / 沿线楼层快速列表 ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-seg-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px 6px;
+    font-size: 11px;
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-head {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 9px 12px 8px;
+    border-bottom: 1px solid var(--sh-line);
+}
+
+body.st-modern #st-timeline-modal .st-tl-chat-select {
+    width: 100%;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+    color: var(--sh-fg);
+    font-size: var(--st-fs-xs);
+    outline: none;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-search-wrap {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    margin: 0 12px 8px;
+    padding: 0 8px;
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-input);
+    border: 1px solid var(--sh-line-strong);
+    color: var(--sh-fg3);
+    font-size: 11px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-head .st-tl-fl-search-wrap {
+    margin: 0;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-search {
+    width: 100%;
+    border: 0 !important;
+    outline: none !important;
+    background: transparent !important;
+    color: var(--sh-fg) !important;
+    font-size: var(--st-fs-xs) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-empty {
+    padding: 24px 12px;
+    text-align: center;
+    color: var(--sh-fg3);
+    font-size: var(--st-fs-sm);
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-row {
+    padding: 8px 10px;
+    border-radius: var(--st-r-md);
+    border: 1px solid var(--sh-line);
+    background: var(--sh-bg-card);
+    cursor: pointer;
+    transition: border-color 110ms ease, background-color 110ms ease;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-row:hover {
+    border-color: var(--sh-line-strong);
+    background: var(--sh-hover);
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-row.is-selected {
+    border-color: var(--sh-accent);
+    background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-num {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--sh-accent-fg);
+    font-variant-numeric: tabular-nums;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-role {
+    font-size: 11px;
+    color: var(--sh-fg2);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-role.is-user {
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-ops {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-btn {
+    height: 22px;
+    padding: 0 7px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-side);
+    color: var(--sh-fg2);
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-btn:hover {
+    border-color: var(--sh-accent);
+    color: var(--sh-accent-fg);
+    background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-timeline-modal .st-tl-fl-preview {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--sh-fg3);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+}
+
+/* ---------- 右下角拖拽调节尺寸手柄 ---------- */
+
+body.st-modern #st-timeline-modal .st-tl-resize {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    z-index: 10;
+}
+
+body.st-modern #st-timeline-modal .st-tl-resize::after {
+    content: '';
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 7px;
+    height: 7px;
+    border-right: 2px solid var(--sh-fg3);
+    border-bottom: 2px solid var(--sh-fg3);
+    border-bottom-right-radius: 2px;
+    opacity: 0.45;
+}
+
+body.st-modern #st-timeline-modal.is-maximized .st-tl-resize {
+    display: none;
+}
+
+/* ---------- 移动端适配 ---------- */
+
+@media (max-width: 768px) {
+    body.st-modern #st-timeline-modal .st-tl-head {
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 9px 10px;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-head-id {
+        order: 1;
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-win-ops {
+        order: 2;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-title {
+        max-width: none;
+        flex: 0 1 auto;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-head-tools {
+        order: 3;
+        width: 100%;
+        margin-left: 0;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-head-tools::-webkit-scrollbar {
+        display: none;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-search-wrap {
+        flex: 1 1 110px;
+        min-width: 100px;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-search {
+        width: 100%;
+        min-width: 0;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-main {
+        flex-direction: column;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-inspector {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        flex: none;
+        height: 0;
+        border-left: 0;
+        border-top: 0 solid var(--sh-line-strong);
+        z-index: 8;
+        box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.28);
+        transition: height 180ms ease;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-inspector.is-open {
+        width: 100%;
+        flex: none;
+        height: min(62%, 400px);
+        border-left-width: 0;
+        border-top-width: 1px;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-legend {
+        display: none;
+    }
+
+    body.st-modern #st-timeline-modal .st-tl-resize {
+        display: none;
+    }
+}
+
+/* ---------- 跳转定位消息时的轻柔闪光高亮 ---------- */
+
+@keyframes st-tl-jump-glow {
+    0% {
+        box-shadow: 0 0 0 2px var(--sh-accent), 0 0 18px color-mix(in srgb, var(--sh-accent) 42%, transparent);
+    }
+    100% {
+        box-shadow: 0 0 0 0 transparent;
+    }
+}
+
+body.st-modern #chat .mes.st-tl-jump-flash {
+    border-radius: var(--st-r-md);
+    animation: st-tl-jump-glow 1.5s ease-out;
+}

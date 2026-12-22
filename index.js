@@ -37,6 +37,8 @@ import {
     scheduleSyncThemeChrome,
     closeThirdPartyNativeDrawers,
     handleChromeBack,
+    getRailQuickTools,
+    triggerRailQuickTool,
 } from './ui/chrome.js';
 import {
     mountWorkspace,
@@ -79,7 +81,7 @@ import {
 } from './ui/updater.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 const BUILD_ID = `${VERSION}+${Date.now().toString(36)}`;
 
 const CSS_FILES = [
@@ -87,6 +89,7 @@ const CSS_FILES = [
     'style/chrome.css',
     'style/shelf.css',
     'style/detail.css',
+    'style/timeline.css',
     'style/workspace.css',
     'style/worldinfo.css',
     'style/importer.css',
@@ -507,6 +510,8 @@ async function bootstrap() {
                 });
             },
             onUnmountWorldInfo: () => unmountWorldInfoView(),
+            getQuickTools: () => getRailQuickTools(),
+            triggerQuickTool: (source, key, label) => triggerRailQuickTool(source, key, label),
         });
 
         mountChrome({

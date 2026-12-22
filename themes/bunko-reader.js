@@ -6,7 +6,7 @@
  *   - 各皮肤只需传入独立色板参数即可生成完整酒馆原生主题 JSON 对象，消除跨皮肤重复 CSS。
  */
 
-export const BUNKO_READER_REV = 2;
+export const BUNKO_READER_REV = 5;
 
 export function buildBunkoNativeTheme({
     name,
@@ -81,7 +81,103 @@ body:not(.st-shelf-open) {
     color-scheme: ${colorScheme};
     color: var(--ril-ink);
     text-shadow: none;
-    scrollbar-color: ${scrollbarColor} transparent;
+}
+
+#sheld::-webkit-scrollbar,
+#chat::-webkit-scrollbar,
+#form_sheld::-webkit-scrollbar,
+#chat *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+    background: var(--ril-paper) !important;
+    background-color: var(--ril-paper) !important;
+}
+
+#sheld::-webkit-scrollbar-button,
+#chat::-webkit-scrollbar-button,
+#form_sheld::-webkit-scrollbar-button,
+#chat *::-webkit-scrollbar-button {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+}
+
+#sheld::-webkit-scrollbar-track,
+#sheld::-webkit-scrollbar-track:hover,
+#sheld::-webkit-scrollbar-track-piece,
+#chat::-webkit-scrollbar-track,
+#chat::-webkit-scrollbar-track:hover,
+#chat::-webkit-scrollbar-track-piece,
+#form_sheld::-webkit-scrollbar-track,
+#form_sheld::-webkit-scrollbar-track:hover,
+#form_sheld::-webkit-scrollbar-track-piece,
+#chat *::-webkit-scrollbar-track,
+#chat *::-webkit-scrollbar-track:hover,
+#chat *::-webkit-scrollbar-track-piece {
+    background: var(--ril-paper) !important;
+    background-color: var(--ril-paper) !important;
+    box-shadow: none !important;
+    border: none !important;
+}
+
+#sheld::-webkit-scrollbar-thumb,
+#sheld::-webkit-scrollbar-thumb:vertical,
+#sheld::-webkit-scrollbar-thumb:horizontal,
+#chat::-webkit-scrollbar-thumb,
+#chat::-webkit-scrollbar-thumb:vertical,
+#chat::-webkit-scrollbar-thumb:horizontal,
+#form_sheld::-webkit-scrollbar-thumb,
+#form_sheld::-webkit-scrollbar-thumb:vertical,
+#form_sheld::-webkit-scrollbar-thumb:horizontal,
+#chat *::-webkit-scrollbar-thumb,
+#chat *::-webkit-scrollbar-thumb:vertical,
+#chat *::-webkit-scrollbar-thumb:horizontal {
+    background-color: ${scrollbarColor} !important;
+    box-shadow: none !important;
+    border-radius: 999px !important;
+    border: 2px solid var(--ril-paper) !important;
+    background-clip: padding-box !important;
+    min-height: 32px;
+}
+
+#sheld::-webkit-scrollbar-thumb:hover,
+#chat::-webkit-scrollbar-thumb:hover,
+#form_sheld::-webkit-scrollbar-thumb:hover,
+#chat *::-webkit-scrollbar-thumb:hover {
+    background-color: ${colorScheme === 'light' ? '#676872' : '#93949f'} !important;
+}
+
+#sheld::-webkit-scrollbar-corner,
+#chat::-webkit-scrollbar-corner,
+#form_sheld::-webkit-scrollbar-corner,
+#chat *::-webkit-scrollbar-corner {
+    background: var(--ril-paper) !important;
+    background-color: var(--ril-paper) !important;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+    #sheld::-webkit-scrollbar,
+    #chat::-webkit-scrollbar,
+    #form_sheld::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+    }
+
+    #sheld::-webkit-scrollbar-thumb,
+    #sheld::-webkit-scrollbar-thumb:vertical,
+    #chat::-webkit-scrollbar-thumb,
+    #chat::-webkit-scrollbar-thumb:vertical {
+        border-width: 1px !important;
+    }
+}
+
+@supports (-moz-appearance: none) {
+    #sheld,
+    #chat,
+    #form_sheld {
+        scrollbar-color: ${scrollbarColor} var(--ril-paper);
+        scrollbar-width: thin;
+    }
 }
 
 #chat {

@@ -33,6 +33,7 @@ export const DEFAULTS = {
     wiGroupByPos: false, // 世界书条目总览是否按注入位置分组（默认关闭，与酒馆原版顺序 1:1 对齐）
     wiExpandContentByDefault: false, // 打开长条目时默认全部展开，不折叠截断
     wsLayoutMode: 'scroll', // scroll (全量平铺) | paged (每页一组)
+    showWorkspaceFavorites: true, // 在导航栏与设置工作台顶部显示「收藏」入口
     mobHubLayout: 'grid', // grid (多行网格) | list (竖向列表) —— 手机端底栏「酒馆」弹出样式
     clickAction: 'open', // open | detail
     skin: 'theme', // 已注册的皮肤 ID（如 theme | light | paper | glass）

@@ -1059,6 +1059,14 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         </div>
                     </div>
 
+                    <label class="st-set-row st-set-check-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">显示设置收藏栏</span>
+                            <span class="st-set-row-s">在导航栏与设置页顶部显示「收藏」入口，集中访问常用设置与快捷工具</span>
+                        </div>
+                        <input type="checkbox" class="st-set-ws-favorites"${p.showWorkspaceFavorites !== false ? ' checked' : ''}>
+                    </label>
+
                     <div class="st-set-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">手机端「酒馆」菜单样式</span>
@@ -1615,6 +1623,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
         setPref('cardWidthMobile', v);
     });
 
+    host.querySelector('.st-set-ws-favorites')?.addEventListener('change', e => setPref('showWorkspaceFavorites', e.target.checked));
     host.querySelector('.st-set-sync-theme-chrome')?.addEventListener('change', e => setPref('syncThemeChrome', e.target.checked));
     host.querySelector('.st-set-badge')?.addEventListener('change', e => setPref('showBadge', e.target.checked));
     host.querySelector('.st-set-time')?.addEventListener('change', e => setPref('showTime', e.target.checked));

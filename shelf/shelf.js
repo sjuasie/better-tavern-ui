@@ -35,16 +35,19 @@ import {
 } from './stats.js';
 import { applyBenchDiversifyIfEnabled } from './bench-diversify.js';
 import * as detail from './detail.js';
+import * as timeline from './timeline.js';
 import { setChromeMode, closeActiveWorkspace, dismissStaleThirdPartyOverlays } from '../ui/chrome.js';
 import { openWorkspace, searchWorkspaceEntries } from '../ui/workspace.js';
 import { getUpdateState, onUpdateStateChange, openUpdateModal } from '../ui/updater.js';
 import { getSkinById, getNextSkinId, resolveSkinOptions } from '../themes/registry.js';
 import { deleteWorldBooksSilently } from '../ui/worldinfo.js';
+import { bindSwipeDrawer } from '../ui/swipe-drawer.js';
 
 const SHELF_ID = 'st-shelf';
 const TAG_MGR_ID = 'st-tag-manager';
 const BATCH_TAG_ID = 'st-batch-tag-modal';
 const BATCH_DEL_ID = 'st-batch-del-modal';
+const BATCH_LORE_ID = 'st-batch-lore-modal';
 const SEARCH_DEBOUNCE_MS = 150;
 const VIRTUAL_THRESHOLD = 48;
 const VIRTUAL_OVERSCAN_BEHIND = 5;
@@ -59,8 +62,9 @@ const LONG_PRESS_MS = 420;
 const LONG_PRESS_MOVE_TOL = 8;
 const MOB_BP_PX = 768;
 const MOB_TRAY_FOLD_STORAGE_KEY = 'better-tavern-ui:mob-shelf-folded:v1';
-const MOB_TRAY_SETTLE_DELAY_MS = 150;
-const MOB_TRAY_SNAP_MS = 190;
+const MOB_CHIPS_FOLD_STORAGE_KEY = 'better-tavern-ui:mob-chips-collapsed:v1';
+const MOB_SCROLL_HIDE_DELTA_PX = 20;
+const MOB_SCROLL_SHOW_DELTA_PX = 24;
 const MOB_TRAY_BTN_ANIM_MS = 220;
 const TAG_COLORS = [
     '#4f8cff',
@@ -97,6 +101,7 @@ const state = {
     tagMgrEl: null,
     batchTagEl: null,
     batchDelEl: null,
+    batchLoreEl: null,
     filter: 'all', // all | recent
     onlyFav: false, // 仅收藏开关，可与多标签自由并选
     selectedFilterTags: new Set(), // 支持同时多选标签筛选（#7）
@@ -115,6 +120,7 @@ const state = {
     unsubUpdater: null,
     onWindowResizeHandler: null,
     onCacheClearedHandler: null,
+    unbindSwipe: null,
     draggingCharAvatars: [],
     draggingTagIds: [],
     charSelectMode: false,
@@ -137,6 +143,22 @@ const state = {
     batchDelBusy: false,
     batchDelAvatars: [],
     batchDelWorlds: [],
+    batchLoreOpen: false,
+    batchLoreBusy: false,
+    batchLoreScanning: false,
+    batchLoreScanSeq: 0,
+    batchLoreCancel: false,
+    batchLoreScope: 'all', // 'all' | 'visible' | 'selected'
+    batchLoreQuery: '',
+    batchLoreRenderLimit: 120,
+    batchLoreIncludeDangling: true,
+    batchLoreItems: [], // { avatar, name, entryCount, rawName, targetName, renamed, danglingWorld }
+    batchLoreBookCache: new Map(), // avatar -> character_book (仅小批量临时缓存，关闭即清空)
+    batchLoreSelected: new Set(),
+    batchLoreSkippedBound: 0,
+    batchLoreDanglingCount: 0,
+    batchLoreTotalScanned: 0,
+    batchLoreSourceAvatars: null, // Set<string> | null when opened from multi-select
     onSkinCycle: null,
     onOpenWorldInfo: null,
     onOpenBatchImport: null,
@@ -855,11 +877,14 @@ const mobFold = {
     isMobile: false,
     trayHeight: 0,
     pinnedExtra: 0,
-    foldPx: 0,
+    scrollCollapsed: false,
+    scrollFloating: false,
+    scrollVisualRaf: 0,
     lastScrollTop: 0,
-    lastDeltaDir: 0,
-    settleTimer: 0,
-    snapEndTimer: 0,
+    scrollDir: 0,
+    scrollAccum: 0,
+    suppressScrollUntil: 0,
+    chipsCollapsed: false,
     buttonFolded: false,
     buttonAnimTimer: 0,
     buttonAnimRaf: 0,
@@ -891,6 +916,22 @@ function writeMobButtonFolded(folded) {
     }
 }
 
+function readMobChipsCollapsed() {
+    try {
+        return localStorage.getItem(MOB_CHIPS_FOLD_STORAGE_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
+function writeMobChipsCollapsed(collapsed) {
+    try {
+        localStorage.setItem(MOB_CHIPS_FOLD_STORAGE_KEY, collapsed ? '1' : '0');
+    } catch {
+        /* 忽略 */
+    }
+}
+
 function scheduleVirtualRelayout() {
     if (!vgrid.active || state.resizeRafId) return;
     state.resizeRafId = requestAnimationFrame(() => {
@@ -901,19 +942,11 @@ function scheduleVirtualRelayout() {
     });
 }
 
-function getClampedMainScrollTop() {
-    const scrollEl = state.els?.mainScroll;
-    if (!scrollEl) return 0;
-    const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
-    return Math.max(0, Math.min(scrollEl.scrollTop, maxScroll));
-}
-
-function cancelMobTraySnap() {
-    window.clearTimeout(mobFold.settleTimer);
-    mobFold.settleTimer = 0;
-    window.clearTimeout(mobFold.snapEndTimer);
-    mobFold.snapEndTimer = 0;
-    state.els?.mobTray?.classList.remove('is-mob-tray-snapping');
+function cancelMobScrollVisualRaf() {
+    if (mobFold.scrollVisualRaf) {
+        cancelAnimationFrame(mobFold.scrollVisualRaf);
+        mobFold.scrollVisualRaf = 0;
+    }
 }
 
 function cancelMobButtonAnim() {
@@ -935,34 +968,66 @@ function syncMobFoldBtnUi() {
     btn.title = folded ? '展开工具栏' : '收起工具栏';
 }
 
-function applyMobTrayFoldVisuals({ keepFolding = false, deferHidden = false, suppressFloating = false } = {}) {
+function syncMobChipsToggleUi() {
+    const els = state.els;
+    if (!els?.mobChipsBar) return;
+    const collapsed = Boolean(mobFold.chipsCollapsed);
+    els.mobChipsBar.classList.toggle('is-chips-collapsed', collapsed);
+    if (els.mobChipsToggle) {
+        els.mobChipsToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        els.mobChipsToggle.title = '收起标签栏';
+    }
+    if (els.mobChipsTab) {
+        els.mobChipsTab.hidden = !collapsed;
+        els.mobChipsTab.setAttribute('aria-expanded', 'false');
+    }
+}
+
+function setMobChipsCollapsed(collapsed, { persist = true, relayoutVirtual = true } = {}) {
+    const next = Boolean(collapsed);
+    mobFold.chipsCollapsed = next;
+    if (persist) writeMobChipsCollapsed(next);
+    syncMobChipsToggleUi();
+    if (mobFold.isMobile && mobFold.mode === 'scroll') {
+        mobFold.suppressScrollUntil = performance.now() + 260;
+        mobFold.scrollDir = 0;
+        mobFold.scrollAccum = 0;
+        if (!next) mobFold.scrollCollapsed = false;
+        mobFold.lastScrollTop = Math.max(0, state.els?.mainScroll?.scrollTop || 0);
+        measureMobTrayMetrics({ relayoutVirtual });
+        applyMobTrayFoldVisuals();
+    } else if (relayoutVirtual && vgrid.active) {
+        scheduleVirtualRelayout();
+    }
+}
+
+function applyMobTrayFoldVisuals() {
     const els = state.els;
     if (!els?.mobTray || !els?.shelf) return;
 
     if (!mobFold.isMobile || mobFold.mode !== 'scroll') {
-        els.mobTray.classList.remove('is-mob-tray-folding', 'is-mob-tray-hidden', 'is-mob-tray-floating', 'is-mob-tray-snapping');
-        els.shelf.style.removeProperty('--st-mob-fold-px');
+        els.mobTray.classList.remove('is-mob-tray-collapsed', 'is-mob-tray-floating');
+        els.mainHeading?.classList.remove('has-mob-tray-floating');
         if (!(mobFold.isMobile && mobFold.mode === 'button' && mobFold.buttonFolded)) {
             els.mainHeading?.classList.remove('has-mob-tray-scrolled');
         }
         return;
     }
 
-    const trayH = mobFold.trayHeight;
-    const foldPx = trayH > 0 ? Math.max(0, Math.min(trayH, mobFold.foldPx)) : 0;
-    mobFold.foldPx = foldPx;
-    els.shelf.style.setProperty('--st-mob-fold-px', `${foldPx.toFixed(2)}px`);
+    const collapsed = mobFold.scrollCollapsed;
+    const floating = !collapsed && mobFold.scrollFloating;
+    els.mobTray.classList.toggle('is-mob-tray-collapsed', collapsed);
+    els.mobTray.classList.toggle('is-mob-tray-floating', floating);
+    els.mainHeading?.classList.toggle('has-mob-tray-scrolled', collapsed);
+    els.mainHeading?.classList.toggle('has-mob-tray-floating', floating);
+}
 
-    const isHidden = trayH > 0 && foldPx >= trayH - 0.5;
-    const isFolding = foldPx > 0.5 || keepFolding;
-    const st = getClampedMainScrollTop();
-    // 仅在托盘真正悬浮覆盖于已滚动卡片上方（st - foldPx > 4）且非隐藏/非向全隐吸附时启用浮动底板与阴影
-    const isFloating = !suppressFloating && !isHidden && st - foldPx > 4;
-
-    els.mobTray.classList.toggle('is-mob-tray-folding', isFolding);
-    els.mobTray.classList.toggle('is-mob-tray-hidden', isHidden && !deferHidden);
-    els.mobTray.classList.toggle('is-mob-tray-floating', isFloating);
-    els.mainHeading?.classList.toggle('has-mob-tray-scrolled', isFolding || isHidden || isFloating);
+function scheduleMobTrayFoldVisuals() {
+    if (mobFold.scrollVisualRaf) return;
+    mobFold.scrollVisualRaf = requestAnimationFrame(() => {
+        mobFold.scrollVisualRaf = 0;
+        applyMobTrayFoldVisuals();
+    });
 }
 
 function measureMobTrayMetrics({ relayoutVirtual = true } = {}) {
@@ -986,12 +1051,15 @@ function measureMobTrayMetrics({ relayoutVirtual = true } = {}) {
     }
 
     if (trayChanged) {
-        const st = getClampedMainScrollTop();
-        if (mobFold.foldPx > mobFold.trayHeight) {
-            mobFold.foldPx = mobFold.trayHeight;
-        }
-        if (st < mobFold.trayHeight) {
-            mobFold.foldPx = Math.min(mobFold.foldPx, st);
+        const st = Math.max(0, els.mainScroll?.scrollTop || 0);
+        // 占位高度变化会触发浏览器滚动锚定自动调整 scrollTop 并派发合成 scroll 事件，需短暂静默避免误折叠顶栏
+        mobFold.suppressScrollUntil = Math.max(mobFold.suppressScrollUntil, performance.now() + 260);
+        mobFold.lastScrollTop = st;
+        mobFold.scrollDir = 0;
+        mobFold.scrollAccum = 0;
+        if (st <= 8) {
+            mobFold.scrollCollapsed = false;
+            mobFold.scrollFloating = false;
         }
         applyMobTrayFoldVisuals();
         if (relayoutVirtual && vgrid.active) {
@@ -1001,10 +1069,12 @@ function measureMobTrayMetrics({ relayoutVirtual = true } = {}) {
 }
 
 function resetMobTrayFold() {
-    cancelMobTraySnap();
-    mobFold.foldPx = 0;
-    mobFold.lastDeltaDir = 0;
-    mobFold.lastScrollTop = getClampedMainScrollTop();
+    cancelMobScrollVisualRaf();
+    mobFold.scrollCollapsed = false;
+    mobFold.scrollFloating = false;
+    mobFold.scrollDir = 0;
+    mobFold.scrollAccum = 0;
+    mobFold.lastScrollTop = Math.max(0, state.els?.mainScroll?.scrollTop || 0);
     if (mobFold.isMobile && mobFold.mode === 'scroll') {
         applyMobTrayFoldVisuals();
     }
@@ -1012,12 +1082,14 @@ function resetMobTrayFold() {
 
 function syncMobTrayScrollAnchor() {
     if (!mobFold.isMobile || mobFold.mode !== 'scroll') return;
-    const st = getClampedMainScrollTop();
+    const st = Math.max(0, state.els?.mainScroll?.scrollTop || 0);
     mobFold.lastScrollTop = st;
-    if (mobFold.trayHeight > 0 && st < mobFold.trayHeight && mobFold.foldPx > st) {
-        mobFold.foldPx = st;
+    mobFold.scrollAccum = 0;
+    if (st <= 8) {
+        mobFold.scrollCollapsed = false;
+        mobFold.scrollFloating = false;
+        applyMobTrayFoldVisuals();
     }
-    applyMobTrayFoldVisuals();
 }
 
 function setMobButtonFolded(folded, { animate = true, persist = true } = {}) {
@@ -1072,28 +1144,28 @@ function syncMobToolbarMode({ resetFold = false, relayoutVirtual = true } = {}) 
     mobFold.isMobile = isMob;
     mobFold.mode = mode;
     els.shelf.dataset.mobToolbarMode = mode;
+    syncMobChipsToggleUi();
 
     if (modeChanged || resetFold) {
-        cancelMobTraySnap();
+        cancelMobScrollVisualRaf();
         cancelMobButtonAnim();
     }
 
     if (!isMob || mode === 'fixed') {
-        mobFold.foldPx = 0;
+        mobFold.scrollCollapsed = false;
+        mobFold.scrollFloating = false;
         mobFold.trayHeight = 0;
         mobFold.pinnedExtra = 0;
-        mobFold.lastDeltaDir = 0;
-        mobFold.lastScrollTop = getClampedMainScrollTop();
+        mobFold.scrollDir = 0;
+        mobFold.scrollAccum = 0;
+        mobFold.lastScrollTop = Math.max(0, els.mainScroll?.scrollTop || 0);
         els.mobTray.classList.remove(
-            'is-mob-tray-folding',
-            'is-mob-tray-hidden',
+            'is-mob-tray-collapsed',
             'is-mob-tray-floating',
-            'is-mob-tray-snapping',
             'is-mob-tray-folded',
             'is-mob-tray-animating',
         );
-        els.mainHeading?.classList.remove('has-mob-tray-scrolled');
-        els.shelf.style.removeProperty('--st-mob-fold-px');
+        els.mainHeading?.classList.remove('has-mob-tray-scrolled', 'has-mob-tray-floating');
         els.shelf.style.removeProperty('--st-mob-tray-h');
         els.shelf.style.removeProperty('--st-mob-pinned-extra');
         syncMobFoldBtnUi();
@@ -1102,12 +1174,13 @@ function syncMobToolbarMode({ resetFold = false, relayoutVirtual = true } = {}) 
     }
 
     if (mode === 'button') {
-        mobFold.foldPx = 0;
+        mobFold.scrollCollapsed = false;
+        mobFold.scrollFloating = false;
         mobFold.trayHeight = 0;
         mobFold.pinnedExtra = 0;
-        mobFold.lastDeltaDir = 0;
-        els.mobTray.classList.remove('is-mob-tray-folding', 'is-mob-tray-hidden', 'is-mob-tray-floating', 'is-mob-tray-snapping');
-        els.shelf.style.removeProperty('--st-mob-fold-px');
+        mobFold.scrollDir = 0;
+        mobFold.scrollAccum = 0;
+        els.mobTray.classList.remove('is-mob-tray-collapsed', 'is-mob-tray-floating');
         els.shelf.style.removeProperty('--st-mob-tray-h');
         els.shelf.style.removeProperty('--st-mob-pinned-extra');
         setMobButtonFolded(mobFold.buttonFolded, { animate: false, persist: false });
@@ -1119,10 +1192,12 @@ function syncMobToolbarMode({ resetFold = false, relayoutVirtual = true } = {}) 
     els.mobTray.classList.remove('is-mob-tray-folded', 'is-mob-tray-animating');
     syncMobFoldBtnUi();
     if (resetFold || modeChanged) {
-        mobFold.foldPx = 0;
-        mobFold.lastDeltaDir = 0;
+        mobFold.scrollCollapsed = false;
+        mobFold.scrollFloating = false;
+        mobFold.scrollDir = 0;
+        mobFold.scrollAccum = 0;
     }
-    mobFold.lastScrollTop = getClampedMainScrollTop();
+    mobFold.lastScrollTop = Math.max(0, els.mainScroll?.scrollTop || 0);
     measureMobTrayMetrics({ relayoutVirtual });
     applyMobTrayFoldVisuals();
     if (isShelfOpen() && mobFold.trayHeight <= 0) {
@@ -1134,96 +1209,69 @@ function syncMobToolbarMode({ resetFold = false, relayoutVirtual = true } = {}) 
     }
 }
 
-function settleMobTrayScroll() {
-    mobFold.settleTimer = 0;
-    if (!state.mounted || !isShelfOpen() || !mobFold.isMobile || mobFold.mode !== 'scroll') return;
-    if (state.openMenu !== null) return;
-    const els = state.els;
-    const trayH = mobFold.trayHeight;
-    if (!els?.mobTray || trayH <= 0) return;
+function onMobTrayScroll(rawScrollTop) {
+    const scrollEl = state.els?.mainScroll;
+    if (!scrollEl || !mobFold.isMobile || mobFold.mode !== 'scroll') return;
 
-    const st = getClampedMainScrollTop();
-    if (mobFold.foldPx <= 0.5 || mobFold.foldPx >= trayH - 0.5) return;
-
-    let targetFold = 0;
-    if (st < trayH) {
-        if (Math.abs(st - mobFold.foldPx) <= 0.5 || mobFold.foldPx >= st - 0.5) return;
-        targetFold = 0;
-    } else if (mobFold.lastDeltaDir > 0) {
-        targetFold = mobFold.foldPx >= trayH * 0.4 ? trayH : 0;
-    } else if (mobFold.lastDeltaDir < 0) {
-        targetFold = trayH - mobFold.foldPx >= trayH * 0.25 ? 0 : trayH;
-    } else {
-        targetFold = mobFold.foldPx >= trayH * 0.5 ? trayH : 0;
-    }
-
-    mobFold.foldPx = targetFold;
-    if (isReducedMotion()) {
-        applyMobTrayFoldVisuals();
+    const st = Math.max(0, rawScrollTop);
+    if (performance.now() < mobFold.suppressScrollUntil) {
+        mobFold.lastScrollTop = st;
+        mobFold.scrollDir = 0;
+        mobFold.scrollAccum = 0;
         return;
     }
-
-    const collapsingToHidden = targetFold >= trayH - 0.5;
-    els.mobTray.classList.add('is-mob-tray-snapping');
-    applyMobTrayFoldVisuals({
-        keepFolding: true,
-        deferHidden: collapsingToHidden,
-        suppressFloating: collapsingToHidden,
-    });
-
-    window.clearTimeout(mobFold.snapEndTimer);
-    mobFold.snapEndTimer = window.setTimeout(() => {
-        mobFold.snapEndTimer = 0;
-        state.els?.mobTray?.classList.remove('is-mob-tray-snapping');
-        applyMobTrayFoldVisuals();
-    }, MOB_TRAY_SNAP_MS);
-}
-
-function onMobTrayScroll() {
-    if (!state.els?.mainScroll || !mobFold.isMobile || mobFold.mode !== 'scroll') return;
-    const st = getClampedMainScrollTop();
     const delta = st - mobFold.lastScrollTop;
     mobFold.lastScrollTop = st;
-    if (Math.abs(delta) < 0.25) return;
+    if (Math.abs(delta) < 0.5) return;
 
-    cancelMobTraySnap();
-
-    if (mobFold.trayHeight <= 0) {
-        measureMobTrayMetrics({ relayoutVirtual: false });
-    }
     const trayH = mobFold.trayHeight;
     if (trayH <= 0) {
-        mobFold.foldPx = 0;
-        applyMobTrayFoldVisuals();
-        return;
+        measureMobTrayMetrics({ relayoutVirtual: false });
+        if (mobFold.trayHeight <= 0) return;
     }
 
-    mobFold.lastDeltaDir = delta > 0 ? 1 : -1;
+    let nextCollapsed = mobFold.scrollCollapsed;
+    let nextFloating = mobFold.scrollFloating;
 
-    if (st <= 0.5 || (st <= 2 && delta < 0)) {
-        mobFold.foldPx = 0;
+    if (st <= 8) {
+        mobFold.scrollDir = 0;
+        mobFold.scrollAccum = 0;
+        nextCollapsed = false;
+        nextFloating = false;
     } else {
-        if (delta > 0) {
-            if (state.openMenu !== null) setOpenMenu(null);
-            mobFold.foldPx = Math.min(trayH, mobFold.foldPx + delta);
-        } else {
-            mobFold.foldPx = Math.max(0, mobFold.foldPx + delta);
+        const dir = delta > 0 ? 1 : -1;
+        if (dir !== mobFold.scrollDir) {
+            mobFold.scrollDir = dir;
+            mobFold.scrollAccum = 0;
         }
-        if (st < trayH) {
-            mobFold.foldPx = Math.min(mobFold.foldPx, st);
+        mobFold.scrollAccum += Math.abs(delta);
+
+        if (dir > 0) {
+            if (state.openMenu !== null) setOpenMenu(null);
+            const hideStart = Math.max(24, mobFold.trayHeight * 0.45);
+            if (!nextCollapsed && st >= hideStart && mobFold.scrollAccum >= MOB_SCROLL_HIDE_DELTA_PX) {
+                nextCollapsed = true;
+                nextFloating = false;
+                mobFold.scrollAccum = 0;
+            }
+        } else {
+            // 忽略触底回弹产生的微小反向滚动
+            const nearBottom = scrollEl.scrollHeight - scrollEl.clientHeight - st <= 6;
+            if (!nearBottom && nextCollapsed && mobFold.scrollAccum >= MOB_SCROLL_SHOW_DELTA_PX) {
+                nextCollapsed = false;
+                nextFloating = st > 12;
+                mobFold.scrollAccum = 0;
+            }
+        }
+        if (!nextCollapsed) {
+            nextFloating = st > 12;
         }
     }
 
-    applyMobTrayFoldVisuals();
-
-    const isNaturalTopSync = st < trayH && Math.abs(st - mobFold.foldPx) <= 0.5;
-    const needsSettle =
-        state.openMenu === null &&
-        !isNaturalTopSync &&
-        mobFold.foldPx > 0.5 &&
-        (st >= trayH ? mobFold.foldPx < trayH - 0.5 : mobFold.foldPx < st - 0.5);
-    if (needsSettle) {
-        mobFold.settleTimer = window.setTimeout(settleMobTrayScroll, MOB_TRAY_SETTLE_DELAY_MS);
+    if (nextCollapsed !== mobFold.scrollCollapsed || nextFloating !== mobFold.scrollFloating) {
+        mobFold.scrollCollapsed = nextCollapsed;
+        mobFold.scrollFloating = nextFloating;
+        scheduleMobTrayFoldVisuals();
     }
 }
 
@@ -1519,7 +1567,7 @@ function renderVirtualWindow({ forceFull = false } = {}) {
         const anchorItem = Math.min(rows.length - 1, vgrid.lastStartIdx + prevCols);
         const targetRow = Math.floor(anchorItem / geom.cols);
         mainScroll.scrollTop = Math.max(0, gridOffsetTop + geom.basePadTop + targetRow * geom.rowStride);
-        mobFold.lastScrollTop = getClampedMainScrollTop();
+        mobFold.lastScrollTop = Math.max(0, mainScroll.scrollTop);
         adjustedScrollTop = true;
     }
 
@@ -1629,10 +1677,12 @@ function renderVirtualWindow({ forceFull = false } = {}) {
 }
 
 function handleMainScroll() {
-    onMobTrayScroll();
-    if (!vgrid.active || !state.els?.mainScroll) return;
+    const scrollEl = state.els?.mainScroll;
+    if (!scrollEl) return;
+    const st = scrollEl.scrollTop;
+    onMobTrayScroll(st);
+    if (!vgrid.active) return;
     const now = performance.now();
-    const st = state.els.mainScroll.scrollTop;
     const delta = st - vgrid.lastScrollTop;
     const dt = Math.max(1, now - vgrid.lastScrollAt);
     const velocity = dt < 250 ? (Math.abs(delta) / dt) * 1000 : 0;
@@ -2049,6 +2099,9 @@ function renderCharBatchBar(visibleRows = state.lastVisibleRows, snap = getShelf
             <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="tags"${selCount === 0 ? ' disabled' : ''}>
                 <i class="fa-solid fa-tags"></i><span>添加标签</span>
             </button>
+            <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="bind-embedded-worlds"${selCount === 0 ? ' disabled' : ''} title="为已选中且未绑定世界书的角色卡一键导入并绑定内嵌世界书">
+                <i class="fa-solid fa-book-bookmark"></i><span>绑定内嵌世界书</span>
+            </button>
             ${
                 inTagFilter
                     ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="remove-cur-tag"${selCount === 0 ? ' disabled' : ''} title="将已选角色卡移出当前标签「${esc(singleFilterTag)}」">
@@ -2085,7 +2138,7 @@ function render() {
 /* 核心交互：进入阅读页（支持指定存档/分支与新建对话）                    */
 /* ------------------------------------------------------------------ */
 
-export async function openCharacter(idx, chatFile = null) {
+export async function openCharacter(idx, chatFile = null, { scrollToMesId = null } = {}) {
     const ctx = getCtx();
     const list = getCharacters();
     const ch = list[idx];
@@ -2109,7 +2162,19 @@ export async function openCharacter(idx, chatFile = null) {
         }
 
         snapshotActiveChat();
-        requestAnimationFrame(() => dismissStaleThirdPartyOverlays({ onlySnapshots: stalePageZeroOverlays }));
+        requestAnimationFrame(() => {
+            dismissStaleThirdPartyOverlays({ onlySnapshots: stalePageZeroOverlays });
+            if (Number.isInteger(scrollToMesId) && scrollToMesId >= 0) {
+                window.setTimeout(() => {
+                    const targetMes = document.querySelector(`#chat .mes[mesid="${scrollToMesId}"]`);
+                    if (targetMes instanceof HTMLElement) {
+                        targetMes.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        targetMes.classList.add('st-tl-jump-flash');
+                        window.setTimeout(() => targetMes.classList.remove('st-tl-jump-flash'), 1600);
+                    }
+                }, 140);
+            }
+        });
     } catch (error) {
         log('切换角色/存档失败:', error);
         await openShelf({ skipCloseChat: true });
@@ -2385,6 +2450,7 @@ function exitCharSelectMode() {
     state.lastSelectedCharAvatar = null;
     closeBatchTagModal();
     closeBatchDeleteModal();
+    closeBatchLoreModal();
     syncCharSelectionDom();
 }
 
@@ -3347,6 +3413,732 @@ function buildBatchDeleteModalDom() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 一键绑定内嵌世界书（仅处理未绑定世界书的角色卡，不校验不覆盖原绑定）   */
+/* ------------------------------------------------------------------ */
+
+function getEmbeddedBookInfo(ch) {
+    const book = ch?.data?.character_book ?? ch?.character_book;
+    if (!book || typeof book !== 'object' || !book.entries) return null;
+    const entryCount = Array.isArray(book.entries)
+        ? book.entries.length
+        : typeof book.entries === 'object'
+          ? Object.keys(book.entries).length
+          : 0;
+    if (entryCount <= 0) return null;
+    const rawName = String(book.name ?? '').trim();
+    return { book, entryCount, rawName };
+}
+
+function getAuxBoundCharBases(wiMod, existingWorldSet = null) {
+    const set = new Set();
+    const list = wiMod?.world_info?.charLore;
+    if (!Array.isArray(list)) return set;
+    for (const entry of list) {
+        if (!entry?.name || !Array.isArray(entry.extraBooks)) continue;
+        const hasValidAux = entry.extraBooks.some(b => {
+            const name = String(b ?? '').trim();
+            if (!name) return false;
+            return existingWorldSet ? existingWorldSet.has(name) : true;
+        });
+        if (hasValidAux) set.add(String(entry.name));
+    }
+    return set;
+}
+
+/**
+ * 判定角色卡当前世界书绑定状态：
+ * - 'bound'：已绑定真实存在的世界书（或书库未加载时任意非空绑定）——严格跳过，绝不校验内容、绝不覆盖
+ * - 'dangling'：原绑定名称对应的世界书已从书库删除（界面已显示为未绑定）
+ * - 'unbound'：完全未绑定
+ */
+function classifyCharWorldBinding(ch, auxBoundBases, existingWorldSet) {
+    const primary = String(ch?.data?.extensions?.world ?? '').trim();
+    if (primary !== '') {
+        if (!existingWorldSet || existingWorldSet.has(primary)) {
+            return { status: 'bound', primary };
+        }
+        return { status: 'dangling', primary };
+    }
+    const base = String(ch?.avatar ?? '').replace(/\.[^.]+$/, '');
+    if (base && auxBoundBases.has(base)) {
+        return { status: 'bound', primary: '' };
+    }
+    return { status: 'unbound', primary: '' };
+}
+
+async function fetchFullCharacterData(avatar, headers) {
+    try {
+        const res = await fetch('/api/characters/get', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ avatar_url: avatar }),
+        });
+        if (!res.ok) return null;
+        return await res.json();
+    } catch {
+        return null;
+    }
+}
+
+function pickFreeEmbeddedBookName(baseName, usedLowerSet) {
+    const clean = String(baseName ?? '').trim() || '内嵌世界书';
+    if (!usedLowerSet.has(clean.toLowerCase())) {
+        usedLowerSet.add(clean.toLowerCase());
+        return { targetName: clean, renamed: false };
+    }
+    const stripped = clean.replace(/\s*\(\d+\)$/, '') || clean;
+    for (let i = 1; i < 100000; i++) {
+        const candidate = `${stripped} (${i})`;
+        if (!usedLowerSet.has(candidate.toLowerCase())) {
+            usedLowerSet.add(candidate.toLowerCase());
+            return { targetName: candidate, renamed: true };
+        }
+    }
+    const fallback = `${stripped} (${Date.now()})`;
+    usedLowerSet.add(fallback.toLowerCase());
+    return { targetName: fallback, renamed: true };
+}
+
+function hasActiveShelfFilter() {
+    return (
+        state.filter !== 'all' ||
+        state.onlyFav ||
+        state.selectedFilterTags.size > 0 ||
+        Boolean(state.query.trim())
+    );
+}
+
+function renderBatchLoreScanningView(done, total) {
+    const root = state.batchLoreEl;
+    if (!root || !state.batchLoreOpen) return;
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    const existingProg = root.querySelector('.st-bl-scan-num');
+    const existingFill = root.querySelector('.st-bl-prog-fill');
+    if (existingProg && existingFill) {
+        existingProg.textContent = `${done} / ${total}`;
+        existingFill.style.width = `${pct}%`;
+        return;
+    }
+    root.innerHTML = `
+        <div class="st-bl-card" role="dialog" aria-label="绑定内嵌世界书">
+            <header class="st-tm-head">
+                <div class="st-tm-title-wrap">
+                    <i class="fa-solid fa-book-bookmark"></i>
+                    <h3>绑定内嵌世界书</h3>
+                </div>
+                <button type="button" class="st-icon-btn" data-bl="cancel" title="取消">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </header>
+            <div class="st-bl-loading is-scanning">
+                <div class="st-bl-prog-row">
+                    <span><i class="fa-solid fa-spinner fa-spin"></i> 正在扫描内嵌世界书…</span>
+                    <span class="st-bl-scan-num">${done} / ${total}</span>
+                </div>
+                <div class="st-bl-prog-track"><span class="st-bl-prog-fill" style="width:${pct}%"></span></div>
+            </div>
+            <footer class="st-tm-foot">
+                <button type="button" class="st-btn st-btn-ghost" data-bl="cancel">取消</button>
+            </footer>
+        </div>`;
+}
+
+async function scanBatchLoreCandidates(scope) {
+    const seq = ++state.batchLoreScanSeq;
+    state.batchLoreScanning = true;
+    state.batchLoreBookCache.clear();
+
+    let wiMod = null;
+    let existingWorldSet = null;
+    try {
+        wiMod = await import('/scripts/world-info.js');
+        await wiMod.updateWorldInfoList?.();
+        if (Array.isArray(wiMod.world_names)) {
+            existingWorldSet = new Set(wiMod.world_names.map(n => String(n ?? '')));
+        }
+    } catch {
+        wiMod = null;
+        existingWorldSet = null;
+    }
+    if (seq !== state.batchLoreScanSeq || !state.batchLoreOpen) return;
+
+    const usedLowerSet = new Set(
+        (Array.isArray(wiMod?.world_names) ? wiMod.world_names : [])
+            .map(n => String(n ?? '').trim().toLowerCase())
+            .filter(Boolean),
+    );
+    const auxBoundBases = getAuxBoundCharBases(wiMod, existingWorldSet);
+
+    const allChars = getCharacters();
+    let pool = allChars;
+    if (scope === 'selected' && state.batchLoreSourceAvatars instanceof Set) {
+        pool = allChars.filter(c => c?.avatar && state.batchLoreSourceAvatars.has(c.avatar));
+    } else if (scope === 'visible') {
+        const visSet = new Set(state.lastVisibleAvatars);
+        pool = allChars.filter(c => c?.avatar && visSet.has(c.avatar));
+    }
+
+    const candidates = [];
+    let skippedBound = 0;
+
+    for (let i = 0; i < pool.length; i++) {
+        const ch = pool[i];
+        if (!ch?.avatar) continue;
+        const bindState = classifyCharWorldBinding(ch, auxBoundBases, existingWorldSet);
+        if (bindState.status === 'bound') {
+            skippedBound += 1;
+            continue;
+        }
+        candidates.push({
+            ch,
+            danglingWorld: bindState.status === 'dangling' ? bindState.primary : '',
+        });
+    }
+
+    // 筛选出仍为浅拷贝（TauriTavern / ST 延迟加载）的候选卡，按并发池拉取完整数据以读取 character_book
+    const needHydrate = candidates.filter(c => Boolean(c.ch.shallow));
+    const hydratedBooks = new Map(); // avatar -> { book, entryCount, rawName } | null
+
+    if (needHydrate.length > 0) {
+        const ctx = getCtx();
+        const headers =
+            typeof ctx?.getRequestHeaders === 'function'
+                ? ctx.getRequestHeaders()
+                : { 'Content-Type': 'application/json' };
+        let done = 0;
+        let cursor = 0;
+        let lastDraw = 0;
+        renderBatchLoreScanningView(0, needHydrate.length);
+
+        const CONCURRENCY = 6;
+        const worker = async () => {
+            while (cursor < needHydrate.length) {
+                if (seq !== state.batchLoreScanSeq || !state.batchLoreOpen) return;
+                const entry = needHydrate[cursor++];
+                const full = await fetchFullCharacterData(entry.ch.avatar, headers);
+                if (seq !== state.batchLoreScanSeq || !state.batchLoreOpen) return;
+                const info = full ? getEmbeddedBookInfo(full) : null;
+                hydratedBooks.set(entry.ch.avatar, info);
+                done += 1;
+                const now = performance.now();
+                if (done === needHydrate.length || now - lastDraw >= 80) {
+                    lastDraw = now;
+                    renderBatchLoreScanningView(done, needHydrate.length);
+                }
+            }
+        };
+
+        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, needHydrate.length) }, worker));
+        if (seq !== state.batchLoreScanSeq || !state.batchLoreOpen) return;
+    }
+
+    const items = [];
+    let danglingCount = 0;
+
+    for (let i = 0; i < candidates.length; i++) {
+        const { ch, danglingWorld } = candidates[i];
+        const info = ch.shallow ? hydratedBooks.get(ch.avatar) : getEmbeddedBookInfo(ch);
+        if (!info) continue;
+
+        const defaultName = info.rawName || `${ch.name || '角色'} 内嵌世界书`;
+        const { targetName, renamed } = pickFreeEmbeddedBookName(defaultName, usedLowerSet);
+        if (danglingWorld) danglingCount += 1;
+        items.push({
+            avatar: ch.avatar,
+            name: String(ch.name || ch.avatar),
+            entryCount: info.entryCount,
+            rawName: info.rawName,
+            targetName,
+            renamed,
+            danglingWorld,
+        });
+        if (items.length <= 80 && info.book) {
+            state.batchLoreBookCache.set(ch.avatar, info.book);
+        }
+    }
+
+    state.batchLoreScanning = false;
+    state.batchLoreScope = scope;
+    state.batchLoreIncludeDangling = true;
+    state.batchLoreItems = items;
+    state.batchLoreSelected = new Set(items.map(it => it.avatar));
+    state.batchLoreSkippedBound = skippedBound;
+    state.batchLoreDanglingCount = danglingCount;
+    state.batchLoreTotalScanned = pool.length;
+    state.batchLoreRenderLimit = 120;
+}
+
+async function openBatchLoreModal({ scope = 'all', avatars = null } = {}) {
+    if (state.batchLoreBusy) return;
+    if (!state.batchLoreEl) buildBatchLoreModalDom();
+
+    state.batchLoreSourceAvatars = Array.isArray(avatars) && avatars.length > 0 ? new Set(avatars) : null;
+    const effectiveScope = state.batchLoreSourceAvatars ? 'selected' : scope;
+    state.batchLoreQuery = '';
+    state.batchLoreCancel = false;
+    state.batchLoreOpen = true;
+
+    state.batchLoreEl.classList.add('is-open');
+    state.batchLoreEl.setAttribute('aria-hidden', 'false');
+    state.batchLoreEl.innerHTML = `
+        <div class="st-bl-card" role="dialog" aria-label="绑定内嵌世界书">
+            <div class="st-bl-loading"><i class="fa-solid fa-spinner fa-spin"></i> 正在扫描角色卡内嵌世界书…</div>
+        </div>`;
+
+    await scanBatchLoreCandidates(effectiveScope);
+    if (state.batchLoreOpen && !state.batchLoreScanning) renderBatchLoreModal();
+}
+
+function closeBatchLoreModal() {
+    if (!state.batchLoreEl || state.batchLoreBusy) return;
+    state.batchLoreScanSeq += 1;
+    state.batchLoreScanning = false;
+    state.batchLoreOpen = false;
+    state.batchLoreCancel = false;
+    state.batchLoreItems = [];
+    state.batchLoreBookCache.clear();
+    state.batchLoreSelected.clear();
+    state.batchLoreSourceAvatars = null;
+    state.batchLoreQuery = '';
+    state.batchLoreEl.classList.remove('is-open');
+    state.batchLoreEl.setAttribute('aria-hidden', 'true');
+}
+
+function getVisibleBatchLorePool() {
+    if (state.batchLoreIncludeDangling) return state.batchLoreItems;
+    return state.batchLoreItems.filter(it => !it.danglingWorld);
+}
+
+function getFilteredBatchLoreItems() {
+    const pool = getVisibleBatchLorePool();
+    const q = state.batchLoreQuery.trim().toLowerCase();
+    if (!q) return pool;
+    return pool.filter(
+        it => it.name.toLowerCase().includes(q) || it.targetName.toLowerCase().includes(q),
+    );
+}
+
+function updateBatchLoreActionBar() {
+    const root = state.batchLoreEl;
+    if (!root || !state.batchLoreOpen) return;
+    const pool = getVisibleBatchLorePool();
+    const filtered = getFilteredBatchLoreItems();
+    const selCount = pool.filter(it => state.batchLoreSelected.has(it.avatar)).length;
+    const allFilteredChecked =
+        filtered.length > 0 && filtered.every(it => state.batchLoreSelected.has(it.avatar));
+
+    const allChk = root.querySelector('[data-bl="toggle-all"]');
+    if (allChk instanceof HTMLInputElement) {
+        allChk.checked = allFilteredChecked;
+        allChk.disabled = filtered.length === 0 || state.batchLoreBusy;
+    }
+
+    const selStat = root.querySelector('.st-bl-sel-stat');
+    if (selStat) {
+        selStat.textContent = `已选 ${selCount} / ${pool.length}`;
+    }
+
+    const confirmBtn = root.querySelector('[data-bl="confirm"]');
+    if (confirmBtn instanceof HTMLButtonElement && !state.batchLoreBusy) {
+        confirmBtn.disabled = selCount === 0;
+        confirmBtn.innerHTML = `<i class="fa-solid fa-link"></i> ${selCount > 0 ? `绑定选中（${selCount}）` : '开始绑定'}`;
+    }
+}
+
+function renderBatchLoreListOnly() {
+    const root = state.batchLoreEl;
+    const listEl = root?.querySelector('.st-bl-list');
+    if (!listEl) return;
+
+    const pool = getVisibleBatchLorePool();
+    const filtered = getFilteredBatchLoreItems();
+    if (filtered.length === 0) {
+        const emptyText =
+            pool.length === 0
+                ? state.batchLoreSkippedBound > 0
+                    ? '所有携带内嵌世界书的角色卡均已绑定，无需处理。'
+                    : state.batchLoreDanglingCount > 0 && !state.batchLoreIncludeDangling
+                      ? '没有完全未绑定的角色卡；勾选上方「含失效绑定」可为原世界书已删除的角色重新绑定。'
+                      : '没有需要绑定内嵌世界书的角色卡。'
+                : '没有匹配的角色卡或世界书。';
+        listEl.innerHTML = `<div class="st-bl-empty">${esc(emptyText)}</div>`;
+        updateBatchLoreActionBar();
+        return;
+    }
+
+    const limit = state.batchLoreRenderLimit;
+    const visible = filtered.slice(0, limit);
+    const remain = filtered.length - visible.length;
+
+    let html = visible
+        .map(it => {
+            const checked = state.batchLoreSelected.has(it.avatar);
+            const metaText = it.danglingWorld
+                ? `绑定已失效 · ${it.entryCount} 条`
+                : `${it.entryCount} 条`;
+            const targetTitle = it.renamed
+                ? `已有同名世界书，将保存为「${it.targetName}」`
+                : `将导入并绑定「${it.targetName}」`;
+            return `
+                <label class="st-bl-row${checked ? ' is-checked' : ''}">
+                    <input type="checkbox" class="st-bl-chk" data-bl-avatar="${esc(it.avatar)}"${checked ? ' checked' : ''}${state.batchLoreBusy ? ' disabled' : ''}>
+                    <div class="st-bl-row-info">
+                        <div class="st-bl-row-top">
+                            <span class="st-bl-char">${esc(it.name)}</span>
+                            <span class="st-bl-meta">${esc(metaText)}</span>
+                        </div>
+                        <div class="st-bl-target" title="${esc(targetTitle)}">
+                            <i class="fa-solid fa-book-open"></i>
+                            <span>${esc(it.targetName)}</span>
+                        </div>
+                    </div>
+                </label>`;
+        })
+        .join('');
+
+    if (remain > 0) {
+        html += `<button type="button" class="st-btn st-btn-ghost st-btn-xs st-bl-more-btn" data-bl="show-more">展开更多（还有 ${remain} 张）</button>`;
+    }
+
+    listEl.innerHTML = html;
+    updateBatchLoreActionBar();
+}
+
+function renderBatchLoreModal() {
+    const root = state.batchLoreEl;
+    if (!root || !state.batchLoreOpen) return;
+
+    const pool = getVisibleBatchLorePool();
+    const total = state.batchLoreItems.length;
+    const selCount = pool.filter(it => state.batchLoreSelected.has(it.avatar)).length;
+    const showScopeTabs = !state.batchLoreSourceAvatars && hasActiveShelfFilter();
+
+    const hintParts = ['为未绑定的角色卡导入内置世界书，已有绑定保持不变'];
+    if (state.batchLoreSkippedBound > 0) {
+        hintParts.push(`已跳过 ${state.batchLoreSkippedBound} 张`);
+    }
+
+    root.innerHTML = `
+        <div class="st-bl-card" role="dialog" aria-label="绑定内嵌世界书">
+            <header class="st-tm-head">
+                <div class="st-tm-title-wrap">
+                    <i class="fa-solid fa-book-bookmark"></i>
+                    <h3>绑定内嵌世界书</h3>
+                    <span class="st-tm-total">${pool.length} 张</span>
+                </div>
+                <button type="button" class="st-icon-btn" data-bl="cancel" title="关闭"${state.batchLoreBusy ? ' disabled' : ''}>
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </header>
+
+            <div class="st-bl-top">
+                <div class="st-bl-meta-row">
+                    <p class="st-bl-desc">${esc(hintParts.join(' · '))}</p>
+                    ${
+                        showScopeTabs
+                            ? `<div class="st-bl-scope-seg">
+                                   <button type="button" class="${state.batchLoreScope === 'all' ? 'is-active' : ''}" data-bl-scope="all"${state.batchLoreBusy ? ' disabled' : ''}>全部</button>
+                                   <button type="button" class="${state.batchLoreScope === 'visible' ? 'is-active' : ''}" data-bl-scope="visible"${state.batchLoreBusy ? ' disabled' : ''}>当前筛选</button>
+                               </div>`
+                            : ''
+                    }
+                </div>
+                ${
+                    total > 8
+                        ? `<input type="search" class="st-bl-search" placeholder="搜索角色卡或世界书…" value="${esc(state.batchLoreQuery)}" autocomplete="off" spellcheck="false"${state.batchLoreBusy ? ' disabled' : ''}>`
+                        : ''
+                }
+                ${
+                    total > 0
+                        ? `<div class="st-bl-bar">
+                               <div class="st-bl-bar-left">
+                                   <label class="st-bl-all-chk">
+                                       <input type="checkbox" class="st-bl-chk" data-bl="toggle-all">
+                                       <span>全选</span>
+                                   </label>
+                                   <span class="st-bl-sel-stat">已选 ${selCount} / ${pool.length}</span>
+                               </div>
+                               ${
+                                   state.batchLoreDanglingCount > 0
+                                       ? `<label class="st-bl-all-chk st-bl-dangling-chk" title="原绑定世界书已被删除的角色卡">
+                                              <input type="checkbox" class="st-bl-chk" data-bl="toggle-dangling"${state.batchLoreIncludeDangling ? ' checked' : ''}${state.batchLoreBusy ? ' disabled' : ''}>
+                                              <span>含失效绑定 (${state.batchLoreDanglingCount})</span>
+                                          </label>`
+                                       : ''
+                               }
+                           </div>`
+                        : ''
+                }
+            </div>
+
+            <div class="st-bl-list"></div>
+
+            <div class="st-bl-progress" hidden></div>
+
+            <footer class="st-tm-foot">
+                <button type="button" class="st-btn st-btn-ghost" data-bl="cancel">${state.batchLoreBusy ? '停止剩余' : '取消'}</button>
+                <button type="button" class="st-btn st-btn-primary" data-bl="confirm"${selCount === 0 || state.batchLoreBusy ? ' disabled' : ''}>
+                    <i class="fa-solid fa-link"></i> ${selCount > 0 ? `绑定选中（${selCount}）` : '开始绑定'}
+                </button>
+            </footer>
+        </div>`;
+
+    const searchIn = root.querySelector('.st-bl-search');
+    searchIn?.addEventListener('input', () => {
+        state.batchLoreQuery = searchIn.value;
+        state.batchLoreRenderLimit = 120;
+        renderBatchLoreListOnly();
+    });
+
+    renderBatchLoreListOnly();
+}
+
+async function executeBatchBindEmbeddedWorlds() {
+    if (state.batchLoreBusy || !state.batchLoreOpen) return;
+    const pool = getVisibleBatchLorePool();
+    const targets = pool.filter(it => state.batchLoreSelected.has(it.avatar));
+    if (targets.length === 0) return;
+
+    const ctx = getCtx();
+    if (!ctx) return;
+
+    state.batchLoreBusy = true;
+    state.batchLoreCancel = false;
+
+    const root = state.batchLoreEl;
+    const progEl = root?.querySelector('.st-bl-progress');
+    const confirmBtn = root?.querySelector('[data-bl="confirm"]');
+    const cancelBtns = [...(root?.querySelectorAll('[data-bl="cancel"]') ?? [])];
+    const headerCloseBtn = root?.querySelector('.st-tm-head [data-bl="cancel"]');
+    const footerCancelBtn = root?.querySelector('.st-tm-foot [data-bl="cancel"]');
+    if (headerCloseBtn instanceof HTMLButtonElement) headerCloseBtn.disabled = true;
+    if (footerCancelBtn instanceof HTMLButtonElement) footerCancelBtn.textContent = '停止剩余';
+    if (confirmBtn instanceof HTMLButtonElement) {
+        confirmBtn.disabled = true;
+        confirmBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 正在绑定…`;
+    }
+    for (const el of root?.querySelectorAll('.st-bl-list input, .st-bl-bar input, [data-bl-scope]') ?? []) {
+        if (el instanceof HTMLInputElement || el instanceof HTMLButtonElement) el.disabled = true;
+    }
+
+    const setProgress = (done, total, text) => {
+        if (!progEl) return;
+        const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+        progEl.hidden = false;
+        progEl.innerHTML = `
+            <div class="st-bl-prog-row">
+                <span class="st-bl-prog-txt"><i class="fa-solid fa-spinner fa-spin"></i> ${esc(text)}</span>
+                <span class="st-bl-prog-num">${done} / ${total}</span>
+            </div>
+            <div class="st-bl-prog-track"><span class="st-bl-prog-fill" style="width:${pct}%"></span></div>`;
+    };
+
+    let boundCount = 0;
+    let skippedRuntimeCount = 0;
+    const failedList = [];
+
+    try {
+        const wiMod = await import('/scripts/world-info.js');
+        let accountStorage = null;
+        try {
+            const mod = await import('/scripts/util/AccountStorage.js');
+            accountStorage = mod?.accountStorage ?? null;
+        } catch {
+            accountStorage = null;
+        }
+
+        const existingWorldSet = Array.isArray(wiMod.world_names)
+            ? new Set(wiMod.world_names.map(n => String(n ?? '')))
+            : null;
+        const auxBoundBases = getAuxBoundCharBases(wiMod, existingWorldSet);
+        const charByAvatar = new Map();
+        for (const c of getCharacters()) {
+            if (c?.avatar) charByAvatar.set(c.avatar, c);
+        }
+        const headers =
+            typeof ctx.getRequestHeaders === 'function'
+                ? ctx.getRequestHeaders()
+                : { 'Content-Type': 'application/json' };
+
+        for (let i = 0; i < targets.length; i++) {
+            if (state.batchLoreCancel) break;
+            const item = targets[i];
+            setProgress(i, targets.length, `正在绑定「${item.name}」…`);
+
+            const ch = charByAvatar.get(item.avatar);
+            if (!ch) {
+                failedList.push({ name: item.name, error: '角色卡不存在' });
+                continue;
+            }
+            // 写入前再次确认没有绑定真实存在的世界书，绝不覆盖有效绑定
+            const bindState = classifyCharWorldBinding(ch, auxBoundBases, existingWorldSet);
+            if (bindState.status === 'bound' || (bindState.status === 'dangling' && !state.batchLoreIncludeDangling)) {
+                skippedRuntimeCount += 1;
+                continue;
+            }
+
+            let book = state.batchLoreBookCache.get(ch.avatar) ?? getEmbeddedBookInfo(ch)?.book ?? null;
+            state.batchLoreBookCache.delete(ch.avatar);
+            if (!book && ch.shallow) {
+                const full = await fetchFullCharacterData(ch.avatar, headers);
+                book = full ? getEmbeddedBookInfo(full)?.book ?? null : null;
+            }
+            if (!book) {
+                skippedRuntimeCount += 1;
+                continue;
+            }
+
+            try {
+                const normalizedBook = Array.isArray(book.entries)
+                    ? book
+                    : { ...book, entries: Object.values(book.entries) };
+                const converted =
+                    typeof wiMod.convertCharacterBook === 'function'
+                        ? wiMod.convertCharacterBook(normalizedBook)
+                        : { entries: {} };
+                if (typeof wiMod.saveWorldInfo !== 'function') {
+                    throw new Error('当前版本不支持保存世界书接口');
+                }
+                await wiMod.saveWorldInfo(item.targetName, converted, true);
+
+                const res = await fetch('/api/characters/merge-attributes', {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({
+                        avatar: ch.avatar,
+                        data: { extensions: { world: item.targetName } },
+                    }),
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+                ch.data = ch.data || {};
+                ch.data.extensions = ch.data.extensions || {};
+                ch.data.extensions.world = item.targetName;
+                existingWorldSet?.add(item.targetName);
+                try {
+                    accountStorage?.setItem?.(`AlertWI_${ch.avatar}`, 'true');
+                } catch {
+                    /* 忽略 */
+                }
+                boundCount += 1;
+            } catch (err) {
+                console.warn('[BetterTavern UI] 批量绑定内嵌世界书失败:', item.name, err);
+                failedList.push({ name: item.name, error: err?.message || String(err) });
+            }
+        }
+
+        setProgress(targets.length, targets.length, '正在刷新世界书列表…');
+        try {
+            await wiMod.updateWorldInfoList?.();
+        } catch (err) {
+            console.warn('[BetterTavern UI] 批量绑定后刷新世界书列表失败:', err);
+        }
+
+        const parts = [];
+        if (boundCount > 0) parts.push(`已绑定 ${boundCount} 张`);
+        if (skippedRuntimeCount > 0) parts.push(`跳过 ${skippedRuntimeCount} 张`);
+        if (state.batchLoreCancel) parts.push('已停止剩余任务');
+        if (failedList.length > 0) parts.push(`失败 ${failedList.length} 张`);
+
+        if (failedList.length > 0) {
+            toast('warning', `内嵌世界书绑定完成：${parts.join('，')}`);
+        } else if (boundCount > 0) {
+            toast('success', `已为 ${boundCount} 张角色卡导入并绑定内嵌世界书${state.batchLoreCancel ? '（已停止剩余）' : ''}`);
+        } else {
+            toast('info', parts.join('，') || '未发生绑定变更');
+        }
+    } catch (err) {
+        toast('error', `批量绑定内嵌世界书失败：${err?.message || err}`);
+    } finally {
+        state.batchLoreBusy = false;
+        state.batchLoreCancel = false;
+        for (const btn of cancelBtns) {
+            if (btn instanceof HTMLButtonElement) btn.disabled = false;
+        }
+        closeBatchLoreModal();
+        invalidateShelfSnap();
+        render();
+    }
+}
+
+function buildBatchLoreModalDom() {
+    document.getElementById(BATCH_LORE_ID)?.remove();
+    const root = document.createElement('div');
+    root.id = BATCH_LORE_ID;
+    root.className = 'st-shell-root';
+    root.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(root);
+    state.batchLoreEl = root;
+
+    root.addEventListener('change', event => {
+        if (state.batchLoreBusy) return;
+        const target = event.target;
+        if (!(target instanceof HTMLInputElement)) return;
+
+        if (target.dataset.bl === 'toggle-dangling') {
+            state.batchLoreIncludeDangling = target.checked;
+            state.batchLoreRenderLimit = 120;
+            renderBatchLoreModal();
+            return;
+        }
+
+        if (target.dataset.bl === 'toggle-all') {
+            const filtered = getFilteredBatchLoreItems();
+            if (target.checked) {
+                for (const it of filtered) state.batchLoreSelected.add(it.avatar);
+            } else {
+                for (const it of filtered) state.batchLoreSelected.delete(it.avatar);
+            }
+            renderBatchLoreListOnly();
+            return;
+        }
+
+        const av = target.dataset.blAvatar;
+        if (av) {
+            if (target.checked) state.batchLoreSelected.add(av);
+            else state.batchLoreSelected.delete(av);
+            target.closest('.st-bl-row')?.classList.toggle('is-checked', target.checked);
+            updateBatchLoreActionBar();
+        }
+    });
+
+    root.addEventListener('click', async event => {
+        if (event.target === root) {
+            if (!state.batchLoreBusy) closeBatchLoreModal();
+            return;
+        }
+        const scopeBtn = event.target.closest('[data-bl-scope]');
+        if (scopeBtn && !state.batchLoreBusy) {
+            const nextScope = scopeBtn.dataset.blScope;
+            if (nextScope && nextScope !== state.batchLoreScope) {
+                await scanBatchLoreCandidates(nextScope);
+                if (state.batchLoreOpen && !state.batchLoreScanning) renderBatchLoreModal();
+            }
+            return;
+        }
+        const act = event.target.closest('[data-bl]')?.dataset.bl;
+        if (act === 'cancel') {
+            if (state.batchLoreBusy) {
+                state.batchLoreCancel = true;
+                const btn = root.querySelector('.st-tm-foot [data-bl="cancel"]');
+                if (btn instanceof HTMLButtonElement) {
+                    btn.disabled = true;
+                    btn.textContent = '正在停止…';
+                }
+            } else {
+                closeBatchLoreModal();
+            }
+            return;
+        }
+        if (act === 'confirm') return void executeBatchBindEmbeddedWorlds();
+        if (act === 'show-more') {
+            state.batchLoreRenderLimit += 120;
+            renderBatchLoreListOnly();
+        }
+    });
+}
+
+/* ------------------------------------------------------------------ */
 /* 标签一键管理居中弹窗（新建 / 改名 / 改色 / 清理空标签 / 单删与批删）   */
 /* ------------------------------------------------------------------ */
 
@@ -3707,6 +4499,10 @@ function triggerImportAction(kind) {
         if (input instanceof HTMLElement) input.click();
         return;
     }
+    if (kind === 'bind-embedded-worlds') {
+        void openBatchLoreModal({ scope: 'all' });
+        return;
+    }
     if (kind === 'native-manage') {
         state.onOpenNativeChars?.();
     }
@@ -3721,8 +4517,9 @@ function setOpenMenu(name) {
     state.els.mobTray?.classList.toggle('has-open-menu', Boolean(name));
     if (name && mobFold.isMobile) {
         if (mobFold.mode === 'scroll') {
-            cancelMobTraySnap();
-            mobFold.foldPx = 0;
+            cancelMobScrollVisualRaf();
+            mobFold.scrollCollapsed = false;
+            mobFold.scrollAccum = 0;
             applyMobTrayFoldVisuals();
         } else if (mobFold.mode === 'button' && !mobFold.buttonFolded) {
             cancelMobButtonAnim();
@@ -3806,12 +4603,13 @@ export function closeShelf() {
     closeTagManager();
     closeBatchTagModal();
     closeBatchDeleteModal();
+    closeBatchLoreModal();
     exitCharSelectMode();
     exitTagSelectMode();
     clearCardDragState();
     clearTagDragState();
     setOpenMenu(null);
-    cancelMobTraySnap();
+    cancelMobScrollVisualRaf();
     cancelMobButtonAnim();
     cancelCoverWarmup();
     const residualPageZeroOverlays = dismissStaleThirdPartyOverlays() ?? new Map();
@@ -3866,6 +4664,10 @@ export function handleShelfModalBack() {
         setOpenMenu(null);
         return true;
     }
+    if (state.batchLoreOpen) {
+        closeBatchLoreModal();
+        return true;
+    }
     if (state.batchDelOpen) {
         closeBatchDeleteModal();
         return true;
@@ -3876,6 +4678,9 @@ export function handleShelfModalBack() {
     }
     if (state.tagMgrOpen) {
         closeTagManager();
+        return true;
+    }
+    if (timeline.handleBack()) {
         return true;
     }
     if (detail.isOpen()) {
@@ -4101,11 +4906,20 @@ function buildDom() {
                                 <button type="button" data-import="file"><i class="fa-solid fa-file-import"></i>直接导入角色卡</button>
                                 <button type="button" data-import="url"><i class="fa-solid fa-link"></i>从外部链接导入</button>
                                 <div class="st-pop-sep"></div>
+                                <button type="button" data-import="bind-embedded-worlds"><i class="fa-solid fa-book-bookmark"></i>绑定内嵌世界书</button>
                                 <button type="button" data-import="native-manage"><i class="fa-solid fa-address-card"></i>打开角色管理</button>
                             </div>
                         </div>
                             </div>
-                            <div class="st-mob-chips" aria-label="快捷筛选"></div>
+                            <div class="st-mob-chips-bar">
+                                <button type="button" class="st-mob-chips-toggle" data-act="toggle-mob-chips" aria-expanded="true" title="收起标签栏">
+                                    <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+                                </button>
+                                <div class="st-mob-chips" aria-label="快捷筛选"></div>
+                            </div>
+                            <button type="button" class="st-mob-chips-tab" data-act="expand-mob-chips" aria-expanded="false" title="展开标签栏" hidden>
+                                <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                            </button>
                         </div>
                     </div>
                 </header>
@@ -4148,6 +4962,9 @@ function buildDom() {
         charSelectBtn: shelf.querySelector('.st-char-select-btn'),
         charBatchBar: shelf.querySelector('.st-char-batch-bar'),
         dragTrashDock: shelf.querySelector('.st-drag-trash-dock'),
+        mobChipsBar: shelf.querySelector('.st-mob-chips-bar'),
+        mobChipsToggle: shelf.querySelector('.st-mob-chips-toggle'),
+        mobChipsTab: shelf.querySelector('.st-mob-chips-tab'),
         mobChips: shelf.querySelector('.st-mob-chips'),
         activeTagsBar: shelf.querySelector('.st-active-tags-bar'),
         resizer: shelf.querySelector('.st-col-resizer'),
@@ -4402,6 +5219,12 @@ function buildDom() {
         if (!mobFold.isMobile || mobFold.mode !== 'button') return;
         setMobButtonFolded(!mobFold.buttonFolded, { animate: true, persist: true });
     });
+    els.mobChipsToggle?.addEventListener('click', () => {
+        setMobChipsCollapsed(true, { persist: true, relayoutVirtual: true });
+    });
+    els.mobChipsTab?.addEventListener('click', () => {
+        setMobChipsCollapsed(false, { persist: true, relayoutVirtual: true });
+    });
     els.charSelectBtn?.addEventListener('click', () => {
         if (state.charSelectMode) exitCharSelectMode();
         else enterCharSelectMode();
@@ -4411,6 +5234,25 @@ function buildDom() {
     });
     shelf.querySelector('[data-act="close-side"]')?.addEventListener('click', () => setMobileSideOpen(false));
     els.sideVeil?.addEventListener('click', () => setMobileSideOpen(false));
+    state.unbindSwipe?.();
+    state.unbindSwipe = bindSwipeDrawer(shelf, {
+        maxWidth: MOB_BP_PX,
+        isOpen: () => Boolean(state.els?.shelf?.classList.contains('is-side-open')),
+        canOpen: () =>
+            isShelfOpen() &&
+            !document.body.classList.contains('st-ws-open') &&
+            !document.body.classList.contains('st-modal-open') &&
+            !state.tagMgrOpen &&
+            !state.batchTagOpen &&
+            !state.batchDelOpen &&
+            !state.batchLoreOpen &&
+            state.draggingCharAvatars.length === 0 &&
+            state.draggingTagIds.length === 0 &&
+            state.openMenu === null,
+        canClose: () => isShelfOpen() && !state.tagMgrOpen && !state.batchTagOpen && !state.batchDelOpen && !state.batchLoreOpen,
+        onOpen: () => setMobileSideOpen(true),
+        onClose: () => setMobileSideOpen(false),
+    });
     shelf.querySelector('[data-act="temp-chat"]')?.addEventListener('click', () => void startTemporaryChat());
 
     /* 长按角色卡进入多选（桌面 & 手机通用） */
@@ -4641,6 +5483,12 @@ function buildDom() {
         const chars = getSelectedCharacters();
         if (chars.length === 0) return;
         if (act === 'tags') return openBatchTagModal();
+        if (act === 'bind-embedded-worlds') {
+            return void openBatchLoreModal({
+                scope: 'selected',
+                avatars: chars.map(c => c.avatar).filter(Boolean),
+            });
+        }
         if (act === 'remove-cur-tag') {
             if (state.selectedFilterTags.size !== 1) return;
             const singleTagName = [...state.selectedFilterTags][0];
@@ -4954,6 +5802,7 @@ function buildDom() {
     els.mainScroll.addEventListener('scroll', handleMainScroll, { passive: true });
 
     mobFold.buttonFolded = readMobButtonFolded();
+    mobFold.chipsCollapsed = readMobChipsCollapsed();
     syncMobToolbarMode({ resetFold: true, relayoutVirtual: false });
 
     if (typeof ResizeObserver === 'function') {
@@ -4994,6 +5843,7 @@ function buildDom() {
     state.onCacheClearedHandler = () => {
         mobFold.buttonFolded = false;
         setMobButtonFolded(false, { animate: false, persist: false });
+        setMobChipsCollapsed(false, { persist: false, relayoutVirtual: true });
     };
     window.addEventListener('btu:local-cache-cleared', state.onCacheClearedHandler);
 
@@ -5128,6 +5978,10 @@ function buildDom() {
             setOpenMenu(null);
             return;
         }
+        if (state.batchLoreOpen) {
+            closeBatchLoreModal();
+            return;
+        }
         if (state.batchDelOpen) {
             closeBatchDeleteModal();
             return;
@@ -5226,8 +6080,14 @@ export function initShelf({ onSkinCycle, onOpenWorldInfo, onOpenBatchImport, onO
     detail.mount({
         onOpenChat: (idx, fileName) => void openCharacter(idx, fileName),
         onNewChat: idx => void startNewCharacterChat(idx),
+        onOpenTimeline: idx => timeline.open(idx),
         onOpenWorldInfo: name => state.onOpenWorldInfo?.(name),
         onOpenNativeChars: () => state.onOpenNativeChars?.(),
+        onChanged: () => render(),
+    });
+
+    timeline.mount({
+        onOpenChat: (idx, fileName, opts) => void openCharacter(idx, fileName, opts),
         onChanged: () => render(),
     });
 
@@ -5248,7 +6108,7 @@ export function destroyShelf() {
     }
     vgrid.resizeObs?.disconnect();
     vgrid.resizeObs = null;
-    cancelMobTraySnap();
+    cancelMobScrollVisualRaf();
     cancelMobButtonAnim();
     mobFold.trayResizeObs?.disconnect();
     mobFold.trayResizeObs = null;
@@ -5256,9 +6116,12 @@ export function destroyShelf() {
     mobFold.pinnedResizeObs = null;
     mobFold.trayHeight = 0;
     mobFold.pinnedExtra = 0;
-    mobFold.foldPx = 0;
+    mobFold.scrollCollapsed = false;
+    mobFold.scrollFloating = false;
     mobFold.lastScrollTop = 0;
-    mobFold.lastDeltaDir = 0;
+    mobFold.scrollDir = 0;
+    mobFold.scrollAccum = 0;
+    mobFold.suppressScrollUntil = 0;
     if (state.onWindowResizeHandler) {
         window.removeEventListener('resize', state.onWindowResizeHandler);
         state.onWindowResizeHandler = null;
@@ -5267,22 +6130,22 @@ export function destroyShelf() {
         window.removeEventListener('btu:local-cache-cleared', state.onCacheClearedHandler);
         state.onCacheClearedHandler = null;
     }
+    state.unbindSwipe?.();
+    state.unbindSwipe = null;
     if (state.els?.shelf) {
-        state.els.shelf.style.removeProperty('--st-mob-fold-px');
         state.els.shelf.style.removeProperty('--st-mob-tray-h');
         state.els.shelf.style.removeProperty('--st-mob-pinned-extra');
         delete state.els.shelf.dataset.mobToolbarMode;
     }
     state.els?.mobTray?.classList.remove(
-        'is-mob-tray-folding',
-        'is-mob-tray-hidden',
+        'is-mob-tray-collapsed',
         'is-mob-tray-floating',
-        'is-mob-tray-snapping',
         'is-mob-tray-folded',
         'is-mob-tray-animating',
         'has-open-menu',
     );
-    state.els?.mainHeading?.classList.remove('has-mob-tray-scrolled');
+    state.els?.mobChipsBar?.classList.remove('is-chips-collapsed');
+    state.els?.mainHeading?.classList.remove('has-mob-tray-scrolled', 'has-mob-tray-floating');
     vgrid.active = false;
     vgrid.rows = [];
     vgrid.strideCache.clear();
@@ -5291,6 +6154,7 @@ export function destroyShelf() {
     state.lastVisibleRows = [];
     state.lastVisibleAvatars = [];
     detail.unmount();
+    timeline.unmount();
     state.tagMgrEl?.remove();
     state.tagMgrEl = null;
     state.tagMgrOpen = false;
@@ -5300,6 +6164,15 @@ export function destroyShelf() {
     state.batchDelEl?.remove();
     state.batchDelEl = null;
     state.batchDelOpen = false;
+    state.batchLoreEl?.remove();
+    state.batchLoreEl = null;
+    state.batchLoreOpen = false;
+    state.batchLoreBusy = false;
+    state.batchLoreScanning = false;
+    state.batchLoreScanSeq += 1;
+    state.batchLoreItems = [];
+    state.batchLoreBookCache.clear();
+    state.batchLoreSelected.clear();
     state.charSelectMode = false;
     state.selectedCharAvatars.clear();
     state.tagSelectMode = false;
