@@ -25,6 +25,11 @@ import {
     normalizeBarPlacement,
     MOBILE_SIM_VIEWPORT,
     DESKTOP_SIM_VIEWPORT,
+    READ_SET_ITEM_MAP,
+    DEFAULT_READ_SET_ORDER,
+    DEFAULT_READ_SET_FOLDED,
+    sanitizeReadSetOrder,
+    sanitizeReadSetFolded,
 } from './reader-layout.js';
 
 /* ------------------------------------------------------------------ */
@@ -336,6 +341,13 @@ function hasSkinOptionOverrides(skin, rawStored) {
 }
 
 const MOB_LAYOUT_PREF_KEYS = [
+    'mobReadLayoutMode',
+    'mobReadSinglePos',
+    'mobReadAutoHide',
+    'mobReadScrollUpReveal',
+    'mobReadIdleHideSec',
+    'readBlankTapMode',
+    'readExitTwoStep',
     'mobReadTabSide',
     'mobReadTabOffset',
     'mobReadNavDir',
@@ -348,6 +360,13 @@ const MOB_LAYOUT_PREF_KEYS = [
 ];
 
 const PC_LAYOUT_PREF_KEYS = [
+    'pcReadLayoutMode',
+    'pcReadSinglePos',
+    'pcReadAutoHide',
+    'pcReadScrollUpReveal',
+    'pcReadIdleHideSec',
+    'readBlankTapMode',
+    'readExitTwoStep',
     'pcReadNavDir',
     'pcReadNavV',
     'pcReadNavH',
@@ -355,6 +374,106 @@ const PC_LAYOUT_PREF_KEYS = [
     'pcReadSetV',
     'pcReadSetH',
 ];
+
+function buildSingleModeControlsHtml(device, p) {
+    const autoHide = device === 'pc' ? p.pcReadAutoHide !== false : p.mobReadAutoHide !== false;
+    const scrollUpReveal = device === 'pc' ? p.pcReadScrollUpReveal !== false : p.mobReadScrollUpReveal !== false;
+    const rawIdle = device === 'pc' ? p.pcReadIdleHideSec : p.mobReadIdleHideSec;
+    const idleSec = Number.isFinite(Number(rawIdle)) ? Math.round(Number(rawIdle)) : 5;
+    const tapMode = p.readBlankTapMode || 'single';
+
+    return `
+        <div class="st-set-group-list st-rl-single-opts">
+            <label class="st-set-row st-set-check-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">下滑阅读时自动隐藏</span>
+                    <span class="st-set-row-s">向下滑动正文时自动隐藏顶栏，并在右下角保留跳转按钮</span>
+                </div>
+                <input type="checkbox" class="st-set-rl-autohide" data-rl-single-dev="${device}"${autoHide ? ' checked' : ''}>
+            </label>
+
+            <label class="st-set-row st-set-check-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">向上滚动时自动展开</span>
+                    <span class="st-set-row-s">隐藏状态下向上滑动正文时自动展开顶栏与跳转按钮</span>
+                </div>
+                <input type="checkbox" class="st-set-rl-scrollup" data-rl-single-dev="${device}"${scrollUpReveal ? ' checked' : ''}>
+            </label>
+
+            <div class="st-set-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">无操作自动隐藏</span>
+                    <span class="st-set-row-s">页面静止无操作达到设定时长后自动隐藏顶栏与跳转按钮</span>
+                </div>
+                <div class="st-seg">
+                    ${[
+                        [0, '关闭'],
+                        [3, '3秒'],
+                        [5, '5秒'],
+                        [10, '10秒'],
+                        [15, '15秒'],
+                    ]
+                        .map(
+                            ([sec, label]) =>
+                                `<button type="button" data-rl-idle-dev="${device}" data-rl-idle-sec="${sec}"${idleSec === sec ? ' class="is-active"' : ''}>${label}</button>`,
+                        )
+                        .join('')}
+                </div>
+            </div>
+
+            <div class="st-set-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">点击聊天空白处显隐</span>
+                    <span class="st-set-row-s">轻点阅读区空白处快速切换顶栏与跳转按钮展开与隐藏</span>
+                </div>
+                <div class="st-seg">
+                    <button type="button" data-rl-blank-tap="single"${tapMode === 'single' ? ' class="is-active"' : ''}>单击</button>
+                    <button type="button" data-rl-blank-tap="double"${tapMode === 'double' ? ' class="is-active"' : ''}>双击</button>
+                    <button type="button" data-rl-blank-tap="off"${tapMode === 'off' ? ' class="is-active"' : ''}>关闭</button>
+                </div>
+            </div>
+        </div>`;
+}
+
+function buildReadOrderListHtml(p) {
+    const order = sanitizeReadSetOrder(p.readSetOrder);
+    const foldEnabled = p.readSetFoldEnabled !== false;
+    const foldedSet = new Set(sanitizeReadSetFolded(p.readSetFolded));
+    const showFav = p.showWorkspaceFavorites !== false;
+
+    return order
+        .map((id, idx) => {
+            const meta = READ_SET_ITEM_MAP.get(id);
+            if (!meta) return '';
+            const isFolded = foldedSet.has(id);
+            const isFavOff = id === 'favorites' && !showFav;
+            return `
+                <div class="st-rl-order-item${isFolded && foldEnabled ? ' is-folded' : ''}${isFavOff ? ' is-muted' : ''}" data-order-id="${esc(id)}">
+                    <span class="st-rl-order-drag" title="拖动调整顺序" aria-hidden="true">
+                        <i class="fa-solid fa-grip-vertical"></i>
+                    </span>
+                    <i class="${esc(meta.icon)} st-rl-order-ico" aria-hidden="true"></i>
+                    <span class="st-rl-order-name">${esc(meta.label)}</span>
+                    ${isFavOff ? '<span class="st-rl-order-tag">已关闭</span>' : ''}
+                    <div class="st-rl-order-acts">
+                        <button type="button" class="st-rl-move-btn" data-order-move="up" data-order-id="${esc(id)}" title="上移" aria-label="上移"${idx === 0 ? ' disabled' : ''}>
+                            <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+                        </button>
+                        <button type="button" class="st-rl-move-btn" data-order-move="down" data-order-id="${esc(id)}" title="下移" aria-label="下移"${idx === order.length - 1 ? ' disabled' : ''}>
+                            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                        </button>
+                        ${
+                            foldEnabled
+                                ? `<button type="button" class="st-rl-fold-btn${isFolded ? ' is-folded' : ''}" data-order-fold="${esc(id)}" title="${isFolded ? '点击放到主栏显示' : '点击收纳到更多弹层'}">
+                                       ${isFolded ? '收进更多' : '主栏显示'}
+                                   </button>`
+                                : ''
+                        }
+                    </div>
+                </div>`;
+        })
+        .join('');
+}
 
 const TAB_SIDE_LABELS = {
     left: '左侧',
@@ -521,6 +640,21 @@ function initReaderLayoutCard(card, isMobDevice) {
         </div>
 
         <div class="st-rl-pane st-rl-pane-pc">
+            <div class="st-set-group-list st-rl-mode-bar">
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">布局方式</span>
+                        <span class="st-set-row-s">上下阅读栏将返回、头像详情与设置项置顶，消息顶/底小按钮置于输入框上方；侧边双栏保持经典磁吸</span>
+                    </div>
+                    <div class="st-seg">
+                        <button type="button" data-rl-mode-dev="pc" data-rl-mode="single">上下阅读栏</button>
+                        <button type="button" data-rl-mode-dev="pc" data-rl-mode="dual">侧边双栏</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="st-rl-pc-single-wrap"></div>
+
             <div class="st-pc-editor">
                 <div class="st-pc-sim-col">
                     <div class="st-pc-frame" aria-label="电脑端阅读页布局预览">
@@ -587,6 +721,22 @@ function initReaderLayoutCard(card, isMobDevice) {
         </div>
 
         <div class="st-rl-pane st-rl-pane-mob">
+            <div class="st-set-group-list st-rl-mode-bar">
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">布局方式</span>
+                        <span class="st-set-row-s">上下阅读栏支持单击空白与上下滑动显隐；侧边双栏使用经典贴边按钮</span>
+                    </div>
+                    <div class="st-seg">
+                        <button type="button" data-rl-mode-dev="mob" data-rl-mode="single">上下阅读栏</button>
+                        <button type="button" data-rl-mode-dev="mob" data-rl-mode="dual">侧边双栏</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="st-rl-mob-single-wrap"></div>
+
+            <div class="st-rl-mob-dual-wrap">
             <div class="st-set-group-list st-rl-mob-opts">
                 <label class="st-set-row st-set-check-row">
                     <div class="st-set-row-info">
@@ -669,11 +819,48 @@ function initReaderLayoutCard(card, isMobDevice) {
                     </div>
                 </div>
             </div>
+            </div>
+        </div>
+
+        <div class="st-rl-order-section">
+            <div class="st-set-row st-rl-theme-src-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">阅读栏配色来源</span>
+                    <span class="st-set-row-s">选择阅读页顶栏与按钮跟随插件主题，或跟随酒馆当前主题</span>
+                </div>
+                <div class="st-seg">
+                    <button type="button" data-rl-theme-src="plugin">插件主题</button>
+                    <button type="button" data-rl-theme-src="tavern">酒馆主题</button>
+                </div>
+            </div>
+            <div class="st-rl-order-head">
+                <div class="st-rl-order-head-info">
+                    <span class="st-set-row-t">设置项排序与折叠</span>
+                    <span class="st-set-row-s">同时适用于上下阅读栏与侧边双栏，拖动或点击箭头即可调整顺序</span>
+                </div>
+                <button type="button" class="st-btn st-btn-ghost st-rl-order-reset">
+                    <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认排序
+                </button>
+            </div>
+            <label class="st-set-row st-set-check-row st-rl-fold-toggle-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">折叠低频设置项到「更多」</span>
+                    <span class="st-set-row-s">主栏仅保留常用项，其余设置与第三方顶栏入口收纳进「更多」弹层</span>
+                </div>
+                <input type="checkbox" class="st-set-rl-fold-enabled">
+            </label>
+            <div class="st-rl-order-list" role="list" aria-label="阅读页设置项顺序"></div>
         </div>`;
 
     const devHintEl = card.querySelector('.st-rl-dev-hint');
     const pcPane = card.querySelector('.st-rl-pane-pc');
     const mobPane = card.querySelector('.st-rl-pane-mob');
+    const pcSingleWrap = card.querySelector('.st-rl-pc-single-wrap');
+    const pcDualEditor = card.querySelector('.st-pc-editor');
+    const mobSingleWrap = card.querySelector('.st-rl-mob-single-wrap');
+    const mobDualWrap = card.querySelector('.st-rl-mob-dual-wrap');
+    const foldEnabledInput = card.querySelector('.st-set-rl-fold-enabled');
+    const orderListEl = card.querySelector('.st-rl-order-list');
 
     const pcNavBody = card.querySelector('.st-pc-nav-body');
     const pcSetBody = card.querySelector('.st-pc-set-body');
@@ -709,11 +896,33 @@ function initReaderLayoutCard(card, isMobDevice) {
         if (pcPane) pcPane.hidden = activeDev !== 'pc';
         if (mobPane) mobPane.hidden = activeDev !== 'mob';
         if (devHintEl) {
+            const pcMode = p.pcReadLayoutMode === 'single' ? 'single' : 'dual';
+            const mobMode = p.mobReadLayoutMode === 'dual' ? 'dual' : 'single';
             devHintEl.textContent =
                 activeDev === 'pc'
-                    ? '宽屏时工具栏常驻显示，窗口较窄时自动收起'
-                    : '手机或窄屏默认收起为贴边按钮，点击即可展开';
+                    ? pcMode === 'single'
+                        ? '顶部显示头像详情与设置项，输入框上方提供消息顶/底小按钮，单击空白即可显隐'
+                        : '宽屏时双栏常驻显示，窗口较窄时自动收起'
+                    : mobMode === 'single'
+                      ? '顶部显示头像详情与设置项，输入框上方提供消息顶/底小按钮，单击空白或上下滑动显隐'
+                      : '手机或窄屏默认收起为贴边按钮，点击即可展开';
         }
+
+        const pcIsSingle = p.pcReadLayoutMode === 'single';
+        const mobIsSingle = p.mobReadLayoutMode !== 'dual';
+        const curThemeSrc = p.readChromeThemeSource === 'tavern' ? 'tavern' : 'plugin';
+        for (const tBtn of card.querySelectorAll('[data-rl-theme-src]')) {
+            tBtn.classList.toggle('is-active', tBtn.dataset.rlThemeSrc === curThemeSrc);
+        }
+        for (const mBtn of card.querySelectorAll('[data-rl-mode-dev]')) {
+            const isPcBtn = mBtn.dataset.rlModeDev === 'pc';
+            const cur = isPcBtn ? (pcIsSingle ? 'single' : 'dual') : mobIsSingle ? 'single' : 'dual';
+            mBtn.classList.toggle('is-active', mBtn.dataset.rlMode === cur);
+        }
+        if (pcSingleWrap) pcSingleWrap.hidden = !pcIsSingle;
+        if (pcDualEditor) pcDualEditor.hidden = pcIsSingle;
+        if (mobSingleWrap) mobSingleWrap.hidden = !mobIsSingle;
+        if (mobDualWrap) mobDualWrap.hidden = mobIsSingle;
 
         // 1. 电脑端模拟器
         const pcLayout = solveDesktopReaderLayout(p, DESKTOP_SIM_VIEWPORT, { navCount: 4, setCount });
@@ -797,6 +1006,11 @@ function initReaderLayoutCard(card, isMobDevice) {
 
     const syncControlsDom = () => {
         const p = getPrefs();
+        if (pcSingleWrap) pcSingleWrap.innerHTML = buildSingleModeControlsHtml('pc', p);
+        if (mobSingleWrap) mobSingleWrap.innerHTML = buildSingleModeControlsHtml('mob', p);
+        if (foldEnabledInput) foldEnabledInput.checked = p.readSetFoldEnabled !== false;
+        if (orderListEl) orderListEl.innerHTML = buildReadOrderListHtml(p);
+
         if (pcNavBody) {
             pcNavBody.innerHTML = buildPlaceSegHtml(
                 'pc',
@@ -838,9 +1052,167 @@ function initReaderLayoutCard(card, isMobDevice) {
         updateSimulatorsOnly();
     });
 
+    foldEnabledInput?.addEventListener('change', () => {
+        setPref('readSetFoldEnabled', foldEnabledInput.checked);
+        syncControlsDom();
+    });
+
+    card.addEventListener('change', event => {
+        const target = event.target instanceof HTMLInputElement ? event.target : null;
+        if (!target) return;
+        if (target.classList.contains('st-set-rl-autohide')) {
+            const dev = target.dataset.rlSingleDev === 'pc' ? 'pc' : 'mob';
+            setPref(dev === 'pc' ? 'pcReadAutoHide' : 'mobReadAutoHide', target.checked);
+            return;
+        }
+        if (target.classList.contains('st-set-rl-scrollup')) {
+            const dev = target.dataset.rlSingleDev === 'pc' ? 'pc' : 'mob';
+            setPref(dev === 'pc' ? 'pcReadScrollUpReveal' : 'mobReadScrollUpReveal', target.checked);
+            return;
+        }
+        if (target.classList.contains('st-set-rl-twostep')) {
+            setPref('readExitTwoStep', target.checked);
+            // 同步双端面板的勾选状态
+            for (const el of card.querySelectorAll('.st-set-rl-twostep')) {
+                if (el !== target) el.checked = target.checked;
+            }
+        }
+    });
+
+    /* 拖动排序（支持鼠标与触屏按住拖柄上下排序） */
+    if (orderListEl) {
+        let dragState = null;
+        const finishDrag = () => {
+            if (!dragState) return;
+            dragState.item.classList.remove('is-dragging');
+            orderListEl.classList.remove('is-reordering');
+            const newOrder = [...orderListEl.querySelectorAll('.st-rl-order-item')]
+                .map(el => el.dataset.orderId)
+                .filter(Boolean);
+            dragState = null;
+            if (newOrder.length > 0) {
+                setPref('readSetOrder', newOrder);
+                syncControlsDom();
+            }
+        };
+
+        orderListEl.addEventListener('pointerdown', event => {
+            const handle = event.target instanceof Element ? event.target.closest('.st-rl-order-drag') : null;
+            if (!handle) return;
+            const item = handle.closest('.st-rl-order-item');
+            if (!(item instanceof HTMLElement)) return;
+            event.preventDefault();
+            dragState = { item, pointerId: event.pointerId };
+            item.classList.add('is-dragging');
+            orderListEl.classList.add('is-reordering');
+            try {
+                handle.setPointerCapture?.(event.pointerId);
+            } catch {
+                /* 忽略 */
+            }
+        });
+
+        orderListEl.addEventListener('pointermove', event => {
+            if (!dragState || event.pointerId !== dragState.pointerId) return;
+            const siblings = [...orderListEl.querySelectorAll('.st-rl-order-item:not(.is-dragging)')];
+            let inserted = false;
+            for (const sib of siblings) {
+                const rect = sib.getBoundingClientRect();
+                if (event.clientY < rect.top + rect.height / 2) {
+                    orderListEl.insertBefore(dragState.item, sib);
+                    inserted = true;
+                    break;
+                }
+            }
+            if (!inserted) orderListEl.appendChild(dragState.item);
+        });
+
+        orderListEl.addEventListener('pointerup', event => {
+            if (dragState && event.pointerId === dragState.pointerId) finishDrag();
+        });
+        orderListEl.addEventListener('pointercancel', event => {
+            if (dragState && event.pointerId === dragState.pointerId) finishDrag();
+        });
+    }
+
     card.addEventListener('click', event => {
         const target = event.target instanceof HTMLElement ? event.target : null;
         if (!target) return;
+
+        const modeBtn = target.closest('[data-rl-mode-dev]');
+        if (modeBtn) {
+            const dev = modeBtn.dataset.rlModeDev === 'pc' ? 'pc' : 'mob';
+            const mode = modeBtn.dataset.rlMode === 'single' ? 'single' : 'dual';
+            setPref(dev === 'pc' ? 'pcReadLayoutMode' : 'mobReadLayoutMode', mode);
+            syncControlsDom();
+            return;
+        }
+
+        const singlePosBtn = target.closest('[data-rl-single-pos]');
+        if (singlePosBtn) {
+            const dev = singlePosBtn.dataset.rlSingleDev === 'pc' ? 'pc' : 'mob';
+            const pos = singlePosBtn.dataset.rlSinglePos;
+            setPref(dev === 'pc' ? 'pcReadSinglePos' : 'mobReadSinglePos', pos);
+            syncControlsDom();
+            return;
+        }
+
+        const blankTapBtn = target.closest('[data-rl-blank-tap]');
+        if (blankTapBtn) {
+            setPref('readBlankTapMode', blankTapBtn.dataset.rlBlankTap);
+            syncControlsDom();
+            return;
+        }
+
+        const idleBtn = target.closest('[data-rl-idle-sec]');
+        if (idleBtn) {
+            const dev = idleBtn.dataset.rlIdleDev === 'pc' ? 'pc' : 'mob';
+            setPref(dev === 'pc' ? 'pcReadIdleHideSec' : 'mobReadIdleHideSec', Number(idleBtn.dataset.rlIdleSec));
+            syncControlsDom();
+            return;
+        }
+
+        const themeSrcBtn = target.closest('[data-rl-theme-src]');
+        if (themeSrcBtn) {
+            setPref('readChromeThemeSource', themeSrcBtn.dataset.rlThemeSrc);
+            syncControlsDom();
+            return;
+        }
+
+        if (target.closest('.st-rl-order-reset')) {
+            setPref('readSetOrder', [...DEFAULT_READ_SET_ORDER]);
+            setPref('readSetFolded', [...DEFAULT_READ_SET_FOLDED]);
+            setPref('readSetFoldEnabled', DEFAULTS.readSetFoldEnabled);
+            syncControlsDom();
+            return;
+        }
+
+        const moveBtn = target.closest('[data-order-move]');
+        if (moveBtn) {
+            const id = moveBtn.dataset.orderId;
+            const dir = moveBtn.dataset.orderMove;
+            const list = sanitizeReadSetOrder(getPrefs().readSetOrder);
+            const idx = list.indexOf(id);
+            const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
+            if (idx >= 0 && targetIdx >= 0 && targetIdx < list.length) {
+                const [moved] = list.splice(idx, 1);
+                list.splice(targetIdx, 0, moved);
+                setPref('readSetOrder', list);
+                syncControlsDom();
+            }
+            return;
+        }
+
+        const foldBtn = target.closest('[data-order-fold]');
+        if (foldBtn) {
+            const id = foldBtn.dataset.orderFold;
+            const folded = new Set(sanitizeReadSetFolded(getPrefs().readSetFolded));
+            if (folded.has(id)) folded.delete(id);
+            else folded.add(id);
+            setPref('readSetFolded', [...folded]);
+            syncControlsDom();
+            return;
+        }
 
         const devTab = target.closest('[data-rl-tab]');
         if (devTab) {
@@ -1065,6 +1437,22 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                             <span class="st-set-row-s">在导航栏与设置页顶部显示「收藏」入口，集中访问常用设置与快捷工具</span>
                         </div>
                         <input type="checkbox" class="st-set-ws-favorites"${p.showWorkspaceFavorites !== false ? ' checked' : ''}>
+                    </label>
+
+                    <label class="st-set-row st-set-check-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">手机端打开收藏页默认展开目录</span>
+                            <span class="st-set-row-s">在手机端进入设置收藏页时自动展开左侧目录栏</span>
+                        </div>
+                        <input type="checkbox" class="st-set-mob-fav-auto-sub"${p.mobWsFavAutoOpenSub !== false ? ' checked' : ''}>
+                    </label>
+
+                    <label class="st-set-row st-set-check-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">手机端打开设置页默认展开目录</span>
+                            <span class="st-set-row-s">在手机端进入其他设置页时自动展开左侧大纲目录栏</span>
+                        </div>
+                        <input type="checkbox" class="st-set-mob-ws-auto-sub"${p.mobWsSettingsAutoOpenSub ? ' checked' : ''}>
                     </label>
 
                     <div class="st-set-row">
@@ -1624,6 +2012,8 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
     });
 
     host.querySelector('.st-set-ws-favorites')?.addEventListener('change', e => setPref('showWorkspaceFavorites', e.target.checked));
+    host.querySelector('.st-set-mob-fav-auto-sub')?.addEventListener('change', e => setPref('mobWsFavAutoOpenSub', e.target.checked));
+    host.querySelector('.st-set-mob-ws-auto-sub')?.addEventListener('change', e => setPref('mobWsSettingsAutoOpenSub', e.target.checked));
     host.querySelector('.st-set-sync-theme-chrome')?.addEventListener('change', e => setPref('syncThemeChrome', e.target.checked));
     host.querySelector('.st-set-badge')?.addEventListener('change', e => setPref('showBadge', e.target.checked));
     host.querySelector('.st-set-time')?.addEventListener('change', e => setPref('showTime', e.target.checked));

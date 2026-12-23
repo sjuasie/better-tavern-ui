@@ -22,10 +22,16 @@ import {
     getFavoritesCount,
     onFavoritesChange,
 } from './workspace.js';
-import { esc, isTauriTavern, isDomNode, isDomElement, isHtmlElement } from '../shelf/util.js';
+import { esc, getCtx, coverUrl, isTauriTavern, isDomNode, isDomElement, isHtmlElement } from '../shelf/util.js';
 import { applyThemePalette, scheduleThemePalette } from '../themes/palette.js';
 import { getPrefs, onPrefsChange } from '../shelf/prefs.js';
-import { solveMobileReaderLayout, solveDesktopReaderLayout } from './reader-layout.js';
+import {
+    solveMobileReaderLayout,
+    solveDesktopReaderLayout,
+    READ_SET_ITEM_MAP,
+    sanitizeReadSetOrder,
+    sanitizeReadSetFolded,
+} from './reader-layout.js';
 import {
     mountFloatingManager,
     unmountFloatingManager,
@@ -71,6 +77,8 @@ const OWN_OVERLAY_IDS = new Set([
     'st-timeline-modal',
     'st-read-left',
     'st-read-right',
+    'st-read-jumps',
+    'st-read-more',
     'st-read-hint',
     'st-import-modal',
     'st-drop-veil',
@@ -275,10 +283,19 @@ let ttSettingsWokeSlotId = '';
 
 let readLeft = null;
 let readRight = null;
+let readJumps = null;
 let readRightDrawers = null;
+let readCharAvatar = null;
+let readCharFallback = null;
 let readFavBtn = null;
 let readSettingsBtn = null;
+let readMoreBtn = null;
+let readMorePopover = null;
+let readMoreOpen = false;
+let readMoreItems = [];
 let readHint = null;
+let onOpenShelfCb = null;
+let onCharDetailCb = null;
 
 let holderHomeParent = null;
 let holderNextSibling = null;
@@ -298,13 +315,38 @@ let lastBodyThemeSig = '';
 let unsubPrefs = null;
 let rafId = 0;
 
+let singleMode = false;
+let singlePos = 'top';
+let singleAutoHide = true;
+let singleScrollUpReveal = true;
+let singleIdleHideSec = 5;
+let singleCollapsed = false;
+let lastSingleToggleTs = 0;
+let singleIdleHideTimer = 0;
+let singleBarHovering = false;
+let lastActivityResetTs = 0;
+let chatScrollEl = null;
+let lastChatScrollTop = 0;
+let chatScrollDownAcc = 0;
+let chatScrollUpAcc = 0;
+let scrollJumpsTimer = 0;
+let scrollJumpsShown = false;
+const chatPullState = {
+    active: false,
+    startX: 0,
+    startY: 0,
+    startAtBottom: false,
+    startAtTop: false,
+};
+
 let edgeMode = false;
-let edgeCollapsed = false; // 窄屏/手机端左右两栏唯一同步收起态
+let edgeCollapsed = false; // 窄屏/手机端分体双栏唯一同步收起态
 let justEnteredRead = false;
 let lastAnchorSnap = {
     leftX: null,
     rightX: null,
     compact: null,
+    single: null,
     vw: null,
     vh: null,
     formTop: null,
@@ -315,7 +357,7 @@ let lastAnchorSnap = {
 let lastMobLayout = null;
 let idleFadeTimer = 0;
 let hintAutoTimer = 0;
-let activeHintMode = null; // 'mob' | 'pc' | null
+let activeHintMode = null; // 'mob' | 'pc' | 'single' | null
 let suppressDoubleTapUntil = 0;
 const doubleTapState = {
     count: 0,
@@ -721,7 +763,16 @@ function isRailVisualLocked() {
 
 function isReadRightVisualLocked() {
     if (isCustomVisualLockActive()) return true;
+    if (getPrefs().readChromeThemeSource !== 'tavern' && document.body.dataset.shSkin) return true;
     return Boolean(document.body.dataset.rdSkin);
+}
+
+function syncReadChromeThemeBinding(prefs = getPrefs()) {
+    const usePlugin = prefs.readChromeThemeSource !== 'tavern';
+    document.body.classList.toggle('st-read-theme-plugin', usePlugin);
+    for (const el of [readLeft, readRight, readJumps, readMorePopover]) {
+        if (el) el.classList.toggle('st-shell-root', usePlugin);
+    }
 }
 
 function syncThemeChromeSurface() {
@@ -1785,6 +1836,12 @@ function syncMobileHubLayoutPref(prefs = getPrefs()) {
 function handleDocumentOutsideClick(event) {
     const target = event.target;
     if (!isDomNode(target)) return;
+    if (readMoreOpen) {
+        if (!readMorePopover?.contains(target) && !readMoreBtn?.contains(target)) {
+            closeReadMorePopover();
+            suppressDoubleTapUntil = performance.now() + 360;
+        }
+    }
     if (activeRailMenu) {
         if (!railPopupMenu?.contains(target) && !railTtBtn?.contains(target) && !railExtMenuBtn?.contains(target)) {
             closeRailPopupMenu();
@@ -1795,6 +1852,304 @@ function handleDocumentOutsideClick(event) {
             setMobileHubOpen(false);
         }
     }
+}
+
+/* ------------------------------------------------------------------ */
+/* 阅读页设置项排序、折叠收纳与「更多」弹层（整合单栏 & 分体双栏共用）     */
+/* ------------------------------------------------------------------ */
+
+function extractDrawerMeta(drawer) {
+    const toggle = drawer.querySelector(':scope > .drawer-toggle');
+    const icon = toggle?.querySelector('.drawer-icon');
+    const isCore = BUILTIN_DRAWER_IDS.has(drawer.id);
+    const meta = READ_SET_ITEM_MAP.get(drawer.id);
+    const label =
+        meta?.shortLabel ||
+        toggle?.dataset?.btuLabelFull ||
+        toggle?.dataset?.btuLabel ||
+        String(icon?.getAttribute('title') || toggle?.getAttribute('title') || '扩展插件').trim().slice(0, 14) ||
+        '扩展插件';
+    let iconClass = meta?.icon || 'fa-solid fa-puzzle-piece';
+    if (!isCore && icon) {
+        const clsList = [...icon.classList].filter(
+            c =>
+                c.startsWith('fa') &&
+                c !== 'drawer-icon' &&
+                c !== 'openIcon' &&
+                c !== 'closedIcon' &&
+                c !== 'redOverlayGlow',
+        );
+        if (clsList.length > 0) iconClass = clsList.join(' ');
+    }
+    return { isCore, label, iconClass };
+}
+
+function syncReadSetOrderAndFold(prefs = getPrefs()) {
+    const orderList = sanitizeReadSetOrder(prefs.readSetOrder);
+    const foldEnabled = prefs.readSetFoldEnabled !== false;
+    const foldedSet = new Set(foldEnabled ? sanitizeReadSetFolded(prefs.readSetFolded) : []);
+    const showFav = prefs.showWorkspaceFavorites !== false;
+
+    const orderMap = new Map();
+    orderList.forEach((id, idx) => orderMap.set(id, (idx + 1) * 10));
+
+    let foldedCount = 0;
+    const visibleOrdered = [];
+
+    if (readFavBtn) {
+        const favOrder = orderMap.get('favorites') ?? 10;
+        const favFolded = showFav && foldedSet.has('favorites');
+        readFavBtn.style.setProperty('--btu-read-order', String(favOrder));
+        readFavBtn.classList.toggle('st-btu-folded', favFolded);
+        readFavBtn.classList.remove('is-visual-last');
+        if (showFav && !favFolded) visibleOrdered.push({ el: readFavBtn, order: favOrder });
+        if (favFolded) foldedCount += 1;
+    }
+
+    if (readSettingsBtn) {
+        const setOrder = orderMap.get('st-ui-settings') ?? 70;
+        const setFolded = foldedSet.has('st-ui-settings');
+        readSettingsBtn.style.setProperty('--btu-read-order', String(setOrder));
+        readSettingsBtn.classList.toggle('st-btu-folded', setFolded);
+        readSettingsBtn.classList.remove('is-visual-last');
+        if (!setFolded) visibleOrdered.push({ el: readSettingsBtn, order: setOrder });
+        if (setFolded) foldedCount += 1;
+    }
+
+    const holder = document.getElementById('top-settings-holder');
+    let thirdPartyIdx = 0;
+    if (holder) {
+        for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
+            if (!isHtmlElement(drawer)) continue;
+            drawer.classList.remove('is-visual-last');
+            const isCore = BUILTIN_DRAWER_IDS.has(drawer.id);
+            if (isCore) {
+                const ord = orderMap.get(drawer.id) ?? 200;
+                const isFolded = foldedSet.has(drawer.id);
+                drawer.style.setProperty('--btu-read-order', String(ord));
+                drawer.classList.toggle('st-btu-folded', isFolded);
+                drawer.classList.remove('st-btu-3p');
+                if (!isFolded) visibleOrdered.push({ el: drawer, order: ord });
+                if (isFolded) foldedCount += 1;
+            } else {
+                thirdPartyIdx += 1;
+                const ord = 500 + thirdPartyIdx * 10;
+                const isFolded = foldEnabled;
+                drawer.style.setProperty('--btu-read-order', String(ord));
+                drawer.classList.add('st-btu-3p');
+                drawer.classList.toggle('st-btu-folded', isFolded);
+                if (!isFolded) visibleOrdered.push({ el: drawer, order: ord });
+                if (isFolded) foldedCount += 1;
+            }
+        }
+    }
+
+    if (visibleOrdered.length > 0) {
+        visibleOrdered.sort((a, b) => a.order - b.order);
+        visibleOrdered[visibleOrdered.length - 1].el.classList.add('is-visual-last');
+    }
+
+    if (readMoreBtn) {
+        const showMore = singleMode || foldedCount > 0;
+        readMoreBtn.hidden = !showMore;
+    }
+
+    if (readMoreOpen) {
+        renderReadMorePopover();
+    }
+}
+
+function closeReadMorePopover() {
+    readMoreOpen = false;
+    readMoreItems = [];
+    if (readMorePopover) {
+        readMorePopover.classList.remove('is-open');
+        readMorePopover.setAttribute('aria-hidden', 'true');
+        readMorePopover.innerHTML = '';
+    }
+    readMoreBtn?.classList.remove('is-active');
+    readRight?.classList.remove('is-more-open');
+    scheduleSingleIdleHide();
+}
+
+function positionReadMorePopover() {
+    if (!readMorePopover || !readMoreBtn) return;
+    const vw = window.innerWidth || 390;
+    const vh = window.innerHeight || 780;
+    const isMob = vw <= 768;
+    const btnRect = readMoreBtn.getBoundingClientRect();
+
+    readMorePopover.style.removeProperty('top');
+    readMorePopover.style.removeProperty('bottom');
+    readMorePopover.style.removeProperty('left');
+    readMorePopover.style.removeProperty('right');
+
+    const popW = isMob ? Math.min(vw - 16, 380) : 348;
+    readMorePopover.style.width = `${popW}px`;
+
+    if (singleMode) {
+        const panelRect = readRight?.querySelector('.st-rr-panel')?.getBoundingClientRect();
+        const topPx = Math.round((panelRect?.bottom || btnRect.bottom) + 6);
+        readMorePopover.style.top = `${Math.min(vh - 200, Math.max(8, topPx))}px`;
+        let leftPx;
+        if (isMob) {
+            leftPx = Math.max(8, Math.round((vw - popW) / 2));
+        } else if (btnRect.left + popW <= vw - 12) {
+            leftPx = Math.max(10, Math.round(btnRect.left));
+        } else {
+            leftPx = Math.max(10, Math.min(vw - popW - 10, Math.round(btnRect.right - popW)));
+        }
+        readMorePopover.style.left = `${leftPx}px`;
+        return;
+    }
+
+    // 分体双栏：就近锚定在触发按钮旁，自动防裁切
+    const preferLeft = btnRect.left > vw / 2;
+    let leftPx = preferLeft ? Math.round(btnRect.left - popW - 8) : Math.round(btnRect.right + 8);
+    if (leftPx < 8 || leftPx + popW > vw - 8) {
+        leftPx = Math.max(8, Math.min(vw - popW - 8, Math.round(btnRect.right - popW)));
+    }
+    readMorePopover.style.left = `${leftPx}px`;
+
+    if (btnRect.top > vh * 0.52) {
+        const bottomPx = Math.max(12, Math.round(vh - btnRect.bottom));
+        readMorePopover.style.bottom = `${Math.min(vh - 160, bottomPx)}px`;
+    } else {
+        readMorePopover.style.top = `${Math.max(10, Math.min(vh - 200, Math.round(btnRect.top)))}px`;
+    }
+}
+
+function renderReadMorePopover() {
+    if (!readMorePopover) return;
+    const prefs = getPrefs();
+    const orderList = sanitizeReadSetOrder(prefs.readSetOrder);
+    const foldEnabled = prefs.readSetFoldEnabled !== false;
+    const foldedSet = new Set(foldEnabled ? sanitizeReadSetFolded(prefs.readSetFolded) : []);
+    const showFav = prefs.showWorkspaceFavorites !== false;
+    const activeMod = getActiveWorkspaceModule();
+
+    const mainItems = [];
+    const hiddenItems = [];
+    for (const id of orderList) {
+        if (id === 'favorites' && !showFav) continue;
+        const meta = READ_SET_ITEM_MAP.get(id);
+        if (!meta) continue;
+        const isFolded = foldedSet.has(id);
+        const isActive =
+            (id === 'favorites' && activeMod === FAVORITES_MODULE_ID) ||
+            (id === 'WI-SP-button' && (activeMod === 'worldinfo' || activeMod === 'WI-SP-button')) ||
+            id === activeMod;
+        const entry = {
+            kind: 'core',
+            id,
+            label: meta.shortLabel,
+            fullLabel: meta.label,
+            icon: meta.icon,
+            isActive,
+            isFolded,
+        };
+        if (isFolded) hiddenItems.push(entry);
+        else mainItems.push(entry);
+    }
+
+    const thirdPartyItems = [];
+    const holder = document.getElementById('top-settings-holder');
+    if (holder) {
+        for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
+            if (!isHtmlElement(drawer) || BUILTIN_DRAWER_IDS.has(drawer.id)) continue;
+            const info = extractDrawerMeta(drawer);
+            thirdPartyItems.push({
+                kind: '3p',
+                drawer,
+                label: info.label,
+                fullLabel: info.label,
+                icon: info.iconClass,
+                isActive: Boolean(drawer.querySelector(':scope > .drawer-content.openDrawer')),
+                isFolded: foldEnabled,
+            });
+        }
+    }
+
+    readMoreItems = [...mainItems, ...hiddenItems, ...thirdPartyItems];
+
+    const renderTile = (item, idx) => `
+        <button type="button" class="st-rmore-tile${item.isActive ? ' is-active' : ''}${item.isFolded ? ' is-folded' : ''}" data-rmore-idx="${idx}" title="${esc(item.fullLabel)}">
+            <span class="st-rmore-ico-wrap">
+                <i class="${esc(item.icon)}" aria-hidden="true"></i>
+            </span>
+            <span>${esc(item.label)}</span>
+        </button>`;
+
+    const mainHtml =
+        mainItems.length > 0
+            ? `<div class="st-rmore-sec">
+                   <div class="st-rmore-sec-head">
+                       <span class="st-rmore-sec-title">${hiddenItems.length > 0 ? '主栏设置' : '全部设置'}</span>
+                       <span class="st-rmore-sec-cnt">${mainItems.length}</span>
+                   </div>
+                   <div class="st-rmore-grid">${mainItems.map((it, i) => renderTile(it, i)).join('')}</div>
+               </div>`
+            : '';
+
+    const hiddenOffset = mainItems.length;
+    const hiddenHtml =
+        hiddenItems.length > 0
+            ? `<div class="st-rmore-sec is-hidden-sec">
+                   <div class="st-rmore-sec-head">
+                       <span class="st-rmore-sec-title">已隐藏设置</span>
+                       <span class="st-rmore-sec-cnt">${hiddenItems.length}</span>
+                   </div>
+                   <div class="st-rmore-grid">${hiddenItems.map((it, i) => renderTile(it, hiddenOffset + i)).join('')}</div>
+               </div>`
+            : '';
+
+    const tpOffset = hiddenOffset + hiddenItems.length;
+    const tpHtml =
+        thirdPartyItems.length > 0
+            ? `<div class="st-rmore-sec">
+                   <div class="st-rmore-sec-head">
+                       <span class="st-rmore-sec-title">扩展入口</span>
+                       <span class="st-rmore-sec-cnt">${thirdPartyItems.length}</span>
+                   </div>
+                   <div class="st-rmore-grid">${thirdPartyItems.map((it, i) => renderTile(it, tpOffset + i)).join('')}</div>
+               </div>`
+            : '';
+
+    readMorePopover.innerHTML = `
+        <div class="st-rmore-head">
+            <span class="st-rmore-title">全部设置</span>
+            <button type="button" class="st-rmore-close" data-rmore-act="close-more" title="关闭" aria-label="关闭">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+        </div>
+        <div class="st-rmore-body">
+            ${mainHtml}
+            ${hiddenHtml}
+            ${tpHtml}
+        </div>
+        <div class="st-rmore-foot">
+            <button type="button" class="st-rmore-config" data-rmore-act="open-layout-settings">
+                <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+                <span>调整排序与隐藏项</span>
+            </button>
+        </div>`;
+
+    positionReadMorePopover();
+}
+
+function toggleReadMorePopover() {
+    if (readMoreOpen) {
+        closeReadMorePopover();
+        return;
+    }
+    closeThirdPartyNativeDrawers();
+    readMoreOpen = true;
+    clearSingleIdleHideTimer();
+    readMoreBtn?.classList.add('is-active');
+    readRight?.classList.add('is-more-open');
+    renderReadMorePopover();
+    readMorePopover?.classList.add('is-open');
+    readMorePopover?.setAttribute('aria-hidden', 'false');
 }
 
 /* ------------------------------------------------------------------ */
@@ -2196,8 +2551,12 @@ export function dismissStaleThirdPartyOverlays({ onlySnapshots = null } = {}) {
     return null;
 }
 
-/** 供系统返回键关闭首页底栏整合弹窗或 TT / 社区扩展纵向菜单 */
+/** 供系统返回键关闭阅读页「更多」弹层、首页底栏整合弹窗或 TT / 社区扩展纵向菜单 */
 export function handleChromeBack() {
+    if (readMoreOpen) {
+        closeReadMorePopover();
+        return true;
+    }
     if (activeRailMenu) {
         closeRailPopupMenu();
         return true;
@@ -2210,10 +2569,46 @@ export function handleChromeBack() {
 }
 
 /* ------------------------------------------------------------------ */
-/* PC 窄屏与手机端阅读页：左右两栏同步贴边折叠 + 静置渐隐 + 首次引导      */
+/* 阅读页布局与显隐控制（整合单栏 + 经典分体双栏）                         */
 /* ------------------------------------------------------------------ */
 
+function resolveReaderModeState(prefs = getPrefs(), vw = window.innerWidth || 390) {
+    const isPcViewport = vw > 768;
+    const mode = isPcViewport
+        ? prefs.pcReadLayoutMode === 'single'
+            ? 'single'
+            : 'dual'
+        : prefs.mobReadLayoutMode === 'dual'
+          ? 'dual'
+          : 'single';
+    const autoHide = isPcViewport ? prefs.pcReadAutoHide !== false : prefs.mobReadAutoHide !== false;
+    const scrollUpReveal = isPcViewport ? prefs.pcReadScrollUpReveal !== false : prefs.mobReadScrollUpReveal !== false;
+    const rawIdle = isPcViewport ? prefs.pcReadIdleHideSec : prefs.mobReadIdleHideSec;
+    const idleHideSec = Number.isFinite(Number(rawIdle)) ? Math.max(0, Math.round(Number(rawIdle))) : 5;
+    return { isPcViewport, isSingle: mode === 'single', pos: 'reader', autoHide, scrollUpReveal, idleHideSec };
+}
+
 function getReaderLayoutSignature(prefs = getPrefs(), { compact = false, isPcViewport = false } = {}) {
+    const modeState = resolveReaderModeState(prefs, isPcViewport ? 1024 : 390);
+    const foldSig = [
+        prefs.readSetFoldEnabled !== false ? '1' : '0',
+        prefs.showWorkspaceFavorites !== false ? '1' : '0',
+        (prefs.readSetOrder || []).join(','),
+        (prefs.readSetFolded || []).join(','),
+    ].join('/');
+    if (modeState.isSingle) {
+        return [
+            isPcViewport ? 'pc-single' : 'mob-single',
+            modeState.pos,
+            modeState.autoHide ? '1' : '0',
+            modeState.scrollUpReveal ? '1' : '0',
+            String(modeState.idleHideSec),
+            prefs.readBlankTapMode || 'single',
+            prefs.readExitTwoStep !== false ? '1' : '0',
+            prefs.readChromeThemeSource || 'plugin',
+            foldSig,
+        ].join('|');
+    }
     if (!compact) {
         return [
             'pc',
@@ -2223,6 +2618,7 @@ function getReaderLayoutSignature(prefs = getPrefs(), { compact = false, isPcVie
             prefs.pcReadSetDir,
             prefs.pcReadSetV,
             prefs.pcReadSetH,
+            foldSig,
         ].join('|');
     }
     if (isPcViewport) {
@@ -2236,6 +2632,7 @@ function getReaderLayoutSignature(prefs = getPrefs(), { compact = false, isPcVie
             prefs.pcReadSetDir,
             prefs.pcReadSetV,
             prefs.pcReadSetH,
+            foldSig,
         ].join('|');
     }
     return [
@@ -2248,6 +2645,7 @@ function getReaderLayoutSignature(prefs = getPrefs(), { compact = false, isPcVie
         prefs.mobReadSetDir,
         prefs.mobReadSetV,
         prefs.mobReadSetH,
+        foldSig,
     ].join('|');
 }
 
@@ -2277,8 +2675,14 @@ function measureReaderViewport() {
     const sheldRight = sheldRect && sheldRect.width >= 120 ? sheldRect.right : Math.round(vw * 0.8);
 
     const holder = document.getElementById('top-settings-holder');
-    const drawerCount = holder ? holder.querySelectorAll(':scope > .drawer').length : 9;
-    const setCount = Math.max(4, drawerCount + 1);
+    const visibleDrawers = holder
+        ? [...holder.querySelectorAll(':scope > .drawer')].filter(d => !d.classList.contains('st-btu-folded')).length
+        : 6;
+    const extraCount =
+        (readFavBtn && !readFavBtn.hidden && !readFavBtn.classList.contains('st-btu-folded') ? 1 : 0) +
+        (readSettingsBtn && !readSettingsBtn.classList.contains('st-btu-folded') ? 1 : 0) +
+        (readMoreBtn && !readMoreBtn.hidden ? 1 : 0);
+    const setCount = Math.max(3, visibleDrawers + extraCount);
     const allNavBtns = readLeft?.querySelectorAll('.st-rl-btn').length || 5;
     const navCount = edgeMode ? allNavBtns : Math.max(3, allNavBtns - 1);
 
@@ -2305,6 +2709,7 @@ function clearReaderLayoutStyles() {
     }
     if (readRight) {
         delete readRight.dataset.dir;
+        delete readRight.dataset.singlePos;
         for (const prop of [
             '--st-rr-left',
             '--st-rr-right',
@@ -2349,6 +2754,111 @@ function applyReaderBarCoords(
     el.style.setProperty(`--${prefix}-max-h`, `${rect.maxH}px`);
 }
 
+export function syncReadCharacterChip() {
+    if (!readCharAvatar && !readCharFallback) return;
+    const ctx = getCtx();
+    let name = '角色详情';
+    let avatarSrc = '';
+    let fallbackIcon = 'fa-regular fa-id-card';
+
+    if (ctx?.groupId && Array.isArray(ctx.groups)) {
+        const grp = ctx.groups.find(g => String(g?.id) === String(ctx.groupId));
+        name = grp?.name || '群聊';
+        if (grp?.avatar_url) avatarSrc = grp.avatar_url;
+        fallbackIcon = 'fa-solid fa-users';
+    } else if (ctx?.characterId !== undefined && ctx?.characters?.[ctx.characterId]) {
+        const ch = ctx.characters[ctx.characterId];
+        name = ch?.name || '角色详情';
+        avatarSrc = coverUrl(ch);
+        fallbackIcon = 'fa-regular fa-id-card';
+    } else {
+        name = '临时聊天';
+        fallbackIcon = 'fa-regular fa-comment-dots';
+    }
+
+    const chipBtn = readCharAvatar?.closest('.st-rr-char-chip') || readCharFallback?.closest('.st-rr-char-chip');
+    if (chipBtn) {
+        chipBtn.title = `${name} · 角色详情与存档`;
+        chipBtn.setAttribute('aria-label', `${name} 详情`);
+    }
+    if (readCharAvatar) {
+        if (avatarSrc) {
+            if (readCharAvatar.dataset.src !== avatarSrc) {
+                readCharAvatar.dataset.src = avatarSrc;
+                readCharAvatar.src = avatarSrc;
+            }
+            readCharAvatar.hidden = false;
+            if (readCharFallback) readCharFallback.hidden = true;
+        } else {
+            readCharAvatar.hidden = true;
+            delete readCharAvatar.dataset.src;
+            readCharAvatar.removeAttribute('src');
+            if (readCharFallback) {
+                readCharFallback.hidden = false;
+                const ico = readCharFallback.querySelector('i');
+                if (ico) ico.className = fallbackIcon;
+            }
+        }
+    }
+}
+
+function updateSingleBarLayout(viewport) {
+    if (!readLeft || !readRight) return;
+    const { width: vw, height: vh, topInset, formTop, sheldLeft, sheldRight } = viewport;
+    const isMob = vw <= 768;
+    const safeTop = isMob ? Math.max(0, topInset) : 0;
+    const formBottomOffset = Math.max(0, Math.round(vh - formTop));
+
+    delete readLeft.dataset.dir;
+    delete readLeft.dataset.edgeSide;
+    delete readRight.dataset.dir;
+    readRight.dataset.singlePos = 'reader';
+
+    // #st-read-right = 顶部主栏
+    // PC 端与阅读页（#sheld）宽度左右对齐（与酒馆原生顶栏一致）；手机端 100% 全宽贴顶
+    if (isMob) {
+        readRight.dataset.aligned = 'full';
+        readRight.style.setProperty('--st-rr-left', '0px');
+        readRight.style.setProperty('--st-rr-right', '0px');
+        readRight.style.setProperty('--st-rr-width', '100%');
+        readRight.style.setProperty('--st-rr-max-w', '100vw');
+    } else {
+        const leftPx = Math.max(8, Math.round(sheldLeft));
+        const widthPx = Math.max(320, Math.min(vw - leftPx - 8, Math.round(sheldRight - sheldLeft)));
+        readRight.dataset.aligned = 'sheld';
+        readRight.style.setProperty('--st-rr-left', `${leftPx}px`);
+        readRight.style.setProperty('--st-rr-right', 'auto');
+        readRight.style.setProperty('--st-rr-width', `${widthPx}px`);
+        readRight.style.setProperty('--st-rr-max-w', `${widthPx}px`);
+    }
+    readRight.style.setProperty('--st-rr-top', '0px');
+    readRight.style.setProperty('--st-rr-bottom', 'auto');
+    readRight.style.setProperty('--st-rr-max-h', `${56 + safeTop}px`);
+
+    // #st-read-left = 隐藏态左上角极简「☰」，中心坐标与展开态「‹」图标严格重合
+    const microLeft = isMob ? 8 : Math.max(8, Math.round(sheldLeft)) + 8;
+    readLeft.style.setProperty('--st-rl-left', `${microLeft}px`);
+    readLeft.style.setProperty('--st-rl-right', 'auto');
+    readLeft.style.setProperty('--st-rl-top', `${safeTop + 2}px`);
+    readLeft.style.setProperty('--st-rl-bottom', 'auto');
+
+    // #st-read-jumps = 同列竖排「顶部 / 底部」小按钮
+    // 电脑端宽屏优先贴在聊天区（#sheld）右外沿，彻底不挡正文与滚动条；窄屏/手机端贴视口右下
+    if (readJumps) {
+        const outerSpace = vw - sheldRight;
+        if (!isMob && outerSpace >= 82) {
+            readJumps.style.setProperty('--st-rj-left', `${Math.round(sheldRight + 12)}px`);
+            readJumps.style.setProperty('--st-rj-right', 'auto');
+            readJumps.dataset.side = 'outer';
+        } else {
+            readJumps.style.setProperty('--st-rj-left', 'auto');
+            readJumps.style.setProperty('--st-rj-right', '10px');
+            readJumps.dataset.side = 'inner';
+        }
+        readJumps.style.setProperty('--st-rj-bottom', `${formBottomOffset + 10}px`);
+    }
+}
+
 function updateReaderLayout(prefs = getPrefs()) {
     if (!readLeft || !readRight) {
         lastMobLayout = null;
@@ -2357,6 +2867,15 @@ function updateReaderLayout(prefs = getPrefs()) {
     }
 
     const { viewport, measures } = measureReaderViewport();
+
+    if (singleMode) {
+        lastMobLayout = null;
+        updateSingleBarLayout(viewport);
+        if (readMoreOpen) positionReadMorePopover();
+        return;
+    }
+
+    delete readRight.dataset.singlePos;
 
     if (!edgeMode) {
         const layout = solveDesktopReaderLayout(prefs, viewport, measures);
@@ -2379,6 +2898,7 @@ function updateReaderLayout(prefs = getPrefs()) {
         });
         readLeft.style.setProperty('--st-read-left-x', `${layout.nav.x}px`);
         readRight.style.setProperty('--st-read-right-x', `${layout.set.x}px`);
+        if (readMoreOpen) positionReadMorePopover();
         return;
     }
 
@@ -2410,21 +2930,110 @@ function updateReaderLayout(prefs = getPrefs()) {
         vh: viewport.height,
         anchorRightVertical: true,
     });
+    if (readMoreOpen) positionReadMorePopover();
 }
 
 function scheduleIdleFade() {
     clearTimeout(idleFadeTimer);
     readLeft?.classList.remove('is-idle');
-    if (edgeMode && edgeCollapsed) {
+    const shouldIdle = (singleMode && singleCollapsed) || (edgeMode && edgeCollapsed);
+    if (shouldIdle) {
         idleFadeTimer = window.setTimeout(() => {
-            if (edgeMode && edgeCollapsed) readLeft?.classList.add('is-idle');
-        }, 2500);
+            if ((singleMode && singleCollapsed) || (edgeMode && edgeCollapsed)) {
+                readLeft?.classList.add('is-idle');
+            }
+        }, 2400);
     }
+}
+
+function syncReadJumpsVisibility() {
+    if (!readJumps) return;
+    const show = singleMode && (!singleCollapsed || scrollJumpsShown);
+    readJumps.classList.toggle('is-show', show);
+}
+
+function pulseScrollJumps() {
+    if (!singleMode || !readJumps) return;
+    scrollJumpsShown = true;
+    syncReadJumpsVisibility();
+    clearTimeout(scrollJumpsTimer);
+    scrollJumpsTimer = window.setTimeout(() => {
+        scrollJumpsShown = false;
+        syncReadJumpsVisibility();
+    }, 1800);
+}
+
+function clearSingleIdleHideTimer() {
+    if (singleIdleHideTimer) {
+        clearTimeout(singleIdleHideTimer);
+        singleIdleHideTimer = 0;
+    }
+}
+
+function scheduleSingleIdleHide() {
+    clearSingleIdleHideTimer();
+    if (!singleMode || singleCollapsed || singleIdleHideSec <= 0) return;
+    if (singleBarHovering || readMoreOpen) return;
+    const cl = document.body.classList;
+    if (cl.contains('st-shelf-open') || cl.contains('st-ws-open') || cl.contains('st-modal-open')) return;
+    if (readRight?.querySelector('.drawer-content.openDrawer')) return;
+
+    singleIdleHideTimer = window.setTimeout(() => {
+        singleIdleHideTimer = 0;
+        if (!singleMode || singleCollapsed || singleIdleHideSec <= 0) return;
+        if (singleBarHovering || readMoreOpen) return;
+        const curCl = document.body.classList;
+        if (curCl.contains('st-shelf-open') || curCl.contains('st-ws-open') || curCl.contains('st-modal-open')) return;
+        if (readRight?.querySelector('.drawer-content.openDrawer')) return;
+        setSingleCollapsed(true);
+    }, singleIdleHideSec * 1000);
+}
+
+function handleSinglePageActivity() {
+    if (!singleMode || singleCollapsed || singleIdleHideSec <= 0) return;
+    const now = performance.now();
+    if (now - lastActivityResetTs < 250) return;
+    lastActivityResetTs = now;
+    scheduleSingleIdleHide();
 }
 
 function applyEdgeCollapseState() {
     if (!readLeft || !readRight) return;
-    document.body.classList.toggle('st-read-edge-mode', edgeMode);
+    document.body.classList.toggle('st-read-single-mode', singleMode);
+    document.body.classList.toggle('st-read-edge-mode', !singleMode && edgeMode);
+
+    if (singleMode) {
+        const isTopPinned = !singleAutoHide && singleIdleHideSec <= 0 && !singleCollapsed;
+        const isTopOverlay = singleAutoHide || singleIdleHideSec > 0;
+        document.body.classList.remove('st-read-edge-collapsed');
+        document.body.classList.toggle('st-read-single-collapsed', singleCollapsed);
+        document.body.classList.toggle('st-read-top-pinned', isTopPinned);
+        document.body.classList.toggle('st-read-top-overlay', isTopOverlay);
+        readLeft.classList.toggle('is-collapsed', singleCollapsed);
+        readLeft.classList.remove('is-guided');
+        readRight.classList.toggle('is-collapsed', singleCollapsed);
+        if (singleCollapsed) {
+            closeReadMorePopover();
+            clearSingleIdleHideTimer();
+        } else {
+            scheduleSingleIdleHide();
+        }
+        syncReadCharacterChip();
+        updateReaderLayout();
+        syncReadJumpsVisibility();
+        scheduleIdleFade();
+        if (!singleCollapsed) {
+            refreshFloatingWidgets();
+            scheduleSyncThemeChrome();
+        }
+        return;
+    }
+
+    clearSingleIdleHideTimer();
+    clearTimeout(scrollJumpsTimer);
+    scrollJumpsShown = false;
+    syncReadJumpsVisibility();
+    document.body.classList.remove('st-read-single-collapsed', 'st-read-top-pinned', 'st-read-top-overlay');
 
     if (!edgeMode) {
         clearTimeout(idleFadeTimer);
@@ -2440,6 +3049,7 @@ function applyEdgeCollapseState() {
     document.body.classList.toggle('st-read-edge-collapsed', edgeCollapsed);
     readLeft.classList.toggle('is-collapsed', edgeCollapsed);
     readRight.classList.toggle('is-collapsed', edgeCollapsed);
+    if (edgeCollapsed) closeReadMorePopover();
     updateReaderLayout();
     scheduleIdleFade();
     if (!edgeCollapsed) {
@@ -2448,10 +3058,118 @@ function applyEdgeCollapseState() {
     }
 }
 
+function setSingleCollapsed(collapsed) {
+    if (!singleMode) return;
+    const next = Boolean(collapsed);
+    if (singleCollapsed === next) return;
+    lastSingleToggleTs = performance.now();
+    chatScrollDownAcc = 0;
+    chatScrollUpAcc = 0;
+    singleCollapsed = next;
+    applyEdgeCollapseState();
+}
+
 function setEdgeCollapsed(collapsed) {
+    if (singleMode) {
+        setSingleCollapsed(collapsed);
+        return;
+    }
     if (!edgeMode) return;
     edgeCollapsed = Boolean(collapsed);
     applyEdgeCollapseState();
+}
+
+function handleChatScroll() {
+    if (!chatScrollEl) return;
+    const curTop = chatScrollEl.scrollTop;
+    const delta = curTop - lastChatScrollTop;
+    lastChatScrollTop = curTop;
+
+    if (!singleMode || readMoreOpen) return;
+    if (!singleAutoHide && !singleScrollUpReveal) return;
+    const cl = document.body.classList;
+    if (cl.contains('st-shelf-open') || cl.contains('st-ws-open') || cl.contains('st-modal-open')) return;
+    if (performance.now() - lastSingleToggleTs < 360) {
+        chatScrollDownAcc = 0;
+        chatScrollUpAcc = 0;
+        return;
+    }
+
+    if (delta > 0) {
+        chatScrollUpAcc = 0;
+        pulseScrollJumps();
+        if (singleAutoHide && !singleCollapsed) {
+            chatScrollDownAcc += delta;
+            if (chatScrollDownAcc >= 44 && curTop > 20) {
+                chatScrollDownAcc = 0;
+                setSingleCollapsed(true);
+            }
+        }
+    } else if (delta < 0) {
+        chatScrollDownAcc = 0;
+        if (singleScrollUpReveal && singleCollapsed) {
+            chatScrollUpAcc += -delta;
+            if (chatScrollUpAcc >= 48) {
+                chatScrollUpAcc = 0;
+                setSingleCollapsed(false);
+            }
+        }
+    }
+}
+
+function handleChatTouchStart(event) {
+    if (!chatScrollEl || !singleMode || !singleScrollUpReveal || !singleCollapsed) {
+        chatPullState.active = false;
+        return;
+    }
+    if (event.touches?.length !== 1) {
+        chatPullState.active = false;
+        return;
+    }
+    const t = event.touches[0];
+    chatPullState.active = true;
+    chatPullState.startX = t.clientX;
+    chatPullState.startY = t.clientY;
+    const maxScroll = Math.max(0, chatScrollEl.scrollHeight - chatScrollEl.clientHeight);
+    chatPullState.startAtBottom = maxScroll <= 8 || chatScrollEl.scrollTop >= maxScroll - 10;
+    chatPullState.startAtTop = chatScrollEl.scrollTop <= 6;
+}
+
+function handleChatTouchEnd(event) {
+    if (!chatPullState.active) return;
+    chatPullState.active = false;
+    if (!singleMode || !singleScrollUpReveal || !singleCollapsed || readMoreOpen) return;
+    if (performance.now() - lastSingleToggleTs < 360) return;
+    const cl = document.body.classList;
+    if (cl.contains('st-shelf-open') || cl.contains('st-ws-open') || cl.contains('st-modal-open')) return;
+
+    const t = event.changedTouches?.[0];
+    if (!t) return;
+    const dx = t.clientX - chatPullState.startX;
+    const dy = t.clientY - chatPullState.startY;
+    if (Math.abs(dy) < 52 || Math.abs(dy) < Math.abs(dx) * 1.4) return;
+
+    // 底部边界向上拉起底部栏，或顶部边界向下拉出顶栏
+    if ((dy < -52 && chatPullState.startAtBottom) || (dy > 52 && chatPullState.startAtTop)) {
+        setSingleCollapsed(false);
+    }
+}
+
+function ensureChatScrollBound() {
+    const chat = document.getElementById('chat');
+    if (chat === chatScrollEl) return;
+    chatScrollEl?.removeEventListener('scroll', handleChatScroll);
+    chatScrollEl?.removeEventListener('touchstart', handleChatTouchStart);
+    chatScrollEl?.removeEventListener('touchend', handleChatTouchEnd);
+    chatScrollEl = chat instanceof HTMLElement ? chat : null;
+    if (chatScrollEl) {
+        lastChatScrollTop = chatScrollEl.scrollTop;
+        chatScrollDownAcc = 0;
+        chatScrollUpAcc = 0;
+        chatScrollEl.addEventListener('scroll', handleChatScroll, { passive: true });
+        chatScrollEl.addEventListener('touchstart', handleChatTouchStart, { passive: true });
+        chatScrollEl.addEventListener('touchend', handleChatTouchEnd, { passive: true });
+    }
 }
 
 function hideReadHint(remember = true) {
@@ -2471,11 +3189,11 @@ function hideReadHint(remember = true) {
 
 function maybeShowReadHint() {
     if (!readHint || document.body.classList.contains('st-shelf-open')) return;
-    const mode = edgeMode ? 'mob' : 'pc';
+    const mode = singleMode ? 'single' : edgeMode ? 'mob' : 'pc';
     let seen = false;
     try {
         seen =
-            mode === 'mob'
+            mode === 'mob' || mode === 'single'
                 ? localStorage.getItem(MOB_HINT_KEY) === '1' || localStorage.getItem(LEGACY_MOB_HINT_KEY) === '1'
                 : localStorage.getItem(PC_HINT_KEY) === '1';
     } catch {
@@ -2486,11 +3204,13 @@ function maybeShowReadHint() {
     const textEl = readHint.querySelector('.st-read-hint-text');
     if (textEl) {
         textEl.textContent =
-            mode === 'mob'
-                ? '点击贴边按钮展开工具栏，点击空白处或「收起」隐藏'
-                : '阅读导航与酒馆设置栏可自由调整位置与排布';
+            mode === 'single'
+                ? '轻点正文空白处或上下滑动可隐藏与展开阅读栏'
+                : mode === 'mob'
+                  ? '点击贴边按钮展开工具栏，点击空白处或「收起」隐藏'
+                  : '阅读导航与酒馆设置栏可自由调整位置与排布';
     }
-    activeHintMode = mode;
+    activeHintMode = mode === 'single' ? 'mob' : mode;
     readHint.classList.add('is-show');
     readLeft?.classList.toggle('is-guided', mode === 'mob');
     clearTimeout(hintAutoTimer);
@@ -2502,14 +3222,14 @@ function isDoubleTapEligibleTarget(target) {
     if (!target.closest('#sheld')) return false;
     if (
         target.closest(
-            '#form_sheld, #st-read-left, #st-read-right, #st-workspace, #st-detail, #st-timeline-modal, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-batch-lore-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, #st-settings-confirm-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
+            '#form_sheld, #st-read-left, #st-read-right, #st-read-jumps, #st-read-more, #st-workspace, #st-detail, #st-timeline-modal, #st-read-hint, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-batch-lore-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, #st-settings-confirm-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
         )
     ) {
         return false;
     }
     if (
         target.closest(
-            'a, button, input, textarea, select, label, summary, [role="button"], [contenteditable], audio, video, iframe, .mes_button, .mes_buttons, .swipe_left, .swipe_right, .extraMesButtons, .mes_edit, .mes_edit_buttons, .qr--button, .custom-swipe-arrow',
+            'a, button, input, textarea, select, label, summary, [onclick], [role="button"], [contenteditable], audio, video, iframe, .mes_button, .mes_buttons, .swipe_left, .swipe_right, .extraMesButtons, .mes_edit, .mes_edit_buttons, .qr--button, .custom-swipe-arrow, .mes_reasoning_header, .mes_reasoning_arrow, .mes_reasoning_actions, .avatar, .mesAvatarWrapper',
         )
     ) {
         return false;
@@ -2524,15 +3244,19 @@ function resetDoubleTapState() {
 }
 
 function handleReadDoubleTapDown(event) {
-    if (!edgeMode || !edgeCollapsed || document.body.classList.contains('st-shelf-open')) {
+    if (document.body.classList.contains('st-shelf-open')) {
         doubleTapState.validDown = false;
         return;
     }
-    if (!getPrefs().mobReadDoubleTap) {
-        resetDoubleTapState();
+    const prefs = getPrefs();
+    const singleTapMode = singleMode ? prefs.readBlankTapMode || 'single' : 'off';
+    const allowSingleModeTap = singleMode && singleTapMode !== 'off';
+    const allowDualDoubleTap = !singleMode && edgeMode && edgeCollapsed && Boolean(prefs.mobReadDoubleTap);
+    if (!allowSingleModeTap && !allowDualDoubleTap) {
+        doubleTapState.validDown = false;
         return;
     }
-    if (performance.now() < suppressDoubleTapUntil) {
+    if (readMoreOpen || performance.now() < suppressDoubleTapUntil) {
         doubleTapState.validDown = false;
         return;
     }
@@ -2549,7 +3273,7 @@ function handleReadDoubleTapDown(event) {
         resetDoubleTapState();
         return;
     }
-    // 用户先前已有选中文本时，首次点击视为取消选区而非启动双击
+    // 用户先前已有选中文本时，首次点击视为取消选区而非切换工具栏
     const selStr = window.getSelection?.()?.toString?.().trim() || '';
     if (selStr.length > 0) {
         resetDoubleTapState();
@@ -2566,19 +3290,41 @@ function handleReadDoubleTapUp(event) {
     if (!doubleTapState.validDown) return;
     doubleTapState.validDown = false;
 
-    if (!edgeMode || !edgeCollapsed || document.body.classList.contains('st-shelf-open')) {
+    if (document.body.classList.contains('st-shelf-open') || readMoreOpen) {
         resetDoubleTapState();
         return;
     }
-    if (!getPrefs().mobReadDoubleTap || performance.now() < suppressDoubleTapUntil) {
+    if (performance.now() < suppressDoubleTapUntil) {
+        resetDoubleTapState();
+        return;
+    }
+
+    const prefs = getPrefs();
+    const singleTapMode = singleMode ? prefs.readBlankTapMode || 'single' : 'off';
+    const allowSingleModeTap = singleMode && singleTapMode !== 'off';
+    const allowDualDoubleTap = !singleMode && edgeMode && edgeCollapsed && Boolean(prefs.mobReadDoubleTap);
+    if (!allowSingleModeTap && !allowDualDoubleTap) {
         resetDoubleTapState();
         return;
     }
 
     const now = performance.now();
     const moved = Math.hypot(event.clientX - doubleTapState.downX, event.clientY - doubleTapState.downY);
-    if (moved > 14 || now - doubleTapState.downTime > 360) {
+    if (moved > 12 || now - doubleTapState.downTime > 340) {
         resetDoubleTapState();
+        return;
+    }
+
+    const selAfter = window.getSelection?.()?.toString?.().trim() || '';
+    if (selAfter.length > 0) {
+        resetDoubleTapState();
+        return;
+    }
+
+    if (singleMode && singleTapMode === 'single') {
+        resetDoubleTapState();
+        hideReadHint(true);
+        setSingleCollapsed(!singleCollapsed);
         return;
     }
 
@@ -2591,7 +3337,11 @@ function handleReadDoubleTapUp(event) {
             /* 忽略 */
         }
         hideReadHint(true);
-        setEdgeCollapsed(false);
+        if (singleMode) {
+            setSingleCollapsed(!singleCollapsed);
+        } else {
+            setEdgeCollapsed(false);
+        }
         return;
     }
 
@@ -2602,10 +3352,11 @@ function handleReadDoubleTapUp(event) {
 }
 
 function handleChatAreaTap(event) {
+    if (singleMode) return;
     if (!edgeMode || edgeCollapsed || document.body.classList.contains('st-shelf-open')) return;
     if (
         event.target.closest(
-            '#st-read-left, #st-read-right, #st-workspace, #st-detail, #st-timeline-modal, #st-read-hint, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
+            '#st-read-left, #st-read-right, #st-read-more, #st-workspace, #st-detail, #st-timeline-modal, #st-read-hint, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
         )
     ) {
         return;
@@ -2616,13 +3367,17 @@ function handleChatAreaTap(event) {
 }
 
 /**
- * 窄屏/手机端点击被收纳的社区悬浮按钮时：在插件自身 click 回调执行前同步收起两侧栏，
- * 既让开屏幕空间，又确保 #top-settings-holder 先退出布局流，防止插件弹窗误把竖排高度算作顶栏偏移。
+ * 窄屏/手机端点击被收纳的社区悬浮按钮时：在插件自身 click 回调执行前同步收起工具栏，
+ * 既让开屏幕空间，又确保 #top-settings-holder 先退出布局流，防止插件弹窗误把工具栏高度算作顶栏偏移。
  */
 function handleManagedFloatClick(event) {
-    if (!edgeMode || edgeCollapsed || document.body.classList.contains('st-shelf-open')) return;
+    if (document.body.classList.contains('st-shelf-open')) return;
     if (!event.target?.closest?.('[data-btu-float-managed="1"]')) return;
-    setEdgeCollapsed(true);
+    if (singleMode && !singleCollapsed) {
+        setSingleCollapsed(true);
+    } else if (edgeMode && !edgeCollapsed) {
+        setEdgeCollapsed(true);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -2652,6 +3407,7 @@ function interceptDrawerClick(event) {
     }
 
     closeThirdPartyNativeDrawers();
+    closeReadMorePopover();
     setMobileHubOpen(false);
     closeRailPopupMenu();
     event.preventDefault();
@@ -2659,14 +3415,14 @@ function interceptDrawerClick(event) {
     event.stopPropagation();
 
     const targetMod = drawer.id === 'WI-SP-button' ? 'worldinfo' : drawer.id;
-    if (edgeMode && !document.body.classList.contains('st-shelf-open')) {
+    if (!document.body.classList.contains('st-shelf-open') && !singleMode && edgeMode) {
         setEdgeCollapsed(true);
     }
     openWorkspace(targetMod);
 }
 
 /* ------------------------------------------------------------------ */
-/* 阅读页磁吸定位（紧贴 #sheld 左上与右下外沿）                          */
+/* 阅读页定位同步（整合单栏 / 分体双栏）                                 */
 /* ------------------------------------------------------------------ */
 
 export function syncReadingAnchors(arg) {
@@ -2683,13 +3439,16 @@ export function syncReadingAnchors(arg) {
         const rect = sheld.getBoundingClientRect();
         if (rect.width < 120) return;
 
+        const prefs = getPrefs();
         const vw = window.innerWidth;
         const vh = window.innerHeight;
         const gap = 12;
         const leftW = 46;
         const rightW = 46;
 
-        const compact = vw <= 768 || rect.left < leftW + gap + 6 || vw - rect.right < rightW + gap + 6;
+        const modeState = resolveReaderModeState(prefs, vw);
+        const nextSingle = modeState.isSingle;
+        const compact = !nextSingle && (vw <= 768 || rect.left < leftW + gap + 6 || vw - rect.right < rightW + gap + 6);
         const leftX = Math.max(8, Math.round(rect.left - leftW - gap));
         const rightX = Math.min(vw - rightW - 8, Math.round(rect.right + gap));
 
@@ -2697,42 +3456,64 @@ export function syncReadingAnchors(arg) {
         const formTop = formEl ? Math.round(formEl.getBoundingClientRect().top) : vh;
         const sheldL = Math.round(rect.left);
         const sheldR = Math.round(rect.right);
-        const sig = getReaderLayoutSignature(getPrefs(), { compact, isPcViewport: vw > 768 });
+        const sig = getReaderLayoutSignature(prefs, { compact, isPcViewport: vw > 768 });
 
+        const wasSingle = singleMode;
         const wasEdge = edgeMode;
+        singleMode = nextSingle;
+        singlePos = modeState.pos;
+        singleAutoHide = modeState.autoHide;
+        singleScrollUpReveal = modeState.scrollUpReveal;
+        singleIdleHideSec = modeState.idleHideSec;
         edgeMode = compact;
-        const needCollapseInit = edgeMode && (!wasEdge || justEnteredRead);
-        if (needCollapseInit) {
-            edgeCollapsed = true;
+
+        if (singleMode) {
+            if (!wasSingle || justEnteredRead) {
+                singleCollapsed = false;
+                lastSingleToggleTs = performance.now();
+                chatScrollDownAcc = 0;
+                chatScrollUpAcc = 0;
+            }
+            ensureChatScrollBound();
+        } else {
+            const needCollapseInit = edgeMode && (!wasEdge || wasSingle || justEnteredRead);
+            if (needCollapseInit) {
+                edgeCollapsed = true;
+            }
         }
+
         const enteredRead = justEnteredRead;
         justEnteredRead = false;
+
+        syncReadSetOrderAndFold(prefs);
 
         const geometryChanged =
             lastAnchorSnap.leftX !== leftX ||
             lastAnchorSnap.rightX !== rightX ||
             lastAnchorSnap.compact !== compact ||
+            lastAnchorSnap.single !== singleMode ||
             lastAnchorSnap.vw !== vw ||
             lastAnchorSnap.vh !== vh ||
             lastAnchorSnap.formTop !== formTop ||
             lastAnchorSnap.sheldL !== sheldL ||
             lastAnchorSnap.sheldR !== sheldR ||
             lastAnchorSnap.sig !== sig;
-        if (!force && !geometryChanged && !enteredRead && !needCollapseInit) return;
+        if (!force && !geometryChanged && !enteredRead && wasSingle === singleMode && wasEdge === edgeMode) return;
 
-        lastAnchorSnap = { leftX, rightX, compact, vw, vh, formTop, sheldL, sheldR, sig };
+        lastAnchorSnap = { leftX, rightX, compact, single: singleMode, vw, vh, formTop, sheldL, sheldR, sig };
         document.body.classList.toggle('st-read-compact', compact);
         readLeft.style.setProperty('--st-read-left-x', `${leftX}px`);
         readRight.style.setProperty('--st-read-right-x', `${rightX}px`);
 
         applyEdgeCollapseState();
-        if (!edgeMode || !edgeCollapsed) refreshFloatingWidgets();
+        if (singleMode ? !singleCollapsed : !edgeMode || !edgeCollapsed) refreshFloatingWidgets();
         maybeShowReadHint();
     });
 }
 
 function handleWindowResize() {
     syncReadingAnchors();
+    if (readMoreOpen) positionReadMorePopover();
     if (activeRailMenu) renderRailPopupMenu(activeRailMenu);
     if (window.innerWidth > 768 && rail?.classList.contains('is-mob-hub-open')) {
         setMobileHubOpen(false);
@@ -2789,6 +3570,8 @@ function scrollChatBottom() {
 
 export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     if (rail || document.getElementById('st-rail')) return;
+    onOpenShelfCb = onOpenShelf || null;
+    onCharDetailCb = onCharDetail || null;
 
     /* 1. 首页导航栏（桌面左栏保持核心图标 / 手机底栏整合顶栏为单按钮 + TT/社区扩展合并按钮） */
     const showTtTools = isTauriTavern();
@@ -2846,7 +3629,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     railPopupMenu.setAttribute('aria-hidden', 'true');
     document.body.appendChild(railPopupMenu);
 
-    /* 2. 阅读页左上紧贴工具条（窄屏/手机端统一主控耳标 + 同步收起按钮，完全保持不变） */
+    /* 2. 阅读页左栏（分体双栏） + 上下阅读栏隐藏态左上角单键「☰」（与展开态「‹」同位变换） */
     readLeft = document.createElement('nav');
     readLeft.id = 'st-read-left';
     readLeft.setAttribute('aria-label', '阅读导航');
@@ -2854,6 +3637,13 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         <button type="button" class="st-edge-tab st-edge-tab-left" data-act="expand-all" title="展开工具栏" aria-label="展开导航与设置栏">
             <i class="fa-solid fa-chevron-right"></i>
             <span class="st-edge-bar" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="st-read-micro-btn" data-act="micro-expand" title="展开阅读栏" aria-label="展开阅读栏">
+            <span class="st-micro-bars" aria-hidden="true">
+                <span></span>
+                <span></span>
+                <span></span>
+            </span>
         </button>
         <div class="st-rl-panel">
             <button type="button" class="st-rl-btn" data-act="go-shelf" title="返回角色卡书架">
@@ -2879,22 +3669,65 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         </div>`;
     document.body.appendChild(readLeft);
 
-    /* 3. 阅读页右下紧贴工具列（完全保持不变） */
+    /* 2.5 上下阅读栏右下角同列竖排「顶部 / 底部」小按钮（展开态与下滑时显示） */
+    readJumps = document.createElement('div');
+    readJumps.id = 'st-read-jumps';
+    readJumps.setAttribute('aria-label', '快速跳转');
+    readJumps.innerHTML = `
+        <button type="button" class="st-rbj-btn" data-act="scroll-top" title="回到本条顶部 / 上一条">
+            <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+            <span>顶部</span>
+        </button>
+        <button type="button" class="st-rbj-btn" data-act="scroll-bottom" title="滚动到底部">
+            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+            <span>底部</span>
+        </button>`;
+    document.body.appendChild(readJumps);
+
+    /* 3. 阅读页设置栏（分体双栏承担侧边设置栏，上下阅读栏承担顶部靠左对齐主栏） */
     readRight = document.createElement('nav');
     readRight.id = 'st-read-right';
     readRight.setAttribute('aria-label', '阅读设置与酒馆工具');
     readRight.innerHTML = `
         <div class="st-rr-panel">
-            <button type="button" class="st-rr-btn st-rr-fav-btn" data-act="favorites" title="收藏的设置" aria-label="收藏的设置">
-                <i class="fa-solid fa-star"></i>
-            </button>
-            <div class="st-rr-drawers"></div>
-            <div class="st-rr-sep" aria-hidden="true"></div>
-            <button type="button" class="st-rr-btn" data-act="settings" title="界面设置" aria-label="界面设置">
-                <i class="fa-solid fa-gear"></i>
-            </button>
+            <div class="st-rr-dock-row">
+                <div class="st-rr-top-nav" aria-label="退出与角色详情">
+                    <button type="button" class="st-rr-top-back" data-act="go-shelf" title="退出到角色卡书架" aria-label="退出">
+                        <i class="fa-solid fa-chevron-left"></i>
+                        <span class="st-rr-dock-lbl">退出</span>
+                    </button>
+                    <button type="button" class="st-rr-char-chip" data-act="char-detail" title="角色详情与存档" aria-label="角色详情">
+                        <img class="st-rr-char-avatar" alt="" hidden>
+                        <span class="st-rr-char-fallback" aria-hidden="true"><i class="fa-regular fa-id-card"></i></span>
+                        <span class="st-rr-dock-lbl">详情</span>
+                    </button>
+                </div>
+                <div class="st-rr-drawers">
+                    <button type="button" class="st-rr-btn st-rr-fav-btn" data-act="favorites" title="收藏的设置" aria-label="收藏的设置">
+                        <i class="fa-solid fa-star"></i>
+                        <span class="st-rr-dock-lbl">收藏</span>
+                    </button>
+                    <button type="button" class="st-rr-btn st-rr-settings-btn" data-act="settings" title="界面设置" aria-label="界面设置">
+                        <i class="fa-solid fa-gear"></i>
+                        <span class="st-rr-dock-lbl">设置</span>
+                    </button>
+                </div>
+                <div class="st-rr-tail">
+                    <button type="button" class="st-rr-btn st-rr-more-btn" data-act="toggle-more" title="更多设置与扩展" aria-label="更多设置" hidden>
+                        <i class="fa-solid fa-ellipsis"></i>
+                        <span class="st-rr-dock-lbl">更多</span>
+                    </button>
+                </div>
+            </div>
         </div>`;
     document.body.appendChild(readRight);
+
+    /* 3.5 阅读页「更多设置」折叠弹层 */
+    readMorePopover = document.createElement('div');
+    readMorePopover.id = 'st-read-more';
+    readMorePopover.setAttribute('role', 'menu');
+    readMorePopover.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(readMorePopover);
 
     /* 4. 首次进入阅读页清晰操作与布局自定义引导条 */
     readHint = document.createElement('div');
@@ -2917,8 +3750,16 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     railExtMenuBtn = rail.querySelector('[data-act="community-menu"]');
     railSettingsBtn = rail.querySelector('[data-act="settings"]');
     readRightDrawers = readRight.querySelector('.st-rr-drawers');
+    readCharAvatar = readRight.querySelector('.st-rr-char-avatar');
+    readCharFallback = readRight.querySelector('.st-rr-char-fallback');
     readFavBtn = readRight.querySelector('[data-act="favorites"]');
     readSettingsBtn = readRight.querySelector('[data-act="settings"]');
+    readMoreBtn = readRight.querySelector('[data-act="toggle-more"]');
+
+    readCharAvatar?.addEventListener('error', () => {
+        if (readCharAvatar) readCharAvatar.hidden = true;
+        if (readCharFallback) readCharFallback.hidden = false;
+    });
 
     /* 捕获阶段拦截酒馆原顶栏抽屉点击，转交统一现代工作台 */
     railDrawers.addEventListener('click', interceptDrawerClick, true);
@@ -2976,14 +3817,95 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
 
     readFavBtn?.addEventListener('click', () => {
         closeThirdPartyNativeDrawers();
-        if (edgeMode) setEdgeCollapsed(true);
+        closeReadMorePopover();
+        if (!singleMode && edgeMode) setEdgeCollapsed(true);
         openWorkspace(FAVORITES_MODULE_ID);
     });
 
     readSettingsBtn.addEventListener('click', () => {
         closeThirdPartyNativeDrawers();
-        if (edgeMode) setEdgeCollapsed(true);
+        closeReadMorePopover();
+        if (!singleMode && edgeMode) setEdgeCollapsed(true);
         openWorkspace('st-ui-settings');
+    });
+
+    readMoreBtn?.addEventListener('click', () => {
+        toggleReadMorePopover();
+    });
+
+    readRight.addEventListener('click', event => {
+        const btn = event.target.closest('.st-rr-top-nav [data-act]');
+        if (!btn) return;
+        const act = btn.dataset.act;
+        if (act === 'go-shelf') {
+            closeReadMorePopover();
+            closeThirdPartyNativeDrawers();
+            closeWorkspace();
+            onOpenShelfCb?.();
+        } else if (act === 'char-detail') {
+            closeReadMorePopover();
+            onCharDetailCb?.();
+        }
+    });
+
+    readMorePopover.addEventListener('click', event => {
+        const actBtn = event.target.closest('[data-rmore-act]');
+        if (actBtn) {
+            const act = actBtn.dataset.rmoreAct;
+            closeReadMorePopover();
+            if (act === 'close-more') {
+                return;
+            } else if (act === 'scroll-top') {
+                scrollToCurrentMessageTop();
+            } else if (act === 'scroll-bottom') {
+                scrollChatBottom();
+            } else if (act === 'open-layout-settings') {
+                closeThirdPartyNativeDrawers();
+                if (!singleMode && edgeMode) setEdgeCollapsed(true);
+                openWorkspace('st-ui-settings');
+                requestAnimationFrame(() => {
+                    requestAnimationFrame(() => {
+                        const card = document.querySelector('#st-workspace .st-set-reader-layout-card');
+                        card?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                    });
+                });
+            }
+            return;
+        }
+        const tile = event.target.closest('[data-rmore-idx]');
+        if (!tile) return;
+        const item = readMoreItems[Number(tile.dataset.rmoreIdx)];
+        closeReadMorePopover();
+        if (!item) return;
+        if (item.kind === 'core') {
+            closeThirdPartyNativeDrawers();
+            if (!singleMode && edgeMode) setEdgeCollapsed(true);
+            const targetMod =
+                item.id === 'favorites'
+                    ? FAVORITES_MODULE_ID
+                    : item.id === 'WI-SP-button'
+                      ? 'worldinfo'
+                      : item.id;
+            openWorkspace(targetMod);
+        } else if (item.kind === '3p' && isHtmlElement(item.drawer)) {
+            if (isWorkspaceOpen()) closeWorkspace();
+            const icon = item.drawer.querySelector(':scope > .drawer-toggle > .drawer-icon');
+            const toggle = item.drawer.querySelector(':scope > .drawer-toggle');
+            const hasNativePanel = Boolean(item.drawer.querySelector(':scope > .drawer-content'));
+            if (!hasNativePanel && !singleMode && edgeMode) {
+                setEdgeCollapsed(true);
+            }
+            (icon || toggle)?.click?.();
+        }
+    });
+
+    readJumps.addEventListener('click', event => {
+        const act = event.target.closest('[data-act]')?.dataset.act;
+        if (act === 'scroll-top') {
+            scrollToCurrentMessageTop();
+        } else if (act === 'scroll-bottom') {
+            scrollChatBottom();
+        }
     });
 
     readLeft.addEventListener('click', event => {
@@ -2993,13 +3915,30 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
             setEdgeCollapsed(false);
         } else if (act === 'collapse-all') {
             setEdgeCollapsed(true);
+        } else if (act === 'collapse-single') {
+            setSingleCollapsed(true);
+        } else if (act === 'micro-expand') {
+            hideReadHint(true);
+            setSingleCollapsed(false);
+        } else if (act === 'micro-back') {
+            hideReadHint(true);
+            if (getPrefs().readExitTwoStep !== false) {
+                setSingleCollapsed(false);
+            } else {
+                closeReadMorePopover();
+                closeThirdPartyNativeDrawers();
+                closeWorkspace();
+                onOpenShelfCb?.();
+            }
         } else if (act === 'go-shelf') {
+            closeReadMorePopover();
             closeThirdPartyNativeDrawers();
             closeWorkspace();
-            onOpenShelf?.();
+            onOpenShelfCb?.();
         } else if (act === 'char-detail') {
+            closeReadMorePopover();
             if (edgeMode) setEdgeCollapsed(true);
-            onCharDetail?.();
+            onCharDetailCb?.();
         } else if (act === 'scroll-top') {
             scrollToCurrentMessageTop();
         } else if (act === 'scroll-bottom') {
@@ -3029,8 +3968,25 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
     document.addEventListener('pointerdown', handleChatAreaTap, { passive: true });
     document.addEventListener('pointerdown', handleReadDoubleTapDown, { passive: true });
     document.addEventListener('pointerup', handleReadDoubleTapUp, { passive: true });
+    document.addEventListener('pointerdown', handleSinglePageActivity, { passive: true });
+    document.addEventListener('keydown', handleSinglePageActivity, { passive: true });
+    document.addEventListener('wheel', handleSinglePageActivity, { passive: true });
+    document.addEventListener('touchstart', handleSinglePageActivity, { passive: true });
     document.addEventListener('click', handleManagedFloatClick, true);
     document.addEventListener('pointerdown', handleDocumentOutsideClick, { passive: true });
+
+    const onBarEnter = () => {
+        singleBarHovering = true;
+        clearSingleIdleHideTimer();
+    };
+    const onBarLeave = () => {
+        singleBarHovering = false;
+        scheduleSingleIdleHide();
+    };
+    readRight.addEventListener('pointerenter', onBarEnter);
+    readRight.addEventListener('pointerleave', onBarLeave);
+    readJumps.addEventListener('pointerenter', onBarEnter);
+    readJumps.addEventListener('pointerleave', onBarLeave);
 
     mountFloatingManager({
         enabled: Boolean(getPrefs().manageFloatingWidgets),
@@ -3038,10 +3994,13 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         getReadRight: () => readRight,
         isEdgeMode: () => edgeMode,
     });
+    syncReadChromeThemeBinding(getPrefs());
     unsubPrefs = onPrefsChange(p => {
         setFloatingManagerEnabled(Boolean(p.manageFloatingWidgets));
         syncMobileHubLayoutPref(p);
         syncRailFavVisibility();
+        syncReadChromeThemeBinding(p);
+        syncReadSetOrderAndFold(p);
         scheduleSyncThemeChrome();
         if (!document.body.classList.contains('st-shelf-open')) {
             syncReadingAnchors(true);
@@ -3057,6 +4016,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
         if (typeof MutationObserver === 'function') {
             holderLabelObserver = new MutationObserver(() => {
                 syncDrawerShortLabels();
+                syncReadSetOrderAndFold();
                 scheduleSyncThemeChrome();
                 if (!document.body.classList.contains('st-shelf-open')) {
                     syncReadingAnchors(true);
@@ -3064,6 +4024,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
             });
             holderLabelObserver.observe(holder, { childList: true });
         }
+        syncReadSetOrderAndFold();
     } else {
         log('未找到 #top-settings-holder');
     }
@@ -3091,6 +4052,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail } = {}) {
 export function setChromeMode(mode) {
     setMobileHubOpen(false);
     closeRailPopupMenu();
+    closeReadMorePopover();
     closeThirdPartyNativeDrawers();
     const holder = document.getElementById('top-settings-holder');
     const target = mode === 'shelf' ? railDrawers : readRightDrawers;
@@ -3098,14 +4060,18 @@ export function setChromeMode(mode) {
         target.append(holder);
     }
     syncRailHighlight();
+    syncReadSetOrderAndFold();
     scheduleSyncThemeChrome();
     if (mode === 'read') {
         scheduleThemePalette();
+        ensureChatScrollBound();
+        syncReadCharacterChip();
         justEnteredRead = true;
         lastAnchorSnap = {
             leftX: null,
             rightX: null,
             compact: null,
+            single: null,
             vw: null,
             vh: null,
             formTop: null,
@@ -3117,12 +4083,20 @@ export function setChromeMode(mode) {
         refreshFloatingWidgets();
     } else {
         justEnteredRead = false;
+        clearSingleIdleHideTimer();
+        document.body.classList.remove('st-read-top-pinned', 'st-read-top-overlay');
         hideReadHint(false);
         syncCommunityMenuButtonVisibility();
     }
 }
 
 export function unmountChrome() {
+    chatScrollEl?.removeEventListener('scroll', handleChatScroll);
+    chatScrollEl?.removeEventListener('touchstart', handleChatTouchStart);
+    chatScrollEl?.removeEventListener('touchend', handleChatTouchEnd);
+    chatScrollEl = null;
+    closeReadMorePopover();
+    document.body.classList.remove('st-read-single-mode', 'st-read-single-collapsed', 'st-read-edge-mode', 'st-read-edge-collapsed');
     sheldResizeObserver?.disconnect();
     sheldResizeObserver = null;
     formResizeObserver?.disconnect();
@@ -3142,8 +4116,14 @@ export function unmountChrome() {
     document.removeEventListener('pointerdown', handleChatAreaTap);
     document.removeEventListener('pointerdown', handleReadDoubleTapDown);
     document.removeEventListener('pointerup', handleReadDoubleTapUp);
+    document.removeEventListener('pointerdown', handleSinglePageActivity);
+    document.removeEventListener('keydown', handleSinglePageActivity);
+    document.removeEventListener('wheel', handleSinglePageActivity);
+    document.removeEventListener('touchstart', handleSinglePageActivity);
     document.removeEventListener('click', handleManagedFloatClick, true);
     document.removeEventListener('pointerdown', handleDocumentOutsideClick);
+    clearSingleIdleHideTimer();
+    singleBarHovering = false;
     resetDoubleTapState();
     unsubPrefs?.();
     unsubPrefs = null;
@@ -3153,6 +4133,8 @@ export function unmountChrome() {
     if (rafId) cancelAnimationFrame(rafId);
     clearTimeout(idleFadeTimer);
     clearTimeout(hintAutoTimer);
+    clearTimeout(scrollJumpsTimer);
+    scrollJumpsShown = false;
     if (ttSettingsReparkTimer) {
         clearTimeout(ttSettingsReparkTimer);
         ttSettingsReparkTimer = 0;
@@ -3163,6 +4145,12 @@ export function unmountChrome() {
     const holder = document.getElementById('top-settings-holder');
     if (holder) {
         delete holder.dataset.btuSampling;
+        for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
+            if (isHtmlElement(drawer)) {
+                drawer.style.removeProperty('--btu-read-order');
+                drawer.classList.remove('st-btu-folded', 'st-btu-3p', 'is-visual-last');
+            }
+        }
         for (const icon of holder.querySelectorAll(':scope > .drawer > .drawer-toggle > .drawer-icon')) {
             if (isHtmlElement(icon)) clearIconAuditAttrs(icon);
         }
@@ -3181,6 +4169,8 @@ export function unmountChrome() {
     railPopupMenu?.remove();
     readLeft?.remove();
     readRight?.remove();
+    readJumps?.remove();
+    readMorePopover?.remove();
     readHint?.remove();
 
     rail = null;
@@ -3196,9 +4186,32 @@ export function unmountChrome() {
     railMenuItems = [];
     readLeft = null;
     readRight = null;
+    readJumps = null;
     readRightDrawers = null;
+    readCharAvatar = null;
+    readCharFallback = null;
     readFavBtn = null;
     readSettingsBtn = null;
+    readMoreBtn = null;
+    readMorePopover = null;
+    readMoreOpen = false;
+    readMoreItems = [];
     readHint = null;
-    document.body.classList.remove('st-read-compact', 'st-read-edge-mode', 'st-read-edge-collapsed', 'st-chrome-lock-visual');
+    onOpenShelfCb = null;
+    onCharDetailCb = null;
+    singleMode = false;
+    singleCollapsed = false;
+    edgeMode = false;
+    edgeCollapsed = false;
+    document.body.classList.remove(
+        'st-read-compact',
+        'st-read-single-mode',
+        'st-read-single-collapsed',
+        'st-read-top-pinned',
+        'st-read-top-overlay',
+        'st-read-theme-plugin',
+        'st-read-edge-mode',
+        'st-read-edge-collapsed',
+        'st-chrome-lock-visual',
+    );
 }

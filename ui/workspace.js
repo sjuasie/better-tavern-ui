@@ -83,7 +83,7 @@ const MODULE_SEARCH_ALIASES = {
     'extensions-settings-button': '扩展程序 插件 图像描述 Caption 总结 Summarize Agent Regex 正则 Quick Reply 快速回复 TTS',
     'persona-management-button': '用户设定 Persona 人设 头像 简介 绑定',
     rightNavHolder: '角色管理 角色卡 编辑 描述 开场白 群聊',
-    'st-ui-settings': '界面设置 皮肤 主题 极简 纸质 液态玻璃 文库纸 暮色纸 书架 卡片 宽度 手机端工具栏 下滑隐藏 按键收起 始终显示 平铺 分页 手机 阅读页 贴边按钮 耳标 布局 横向 纵向 双击 模糊 缓存 清除 清理 存储 恢复默认 重置',
+    'st-ui-settings': '界面设置 皮肤 主题 极简 纸质 液态玻璃 文库纸 暮色纸 书架 卡片 宽度 手机端工具栏 下滑隐藏 按键收起 始终显示 平铺 分页 收藏 目录 大纲 边栏 自动展开 手机 阅读页 顶栏 单栏 双栏 整合 折叠 排序 贴边按钮 耳标 布局 横向 纵向 双击 单击 防误触 模糊 缓存 清除 清理 存储 恢复默认 重置',
 };
 
 const ALL_CLEANUP_CLASSES = [
@@ -218,10 +218,13 @@ function setInlineDrawerOpenState(drawerEl, open) {
 }
 
 /* ------------------------------------------------------------------ */
-/* TauriTavern 兼容 & 全屏安全区检测                                    */
+/* TauriTavern 兼容 & 安卓沉浸全屏顶部避让检测                           */
 /* ------------------------------------------------------------------ */
 
 function isMobileFullscreen() {
+    // 仅认 TauriTavern 安卓原生桥报告的沉浸式全屏态：
+    // - 标准 SillyTavern 手机浏览器（含全屏）与 TT 非沉浸模式、iOS TT 均由浏览器/宿主托管状态栏，顶部无需占位
+    // - 桌面端 TT 无此原生桥，避免跨端同步的 mobile_immersive_fullscreen 在手机视图模拟时误触发空白带
     try {
         const bridge = window.TauriTavernAndroidSystemUiBridge;
         if (typeof bridge?.isImmersiveFullscreenEnabled === 'function') {
@@ -230,9 +233,6 @@ function isMobileFullscreen() {
     } catch {
         /* 忽略 */
     }
-    if (document.fullscreenElement || document.webkitFullscreenElement) return true;
-    if (window.matchMedia?.('(display-mode: fullscreen)')?.matches) return true;
-    if (isTauriTavern() && getCtx()?.powerUserSettings?.mobile_immersive_fullscreen) return true;
     return false;
 }
 
@@ -1682,6 +1682,21 @@ function setSubDrawerOpen(open) {
     state.root?.classList.toggle('is-sub-drawer-open', !!open);
 }
 
+function isMobileWorkspaceViewport() {
+    return window.innerWidth <= 768;
+}
+
+function shouldAutoOpenSubDrawer(moduleId, opts = {}) {
+    if (!isMobileWorkspaceViewport()) return false;
+    if (opts.target || opts.focusKey || opts.favKey || opts.openPicker) return false;
+    const prefs = getPrefs();
+    if (moduleId === FAVORITES_MODULE_ID) {
+        return prefs.mobWsFavAutoOpenSub !== false && getFavoritesCount() > 0 && !state.favPickerOpen;
+    }
+    if (moduleId === 'worldinfo') return false;
+    return Boolean(prefs.mobWsSettingsAutoOpenSub) && state.subItems.length > 1;
+}
+
 function closeContextMenu() {
     if (state.ctxMenuEl) {
         state.ctxMenuEl.remove();
@@ -1738,7 +1753,7 @@ function syncOrganizeControls() {
         els.orgHint.textContent = state.subQuery.trim()
             ? '清空筛选后可按住拖动排序'
             : isFavMod
-              ? '直接按住条目上下拖动排序'
+              ? '按住条目拖动排序，点击减号移出收藏'
               : '按住条目拖动排序（子项在组内排序）';
     }
 }
@@ -1844,6 +1859,13 @@ function renderFavoritesSidebar() {
                   .map(fav => {
                       const modTitle = getModuleInfo(fav.moduleId).title;
                       const isActive = !state.favPickerOpen && fav.key === state.activeFavKey;
+                      const removeActHtml = state.organizing
+                          ? `<div class="st-ws-sub-acts">
+                                 <button type="button" class="st-ws-row-act st-ws-act-unfav" data-act="remove-fav" data-fav-key="${esc(fav.key)}" title="移出收藏" aria-label="移出收藏">
+                                     <i class="fa-solid fa-minus"></i>
+                                 </button>
+                             </div>`
+                          : '';
                       return `
                       <div class="st-ws-sub-row is-fav-row is-favorited${isActive ? ' is-active' : ''}${canDrag ? ' is-draggable' : ''}"
                            data-fav-key="${esc(fav.key)}"
@@ -1853,11 +1875,7 @@ function renderFavoritesSidebar() {
                               <span class="st-ws-sub-label">${esc(fav.label)}</span>
                               <span class="st-ws-sub-mod-tag">${esc(modTitle)}</span>
                           </button>
-                          <div class="st-ws-sub-acts">
-                              <button type="button" class="st-ws-row-act st-ws-act-unfav" data-act="remove-fav" data-fav-key="${esc(fav.key)}" title="移出收藏" aria-label="移出收藏">
-                                  <i class="fa-solid fa-minus"></i>
-                              </button>
-                          </div>
+                          ${removeActHtml}
                       </div>`;
                   })
                   .join('');
@@ -3512,7 +3530,7 @@ export function openWorkspace(moduleId, opts = {}) {
         syncMobileFullscreenState();
         state.root.classList.add('is-open');
         state.root.setAttribute('aria-hidden', 'false');
-        openLegacyWorldInfo();
+        openLegacyWorldInfo(opts);
         if (opts.focusKey) {
             const match = state.subItems.find(x => x.key === opts.focusKey);
             if (match) navigateToSubAnchor(match.id);
@@ -3540,6 +3558,7 @@ export function openWorkspace(moduleId, opts = {}) {
 
     if (moduleId === FAVORITES_MODULE_ID) {
         openFavoritesWorkspace(opts);
+        setSubDrawerOpen(shouldAutoOpenSubDrawer(FAVORITES_MODULE_ID, opts));
     } else if (moduleId === 'worldinfo') {
         state.els.subCol.hidden = true;
         if (state.els.subToggle) state.els.subToggle.hidden = true;
@@ -3576,10 +3595,12 @@ export function openWorkspace(moduleId, opts = {}) {
         });
         refreshSettingsAnchors();
         state.els.stage.scrollTop = 0;
+        setSubDrawerOpen(shouldAutoOpenSubDrawer('st-ui-settings', opts));
     } else {
         setSubDrawerOpen(false);
         state.els.head.hidden = false;
         hostNativeDrawer(moduleId, info.mode);
+        setSubDrawerOpen(shouldAutoOpenSubDrawer(moduleId, opts));
     }
 
     renderModalRail();
@@ -3595,13 +3616,14 @@ export function openWorkspace(moduleId, opts = {}) {
     state.onStateChange?.(state.activeModule);
 }
 
-function openLegacyWorldInfo() {
+function openLegacyWorldInfo(opts = {}) {
     releaseHostedPanel();
     state.activeModule = 'WI-SP-button';
     state.els.head.hidden = false;
     state.els.modTitle.textContent = '世界书 · 全局设置';
     state.els.subTitle.textContent = '世界书 · 全局设置';
     hostNativeDrawer('WI-SP-button', 'generic');
+    setSubDrawerOpen(shouldAutoOpenSubDrawer('WI-SP-button', opts));
     void syncNativeWorldInfoSelectUI();
     renderModalRail();
     state.onStateChange?.('worldinfo');
@@ -3686,6 +3708,7 @@ export function closeWorkspace() {
     if (!state.mounted || !state.activeModule) return;
     closeContextMenu();
     state.organizing = false;
+    setSubDrawerOpen(false);
     closeSettingsConfirmModal();
     setMobMoreMenuOpen(false);
     releaseHostedPanel();
@@ -3781,8 +3804,6 @@ export function mountWorkspace({
     syncMobileFullscreenState();
     window.addEventListener('tt-window-changed', syncMobileFullscreenState);
     window.addEventListener('resize', syncMobileFullscreenState, { passive: true });
-    document.addEventListener('fullscreenchange', syncMobileFullscreenState);
-    document.addEventListener('webkitfullscreenchange', syncMobileFullscreenState);
     state.onStateChange = onStateChange ?? null;
     state.onMountWorldInfo = onMountWorldInfo ?? null;
     state.onUnmountWorldInfo = onUnmountWorldInfo ?? null;
@@ -3938,6 +3959,7 @@ export function mountWorkspace({
         } else {
             state.favPickerQuery = '';
             renderFavoritesPickerStage();
+            if (isMobileWorkspaceViewport()) setSubDrawerOpen(false);
         }
     });
     state.els.orgBtn?.addEventListener('click', () => {
@@ -4213,8 +4235,6 @@ export function unmountWorkspace() {
     closeContextMenu();
     window.removeEventListener('tt-window-changed', syncMobileFullscreenState);
     window.removeEventListener('resize', syncMobileFullscreenState);
-    document.removeEventListener('fullscreenchange', syncMobileFullscreenState);
-    document.removeEventListener('webkitfullscreenchange', syncMobileFullscreenState);
     if (state.outsidePointerHandler) {
         document.removeEventListener('pointerdown', state.outsidePointerHandler);
         state.outsidePointerHandler = null;

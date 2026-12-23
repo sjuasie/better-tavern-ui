@@ -1,6 +1,6 @@
 # BetterTavern UI
 
-[![Version](https://img.shields.io/badge/Version-v0.6.1-4f8cff?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v0.6.2-4f8cff?style=flat-square)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-34c38f?style=flat-square)](LICENSE)
 
 > 面向 SillyTavern 与 TauriTavern 的现代书架与沉浸式阅读界面插件

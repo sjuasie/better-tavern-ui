@@ -26,6 +26,8 @@ const OWN_IDS = new Set([
     'st-timeline-modal',
     'st-read-left',
     'st-read-right',
+    'st-read-jumps',
+    'st-read-more',
     'st-read-hint',
     'st-import-modal',
     'st-drop-veil',

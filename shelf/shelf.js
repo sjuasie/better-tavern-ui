@@ -1854,8 +1854,9 @@ function listRowHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false, h
                     ${tagChips}
                     ${
                         world
-                            ? `<button type="button" class="st-row-world" data-act="open-world" data-world="${esc(world)}" title="打开世界书">
-                                   <i class="fa-solid fa-book-atlas"></i> ${esc(world)}
+                            ? `<button type="button" class="st-row-world" data-act="open-world" data-world="${esc(world)}" title="打开绑定世界书：${esc(world)}">
+                                   <i class="fa-solid fa-book-atlas"></i>
+                                   <span>${esc(world)}</span>
                                </button>`
                             : ''
                     }

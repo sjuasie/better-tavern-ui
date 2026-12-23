@@ -933,7 +933,7 @@ body.st-modern #st-read-left {
     bottom: var(--st-rl-bottom, auto);
     left: var(--st-rl-left, var(--st-read-left-x, 12px));
     right: var(--st-rl-right, auto);
-    z-index: 3006;
+    z-index: 120;
     display: flex;
     align-items: flex-start;
     color: var(--rd-fg);
@@ -944,8 +944,36 @@ body.st-modern #st-read-left {
 
 body.st-modern.st-shelf-open #st-read-left,
 body.st-modern.st-shelf-open #st-read-right,
+body.st-modern.st-shelf-open #st-read-jumps,
+body.st-modern.st-shelf-open #st-read-more,
 body.st-modern.st-shelf-open #st-read-hint {
     display: none !important;
+}
+
+/* 阅读页工具栏配色同步插件主题（body.st-read-theme-plugin，可在设置中切换为跟随酒馆主题） */
+body.st-modern.st-read-theme-plugin #st-read-left,
+body.st-modern.st-read-theme-plugin #st-read-right,
+body.st-modern.st-read-theme-plugin #st-read-jumps,
+body.st-modern.st-read-theme-plugin #st-read-more {
+    --rd-surface: var(--sh-bg-rail, var(--sh-bg-card));
+    --rd-border: var(--sh-line-strong);
+    --rd-fg: var(--sh-fg);
+    --rd-fg-muted: var(--sh-fg2);
+    --rd-hover: var(--sh-hover);
+    --rd-accent: var(--sh-accent-fg);
+    --rd-accent-bg: var(--sh-sel-bg);
+    --rd-accent-border: var(--sh-accent);
+    --rd-shadow: var(--sh-shadow-md);
+}
+
+body.st-modern.st-read-theme-plugin[data-sh-skin='glass']:not([data-glass-frost='off']) #st-read-right .st-rr-panel::before {
+    backdrop-filter: blur(var(--gl-blur, 12px));
+    -webkit-backdrop-filter: blur(var(--gl-blur, 12px));
+}
+
+body.st-modern.st-read-theme-plugin[data-sh-skin='glass']:not([data-glass-frost='off']) #st-read-jumps .st-rbj-btn {
+    backdrop-filter: blur(var(--gl-blur, 10px));
+    -webkit-backdrop-filter: blur(var(--gl-blur, 10px));
 }
 
 body.st-modern #st-read-left .st-rl-panel {
@@ -1065,10 +1093,15 @@ body.st-modern:not(.st-read-edge-mode) #st-read-left:not([data-dir='horizontal']
     border-bottom: 0;
 }
 
-/* 桌面宽屏不显示折叠按钮与贴边耳标 */
+/* 桌面宽屏分体双栏不显示折叠按钮、贴边耳标与上下阅读栏单键微入口 */
 body.st-modern #st-read-left .st-rl-collapse,
 body.st-modern #st-read-right .st-rr-collapse,
-body.st-modern .st-edge-tab {
+body.st-modern .st-edge-tab,
+body.st-modern #st-read-left .st-read-micro-btn {
+    display: none;
+}
+
+body.st-modern #st-read-jumps {
     display: none;
 }
 
@@ -1079,13 +1112,37 @@ body.st-modern #st-read-right {
     left: var(--st-rr-left, var(--st-read-right-x, calc(100vw - 58px)));
     right: var(--st-rr-right, auto);
     max-width: var(--st-rr-max-w, calc(100vw - 24px));
-    z-index: 3006;
+    z-index: 120;
     display: flex;
     align-items: flex-end;
     color: var(--rd-fg);
     font-family: var(--st-font);
     text-shadow: none;
     user-select: none;
+}
+
+body.st-modern #st-read-right.is-more-open {
+    z-index: 3020 !important;
+}
+
+body.st-modern #st-read-right .st-rr-top-nav,
+body.st-modern #st-read-right .st-rr-dock-lbl {
+    display: none;
+}
+
+body.st-modern #st-read-right .st-rr-dock-row {
+    display: contents;
+}
+
+body.st-modern #st-read-right .st-rr-tail {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+}
+
+body.st-modern #st-read-right .st-rr-more-btn[hidden] {
+    display: none !important;
 }
 
 body.st-modern #st-read-right .st-rr-panel {
@@ -1146,40 +1203,10 @@ body.st-modern #st-read-right .st-rr-sep {
     display: none;
 }
 
-/* 阅读页右侧 #top-settings-holder 同样采用「几何硬锁 + 图标涂装放行 + 自愈兜底」分层隔离 */
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder {
-    position: static !important;
-    inset: auto !important;
-    top: auto !important;
-    right: auto !important;
-    bottom: auto !important;
-    left: auto !important;
-    z-index: auto !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    max-width: 100% !important;
-    height: auto !important;
-    min-height: 0 !important;
-    max-height: none !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    display: flex !important;
-    flex-direction: column !important;
-    flex-wrap: nowrap !important;
-    align-items: stretch !important;
-    justify-content: flex-start !important;
-    gap: 0 !important;
-    overflow: visible !important;
-    opacity: 1 !important;
-    visibility: visible !important;
-    pointer-events: auto !important;
-    transform: none !important;
-    translate: none !important;
-    filter: none !important;
-    box-sizing: border-box !important;
-}
-
+/* 阅读页右侧 #top-settings-holder 采用 display: contents 让收藏/设置按钮与 9 个原生模块同层按 --btu-read-order 自由排序，
+ * 绝不改变原生 DOM 父子结构与节点顺序；采样期（data-btu-sampling）恢复 display: flex 保证主题底色采集准确 */
 body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder:not([data-btu-sampling]) {
+    display: contents !important;
     background: transparent !important;
     background-color: transparent !important;
     background-image: none !important;
@@ -1195,6 +1222,14 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
     -webkit-mask-image: none !important;
 }
 
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder[data-btu-sampling] {
+    position: static !important;
+    inset: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+}
+
 body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder:not([data-btu-sampling])::before,
 body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder:not([data-btu-sampling])::after {
     content: none !important;
@@ -1202,6 +1237,7 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
 }
 
 body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer {
+    order: var(--btu-read-order, 100);
     position: static !important;
     inset: auto !important;
     width: 100% !important;
@@ -1227,6 +1263,31 @@ body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-set
     translate: none !important;
     filter: none !important;
     box-sizing: border-box !important;
+}
+
+/* 折叠至「更多」弹层的内置项直接隐藏；第三方插件保持 DOM 挂载与 0×0 占位，确保其固定定位原生抽屉依然可正常弹出 */
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer.st-btu-folded:not(.st-btu-3p),
+body.st-modern #st-read-right .st-rr-fav-btn.st-btu-folded,
+body.st-modern #st-read-right .st-rr-settings-btn.st-btu-folded {
+    display: none !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer.st-btu-folded.st-btu-3p {
+    width: 0 !important;
+    min-width: 0 !important;
+    max-width: 0 !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    max-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    overflow: visible !important;
+    pointer-events: none !important;
+}
+
+body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer.st-btu-folded.st-btu-3p > .drawer-toggle {
+    display: none !important;
 }
 
 body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-content.closedDrawer {
@@ -1323,15 +1384,25 @@ body.st-modern #st-read-right .st-rr-btn {
     transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease !important;
 }
 
-body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer:first-child > .drawer-toggle > .drawer-icon {
-    border-radius: calc(var(--st-r-md) - 1px) calc(var(--st-r-md) - 1px) 0 0 !important;
-}
-
 body.st-modern #st-read-right .st-rr-btn {
     flex: 0 0 auto;
-    border-radius: 0 0 calc(var(--st-r-md) - 1px) calc(var(--st-r-md) - 1px) !important;
+    border-radius: 0 !important;
     color: var(--st-theme-rr-fg, var(--rd-fg-muted)) !important;
     font-size: var(--st-ico-md, 14px) !important;
+}
+
+body.st-modern #st-read-right .st-rr-fav-btn,
+body.st-modern #st-read-right .st-rr-settings-btn {
+    order: var(--btu-read-order, 100);
+    border-bottom: 1px solid var(--st-theme-rr-line, var(--rd-border)) !important;
+}
+
+body.st-modern #st-read-right:not([data-dir='horizontal']) .st-rr-drawers .is-visual-last {
+    border-bottom: 0 !important;
+}
+
+body.st-modern #st-read-right:not([data-dir='horizontal']) .st-rr-tail .st-rr-btn {
+    border-top: 1px solid var(--st-theme-rr-line, var(--rd-border)) !important;
 }
 
 body.st-modern #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon::before,
@@ -1384,15 +1455,6 @@ body.st-modern #st-read-right .st-rr-fav-btn[hidden] {
     display: none !important;
 }
 
-body.st-modern #st-read-right:not([data-dir='horizontal']) .st-rr-fav-btn {
-    border-radius: calc(var(--st-r-md) - 1px) calc(var(--st-r-md) - 1px) 0 0 !important;
-    border-bottom: 1px solid var(--st-theme-rr-line, var(--rd-border)) !important;
-}
-
-body.st-modern #st-read-right:not([data-dir='horizontal']) .st-rr-fav-btn:not([hidden]) + .st-rr-drawers #top-settings-holder > .drawer:first-child > .drawer-toggle > .drawer-icon {
-    border-radius: 0 !important;
-}
-
 /* 桌面端与手机/窄屏共用的阅读页设置栏横向排布（#st-read-right[data-dir='horizontal']） */
 body.st-modern #st-read-right[data-dir='horizontal'] {
     align-items: center;
@@ -1434,7 +1496,7 @@ body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-drawers {
     -webkit-overflow-scrolling: touch;
 }
 
-body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder {
+body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder[data-btu-sampling] {
     width: max-content !important;
     max-width: none !important;
     height: 100% !important;
@@ -1448,6 +1510,21 @@ body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right
     flex-flow: row nowrap !important;
     border-bottom: 0 !important;
     border-right: 1px solid var(--st-theme-rr-line, var(--rd-border)) !important;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer.st-btu-folded.st-btu-3p {
+    width: 0 !important;
+    min-width: 0 !important;
+    max-width: 0 !important;
+    border-right: 0 !important;
+}
+
+body.st-modern #st-read-right:not([data-dir='horizontal'])#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer.is-visual-last {
+    border-bottom: 0 !important;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer.is-visual-last {
+    border-right: 0 !important;
 }
 
 body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle {
@@ -1469,23 +1546,29 @@ body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-btn {
     border-radius: 0 !important;
 }
 
-body.st-modern #st-read-right[data-dir='horizontal']#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer:first-child > .drawer-toggle > .drawer-icon {
-    border-radius: calc(var(--st-r-md) - 1px) 0 0 calc(var(--st-r-md) - 1px) !important;
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-tail {
+    flex-direction: row;
+    align-items: stretch;
 }
 
-body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-btn {
-    border-radius: 0 calc(var(--st-r-md) - 1px) calc(var(--st-r-md) - 1px) 0 !important;
-    font-size: var(--st-ico-md, 14px) !important;
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-tail .st-rr-btn {
+    border-top: 0 !important;
+    border-left: 1px solid var(--st-theme-rr-line, var(--rd-border)) !important;
 }
 
-body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-fav-btn {
-    border-radius: calc(var(--st-r-md) - 1px) 0 0 calc(var(--st-r-md) - 1px) !important;
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-fav-btn,
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-settings-btn {
     border-bottom: 0 !important;
     border-right: 1px solid var(--st-theme-rr-line, var(--rd-border)) !important;
 }
 
-body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-fav-btn:not([hidden]) + .st-rr-drawers #top-settings-holder > .drawer:first-child > .drawer-toggle > .drawer-icon {
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-drawers .is-visual-last {
+    border-right: 0 !important;
+}
+
+body.st-modern #st-read-right[data-dir='horizontal'] .st-rr-btn {
     border-radius: 0 !important;
+    font-size: var(--st-ico-md, 14px) !important;
 }
 
 /* ------------------------------------------------------------------
@@ -1628,16 +1711,20 @@ body.st-modern[data-sh-skin] #st-rail#st-rail#st-rail#st-rail #top-settings-hold
 
 body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-panel,
 body.st-modern[data-rd-skin] #st-read-left .st-rl-panel,
+body.st-modern.st-read-theme-plugin[data-sh-skin] #st-read-left .st-rl-panel,
 body.st-modern.st-chrome-lock-visual #st-read-right .st-rr-panel,
-body.st-modern[data-rd-skin] #st-read-right .st-rr-panel {
+body.st-modern[data-rd-skin] #st-read-right .st-rr-panel,
+body.st-modern.st-read-theme-plugin[data-sh-skin] #st-read-right .st-rr-panel {
     border-color: var(--rd-border);
     box-shadow: var(--rd-shadow);
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-panel::before,
 body.st-modern[data-rd-skin] #st-read-left .st-rl-panel::before,
+body.st-modern.st-read-theme-plugin[data-sh-skin] #st-read-left .st-rl-panel::before,
 body.st-modern.st-chrome-lock-visual #st-read-right .st-rr-panel::before,
-body.st-modern[data-rd-skin] #st-read-right .st-rr-panel::before {
+body.st-modern[data-rd-skin] #st-read-right .st-rr-panel::before,
+body.st-modern.st-read-theme-plugin[data-sh-skin] #st-read-right .st-rr-panel::before {
     background-color: var(--rd-surface);
     background-image: none;
     backdrop-filter: none;
@@ -1645,19 +1732,22 @@ body.st-modern[data-rd-skin] #st-read-right .st-rr-panel::before {
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-btn,
-body.st-modern[data-rd-skin] #st-read-left .st-rl-btn {
+body.st-modern[data-rd-skin] #st-read-left .st-rl-btn,
+body.st-modern.st-read-theme-plugin[data-sh-skin] #st-read-left .st-rl-btn {
     color: var(--rd-fg-muted);
     border-color: var(--rd-border);
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-left .st-rl-btn:hover,
-body.st-modern[data-rd-skin] #st-read-left .st-rl-btn:hover {
+body.st-modern[data-rd-skin] #st-read-left .st-rl-btn:hover,
+body.st-modern.st-read-theme-plugin[data-sh-skin] #st-read-left .st-rl-btn:hover {
     background: var(--rd-hover);
     color: var(--rd-fg);
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon,
-body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
+body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon,
+body.st-modern.st-read-theme-plugin[data-sh-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
     color: var(--rd-fg-muted) !important;
     font-size: var(--st-ico-md, 14px) !important;
     background-color: transparent !important;
@@ -1667,13 +1757,15 @@ body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover,
-body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover {
+body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover,
+body.st-modern.st-read-theme-plugin[data-sh-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover {
     background-color: var(--rd-hover) !important;
     color: var(--rd-fg) !important;
 }
 
 body.st-modern.st-chrome-lock-visual #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon,
-body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
+body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon,
+body.st-modern.st-read-theme-plugin[data-sh-skin] #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
     background-color: var(--rd-accent-bg) !important;
     color: var(--rd-accent) !important;
 }
@@ -1685,13 +1777,27 @@ body.st-modern[data-rd-skin] #st-read-right#st-read-right#st-read-right#st-read-
  *   - 兼容红线：严禁给 #st-read-right / .st-rr-panel / .st-rr-drawers / #top-settings-holder 加 transform/contain/filter
  * ================================================================== */
 
-body.st-modern.st-read-edge-mode {
-    --st-read-safe-top: env(safe-area-inset-top, 0px);
+body.st-modern.st-read-edge-mode,
+body.st-modern.st-read-single-mode {
+    --st-read-safe-top: 0px;
     --st-read-safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-body.st-modern.st-mob-fullscreen.st-read-edge-mode {
-    --st-read-safe-top: max(env(safe-area-inset-top, 0px), 36px);
+@media (max-width: 768px) {
+    body.st-modern.st-mob-fullscreen.st-read-edge-mode,
+    body.st-modern.st-mob-fullscreen.st-read-single-mode {
+        --st-read-safe-top: 36px;
+    }
+}
+
+/* 顶部常驻阅读栏时复用酒馆原生 --topBarBlockSize 让正文自然下移，绝不遮挡首楼头像 */
+body.st-modern.st-read-single-mode.st-read-top-pinned:not(.st-shelf-open) {
+    --topBarBlockSize: calc(52px + var(--st-read-safe-top, 0px));
+}
+
+/* 顶部自动隐藏模式：正文顶留出首屏安全缓冲，下滑隐藏时平滑铺满全屏零跳动 */
+body.st-modern.st-read-single-mode.st-read-top-overlay:not(.st-shelf-open) #chat {
+    padding-top: calc(var(--st-read-safe-top, 0px) + 54px);
 }
 
 body.st-modern.st-read-edge-mode #st-read-left {
@@ -1701,7 +1807,7 @@ body.st-modern.st-read-edge-mode #st-read-left {
     bottom: var(--st-rl-bottom, auto);
     scroll-margin-top: var(--st-read-safe-top);
     scroll-margin-bottom: var(--st-read-safe-bottom);
-    z-index: 3008;
+    z-index: 120;
 }
 
 body.st-modern.st-read-edge-mode #st-read-right {
@@ -1710,7 +1816,7 @@ body.st-modern.st-read-edge-mode #st-read-right {
     top: var(--st-rr-top, auto) !important;
     bottom: var(--st-rr-bottom, 72px) !important;
     max-width: var(--st-rr-max-w, calc(100vw - 16px));
-    z-index: 3008;
+    z-index: 120;
     transition: opacity 180ms ease;
 }
 
@@ -1902,13 +2008,709 @@ body.st-modern.st-read-edge-mode #st-read-left.is-guided .st-edge-tab-left {
     animation: stEdgePulse 1.5s ease-in-out 3;
 }
 
+/* ==================================================================
+ * 二-C、上下阅读栏模式（body.st-read-single-mode，双端阅读器布局）
+ *   - 顶部栏（#st-read-right .st-rr-panel）：全宽贴顶靠左对齐，
+ *       依次为「‹ 返回」「圆形头像·详情」「收藏」「预设」「API」…「更多」
+ *   - 隐藏态左上角（#st-read-left .st-read-micro-btn）：仅一颗「☰」与「‹」严格同位，
+ *       展开/隐藏时图标原地旋转平滑过渡
+ *   - 右下角小按钮（#st-read-jumps）：同列竖排「顶部」「底部」，展开态与下滑阅读时显示
+ * ================================================================== */
+
+@keyframes stReadTopFadeIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes stReadIconMorphIn {
+    from {
+        opacity: 0.35;
+        transform: rotate(-75deg) scale(0.76);
+    }
+    to {
+        opacity: 1;
+        transform: rotate(0deg) scale(1);
+    }
+}
+
+@keyframes stReadMicroMorphIn {
+    from {
+        opacity: 0.2;
+        transform: rotate(75deg) scale(0.76);
+    }
+    to {
+        opacity: 1;
+        transform: rotate(0deg) scale(1);
+    }
+}
+
+body.st-modern.st-read-single-mode #st-read-left {
+    left: var(--st-rl-left, 6px);
+    right: auto;
+    top: var(--st-rl-top, 9px);
+    bottom: auto;
+    scroll-margin-top: var(--st-read-safe-top);
+    scroll-margin-bottom: var(--st-read-safe-bottom);
+    z-index: 120;
+}
+
+body.st-modern.st-read-single-mode #st-read-left .st-rl-panel,
+body.st-modern.st-read-single-mode #st-read-left .st-edge-tab {
+    display: none !important;
+}
+
+body.st-modern.st-read-single-mode #st-read-left:not(.is-collapsed) {
+    display: none;
+}
+
+/* ---------- 隐藏态左上角极简无框「☰」（细线三横，与展开态「‹」图标严格同心） ---------- */
+body.st-modern.st-read-single-mode #st-read-left.is-collapsed .st-read-micro-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--st-theme-rr-fg-strong, var(--rd-fg));
+    box-shadow: none;
+    opacity: 0.72;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: opacity 360ms ease, background-color 140ms ease, color 140ms ease;
+    box-sizing: border-box;
+}
+
+body.st-modern.st-read-single-mode #st-read-left.is-collapsed .st-micro-bars {
+    width: 15px;
+    height: 11px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: stretch;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.22));
+    animation: stReadMicroMorphIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+body.st-modern.st-read-single-mode #st-read-left.is-collapsed .st-micro-bars span {
+    display: block;
+    height: 1.8px;
+    border-radius: 999px;
+    background: currentColor;
+}
+
+body.st-modern.st-read-single-mode #st-read-left.is-collapsed.is-idle .st-read-micro-btn {
+    opacity: 0.36;
+}
+
+body.st-modern.st-read-single-mode #st-read-left.is-collapsed .st-read-micro-btn:hover,
+body.st-modern.st-read-single-mode #st-read-left.is-collapsed .st-read-micro-btn:active {
+    opacity: 0.96;
+    background: var(--st-theme-rr-hover, var(--rd-hover));
+    color: var(--st-theme-rr-active-fg, var(--rd-accent));
+}
+
+/* ---------- 右下角同列竖排小按钮（顶部 / 底部，展开态与下滑阅读时显示） ---------- */
+body.st-modern.st-read-single-mode #st-read-jumps {
+    position: fixed;
+    left: var(--st-rj-left, auto);
+    right: var(--st-rj-right, 10px);
+    bottom: var(--st-rj-bottom, 66px);
+    z-index: 120;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(6px);
+    transition: opacity 200ms ease, transform 200ms ease, visibility 200ms ease;
+}
+
+body.st-modern.st-read-single-mode #st-read-jumps[data-side='outer'] {
+    align-items: flex-start;
+}
+
+body.st-modern.st-read-single-mode #st-read-jumps.is-show {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0);
+}
+
+body.st-modern.st-read-single-mode #st-read-jumps .st-rbj-btn {
+    height: 28px;
+    padding: 0 11px;
+    border: 1px solid var(--st-theme-rr-border, var(--rd-border));
+    border-radius: 999px;
+    background: var(--st-theme-rr-bg, var(--rd-surface));
+    color: var(--st-theme-rr-fg-strong, var(--rd-fg));
+    font-family: var(--st-font);
+    font-size: 11.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+body.st-modern.st-read-single-mode #st-read-jumps .st-rbj-btn i {
+    font-size: 10px;
+    opacity: 0.82;
+}
+
+body.st-modern.st-read-single-mode #st-read-jumps .st-rbj-btn:hover,
+body.st-modern.st-read-single-mode #st-read-jumps .st-rbj-btn:active {
+    border-color: var(--rd-accent-border);
+    background: var(--st-theme-rr-active-bg, var(--rd-accent-bg));
+    color: var(--st-theme-rr-active-fg, var(--rd-accent));
+}
+
+/* ---------- 顶部主栏（PC 与聊天区等宽对齐，手机全宽贴顶；靠左对齐：‹退出 + 头像·详情 + 收藏 + 设置项 + 更多） ---------- */
+body.st-modern.st-read-single-mode #st-read-right {
+    left: var(--st-rr-left, 0px) !important;
+    right: var(--st-rr-right, 0px) !important;
+    top: 0 !important;
+    bottom: auto !important;
+    width: var(--st-rr-width, 100%);
+    max-width: var(--st-rr-max-w, 100vw);
+    align-items: flex-start;
+    z-index: 120;
+}
+
+body.st-modern.st-read-single-mode #st-read-right[data-aligned='sheld'] .st-rr-panel {
+    border-left: 1px solid var(--st-theme-rr-line, var(--rd-border));
+    border-right: 1px solid var(--st-theme-rr-line, var(--rd-border));
+    border-radius: 0 0 10px 10px;
+}
+
+body.st-modern.st-read-single-mode #st-read-right.is-collapsed {
+    opacity: 0;
+    pointer-events: none;
+}
+
+body.st-modern.st-read-single-mode #st-read-right.is-collapsed:not(:has(.drawer-content.openDrawer)) .st-rr-panel {
+    display: none;
+}
+
+body.st-modern.st-read-single-mode #st-read-right.is-collapsed:has(.drawer-content.openDrawer) {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-panel {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    max-height: none;
+    padding: var(--st-read-safe-top, 0px) 0 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    border-radius: 0;
+    border: 0;
+    border-bottom: 1px solid var(--st-theme-rr-line, var(--rd-border));
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+    box-sizing: border-box;
+    animation: stReadTopFadeIn 170ms ease-out both;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-panel::before {
+    background-image: var(--st-theme-rr-horiz-bg-image, var(--st-theme-rr-bg-image, none));
+    background-size: var(--st-theme-rr-horiz-bg-size, var(--st-theme-rr-bg-size, cover));
+    background-position: var(--st-theme-rr-horiz-bg-pos, var(--st-theme-rr-bg-pos, center));
+    background-repeat: var(--st-theme-rr-horiz-bg-repeat, var(--st-theme-rr-bg-repeat, no-repeat));
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-dock-row {
+    width: 100%;
+    max-width: 100%;
+    padding: 3px 8px 3px 6px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 2px;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+/* 左侧靠左：返回键「‹」（与隐藏态「☰」同位） + 圆形头像·详情 */
+body.st-modern.st-read-single-mode #st-read-right .st-rr-top-nav {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-right: 4px;
+    margin-right: 2px;
+    position: relative;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-top-nav::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1px;
+    height: 22px;
+    background: var(--st-theme-rr-line, var(--rd-border));
+    opacity: 0.55;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-top-back {
+    flex: 0 0 auto;
+    width: 38px;
+    height: 46px;
+    padding: 3px 2px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--st-theme-rr-fg-strong, var(--rd-fg));
+    font-family: inherit;
+    font-size: 15px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 120ms ease, color 120ms ease;
+    box-sizing: border-box;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-top-back i {
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    animation: stReadIconMorphIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-top-back:hover {
+    background: var(--st-theme-rr-hover, var(--rd-hover));
+    color: var(--st-theme-rr-active-fg, var(--rd-accent));
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-top-back:hover .st-rr-dock-lbl {
+    color: inherit;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-char-chip {
+    flex: 0 0 auto;
+    min-width: 44px;
+    height: 46px;
+    padding: 3px 4px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--st-theme-rr-fg, var(--rd-fg-muted));
+    font-family: inherit;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 120ms ease, color 120ms ease;
+    box-sizing: border-box;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-char-chip:hover {
+    background: var(--st-theme-rr-hover, var(--rd-hover));
+    color: var(--st-theme-rr-fg-strong, var(--rd-fg));
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-char-avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1px solid var(--st-theme-rr-border, var(--rd-border));
+    box-sizing: border-box;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-char-fallback {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--st-theme-rr-hover, var(--rd-hover));
+    color: var(--st-theme-rr-fg, var(--rd-fg-muted));
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-char-avatar[hidden],
+body.st-modern.st-read-single-mode #st-read-right .st-rr-char-fallback[hidden] {
+    display: none !important;
+}
+
+/* 设置项区域：严格靠左紧密排布，空间不足时平滑横滑；「更多」紧接末尾左对齐 */
+body.st-modern.st-read-single-mode #st-read-right .st-rr-drawers {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
+    height: auto;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-tail {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    margin-left: 0;
+}
+
+body.st-modern.st-read-single-mode #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer,
+body.st-modern.st-read-single-mode #st-read-right .st-rr-fav-btn,
+body.st-modern.st-read-single-mode #st-read-right .st-rr-settings-btn,
+body.st-modern.st-read-single-mode #st-read-right .st-rr-tail .st-rr-btn {
+    border: 0 !important;
+}
+
+body.st-modern.st-read-single-mode #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer:not(.st-btu-folded) {
+    flex: 0 0 auto !important;
+    width: 46px !important;
+    min-width: 46px !important;
+    max-width: 56px !important;
+    height: 46px !important;
+}
+
+body.st-modern.st-read-single-mode #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer:not(.st-btu-folded) > .drawer-toggle {
+    width: 100% !important;
+    height: 46px !important;
+    min-height: 46px !important;
+    max-height: 46px !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+    gap: 2px !important;
+    border-radius: 8px !important;
+    transition: background-color 120ms ease !important;
+}
+
+body.st-modern.st-read-single-mode #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer:not(.st-btu-folded) > .drawer-toggle:hover {
+    background: var(--st-theme-rr-hover, var(--rd-hover)) !important;
+}
+
+body.st-modern.st-read-single-mode #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer:not(.st-btu-folded) > .drawer-toggle::after {
+    content: attr(data-btu-label) !important;
+    display: block !important;
+    max-width: 46px !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    font-family: var(--st-font) !important;
+    font-size: 10.5px !important;
+    line-height: 1.15 !important;
+    color: var(--st-theme-rr-fg, var(--rd-fg-muted)) !important;
+    text-shadow: none !important;
+}
+
+body.st-modern.st-read-single-mode #st-read-right#st-read-right#st-read-right#st-read-right #top-settings-holder > .drawer:not(.st-btu-folded) > .drawer-toggle > .drawer-icon {
+    --st-icon-max: 20px;
+    width: 24px !important;
+    min-width: 24px !important;
+    max-width: 24px !important;
+    height: 22px !important;
+    min-height: 22px !important;
+    max-height: 22px !important;
+    border-radius: 6px !important;
+    font-size: 15px !important;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-btn {
+    flex: 0 0 auto;
+    width: 46px !important;
+    min-width: 46px !important;
+    max-width: 56px !important;
+    height: 46px !important;
+    min-height: 46px !important;
+    max-height: 46px !important;
+    padding: 3px 2px !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+    gap: 2px !important;
+    border-radius: 8px !important;
+    font-size: 15px !important;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-tail .st-rr-btn {
+    flex: 0 0 44px;
+    width: 44px !important;
+    min-width: 44px !important;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-dock-lbl {
+    display: block;
+    max-width: 46px;
+    font-size: 10.5px;
+    line-height: 1.15;
+    font-weight: 500;
+    color: var(--st-theme-rr-fg, var(--rd-fg-muted));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern.st-read-single-mode #st-read-right .st-rr-btn.is-active .st-rr-dock-lbl,
+body.st-modern.st-read-single-mode #st-read-right .st-rr-btn:hover .st-rr-dock-lbl {
+    color: inherit;
+}
+
+/* ==================================================================
+ * 二-D、阅读页「更多 / 全部设置」平铺面板（#st-read-more）
+ * ================================================================== */
+
+body.st-modern #st-read-more {
+    position: fixed;
+    z-index: 3022;
+    max-width: calc(100vw - 16px);
+    max-height: min(72dvh, 520px);
+    display: none;
+    flex-direction: column;
+    border-radius: 14px;
+    border: 1px solid var(--st-theme-rr-border, var(--rd-border));
+    background: var(--rd-surface);
+    color: var(--rd-fg);
+    font-family: var(--st-font);
+    box-shadow: var(--rd-shadow);
+    overflow: hidden;
+    box-sizing: border-box;
+    text-shadow: none;
+    user-select: none;
+}
+
+body.st-modern #st-read-more.is-open {
+    display: flex;
+    animation: stReadTopFadeIn 150ms ease-out both;
+}
+
+body.st-modern #st-read-more .st-rmore-head {
+    flex: 0 0 auto;
+    height: 40px;
+    padding: 0 8px 0 14px;
+    border-bottom: 1px solid var(--rd-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+body.st-modern #st-read-more .st-rmore-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--rd-fg);
+}
+
+body.st-modern #st-read-more .st-rmore-close {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--rd-fg-muted);
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+body.st-modern #st-read-more .st-rmore-close:hover {
+    background: var(--rd-hover);
+    color: var(--rd-fg);
+}
+
+body.st-modern #st-read-more .st-rmore-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+body.st-modern #st-read-more .st-rmore-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+body.st-modern #st-read-more .st-rmore-sec.is-hidden-sec {
+    padding-top: 10px;
+    border-top: 1px dashed var(--rd-border);
+}
+
+body.st-modern #st-read-more .st-rmore-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px;
+}
+
+body.st-modern #st-read-more .st-rmore-sec-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--rd-fg-muted);
+}
+
+body.st-modern #st-read-more .st-rmore-sec-cnt {
+    font-size: 10.5px;
+    color: var(--rd-fg-muted);
+    opacity: 0.72;
+}
+
+body.st-modern #st-read-more .st-rmore-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+}
+
+@media (max-width: 340px) {
+    body.st-modern #st-read-more .st-rmore-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+body.st-modern #st-read-more .st-rmore-tile {
+    min-width: 0;
+    padding: 8px 4px 7px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: var(--rd-hover);
+    color: var(--rd-fg);
+    font-family: inherit;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+body.st-modern #st-read-more .st-rmore-tile.is-folded {
+    background: transparent;
+    border-color: var(--rd-border);
+}
+
+body.st-modern #st-read-more .st-rmore-ico-wrap {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--rd-surface);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 120ms ease;
+}
+
+body.st-modern #st-read-more .st-rmore-tile.is-folded .st-rmore-ico-wrap {
+    background: var(--rd-hover);
+}
+
+body.st-modern #st-read-more .st-rmore-tile i {
+    font-size: 14.5px;
+    line-height: 1;
+    color: var(--rd-fg-muted);
+}
+
+body.st-modern #st-read-more .st-rmore-tile > span:last-child {
+    width: 100%;
+    font-size: 11px;
+    line-height: 1.2;
+    font-weight: 500;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-read-more .st-rmore-tile:hover {
+    background: var(--rd-accent-bg);
+    border-color: var(--rd-accent-border);
+}
+
+body.st-modern #st-read-more .st-rmore-tile:hover i,
+body.st-modern #st-read-more .st-rmore-tile.is-active,
+body.st-modern #st-read-more .st-rmore-tile.is-active i {
+    color: var(--rd-accent);
+}
+
+body.st-modern #st-read-more .st-rmore-tile.is-active {
+    background: var(--rd-accent-bg);
+    border-color: var(--rd-accent-border);
+}
+
+body.st-modern #st-read-more .st-rmore-foot {
+    flex: 0 0 auto;
+    padding: 8px 10px;
+    border-top: 1px solid var(--rd-border);
+    display: flex;
+    justify-content: flex-end;
+}
+
+body.st-modern #st-read-more .st-rmore-config {
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--st-r-sm);
+    background: transparent;
+    color: var(--rd-fg-muted);
+    font-family: inherit;
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+body.st-modern #st-read-more .st-rmore-config:hover {
+    background: var(--rd-hover);
+    color: var(--rd-accent);
+}
+
 /* 首次阅读引导浮条（圆角收敛为卡片级 12px，避免手机多行换行时退化成夸张大胶囊） */
 body.st-modern #st-read-hint {
     position: fixed;
     top: max(12px, calc(var(--st-read-safe-top, 0px) + 10px));
     left: 50%;
     transform: translateX(-50%) translateY(-14px);
-    z-index: 3009;
+    z-index: 125;
     width: max-content;
     max-width: min(440px, calc(100vw - 28px));
     padding: 9px 11px 9px 13px;
@@ -2016,13 +2818,14 @@ body.st-modern.st-manage-floats [data-btu-float-managed='1'] {
     right: auto !important;
     bottom: auto !important;
     transform: none !important;
-    z-index: 3008 !important;
+    z-index: 120 !important;
     transition: opacity 180ms ease, visibility 180ms ease, left 180ms ease, top 180ms ease !important;
 }
 
 body.st-modern.st-manage-floats.st-shelf-open [data-btu-float-managed='1'],
 body.st-modern.st-manage-floats.st-ws-open [data-btu-float-managed='1'],
-body.st-modern.st-manage-floats.st-read-edge-mode.st-read-edge-collapsed [data-btu-float-managed='1'] {
+body.st-modern.st-manage-floats.st-read-edge-mode.st-read-edge-collapsed [data-btu-float-managed='1'],
+body.st-modern.st-manage-floats.st-read-single-mode.st-read-single-collapsed [data-btu-float-managed='1'] {
     opacity: 0 !important;
     visibility: hidden !important;
     pointer-events: none !important;

@@ -301,112 +301,58 @@ body.st-modern.st-skin-popup .popup textarea {
     }
 }
 
-body.st-modern .st-shell-root::-webkit-scrollbar,
-body.st-modern .st-shell-root *::-webkit-scrollbar,
-body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar,
-body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar,
-body.st-modern.st-skin-popup .popup::-webkit-scrollbar,
-body.st-modern.st-skin-popup .popup *::-webkit-scrollbar,
-body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-    background: var(--sh-scroll-track, var(--sh-bg-main)) !important;
-    background-color: var(--sh-scroll-track, var(--sh-bg-main)) !important;
-}
-
-body.st-modern .st-shell-root::-webkit-scrollbar-button,
-body.st-modern .st-shell-root *::-webkit-scrollbar-button,
-body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-button,
-body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-button,
-body.st-modern.st-skin-popup .popup::-webkit-scrollbar-button,
-body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-button {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
-}
-
-body.st-modern .st-shell-root::-webkit-scrollbar-track,
-body.st-modern .st-shell-root *::-webkit-scrollbar-track,
-body.st-modern .st-shell-root::-webkit-scrollbar-track:hover,
-body.st-modern .st-shell-root *::-webkit-scrollbar-track:hover,
-body.st-modern .st-shell-root::-webkit-scrollbar-track-piece,
-body.st-modern .st-shell-root *::-webkit-scrollbar-track-piece,
-body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-track,
-body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-track,
-body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-track:hover,
-body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-track:hover,
-body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-track-piece,
-body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-track-piece,
-body.st-modern.st-skin-popup .popup::-webkit-scrollbar-track,
-body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-track,
-body.st-modern.st-skin-popup .popup::-webkit-scrollbar-track:hover,
-body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-track:hover,
-body.st-modern.st-skin-popup .popup::-webkit-scrollbar-track-piece,
-body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-track-piece,
-body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-track,
-body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-track:hover,
-body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-track-piece {
-    background: var(--sh-scroll-track, var(--sh-bg-main)) !important;
-    background-color: var(--sh-scroll-track, var(--sh-bg-main)) !important;
-    box-shadow: none !important;
-    border: none !important;
-}
-
-body.st-modern .st-shell-root::-webkit-scrollbar-thumb,
-body.st-modern .st-shell-root *::-webkit-scrollbar-thumb,
-body.st-modern .st-shell-root::-webkit-scrollbar-thumb:vertical,
-body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:vertical,
-body.st-modern .st-shell-root::-webkit-scrollbar-thumb:horizontal,
-body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:horizontal,
-body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-thumb,
-body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-thumb,
-body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-thumb:vertical,
-body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-thumb:vertical,
-body.st-modern.st-skin-popup .popup::-webkit-scrollbar-thumb,
-body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-thumb,
-body.st-modern.st-skin-popup .popup::-webkit-scrollbar-thumb:vertical,
-body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-thumb:vertical,
-body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-thumb,
-body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-thumb:vertical {
-    background-color: var(--sh-scroll-thumb, #7d7e87) !important;
-    box-shadow: none !important;
-    border-radius: 999px !important;
-    border: 2px solid var(--sh-scroll-track, var(--sh-bg-main)) !important;
-    background-clip: padding-box !important;
-    min-height: 32px;
-}
-
-body.st-modern .st-shell-root::-webkit-scrollbar-thumb:hover,
-body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:hover,
-body.st-modern .st-shell-root::-webkit-scrollbar-thumb:active,
-body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:active,
-body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-thumb:hover,
-body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-thumb:hover,
-body.st-modern.st-skin-popup .popup::-webkit-scrollbar-thumb:hover,
-body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-thumb:hover,
-body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-thumb:hover {
-    background-color: var(--sh-scroll-thumb-hover, #93949f) !important;
-}
-
-body.st-modern .st-shell-root::-webkit-scrollbar-corner,
-body.st-modern .st-shell-root *::-webkit-scrollbar-corner,
-body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-corner,
-body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-corner,
-body.st-modern.st-skin-popup .popup::-webkit-scrollbar-corner,
-body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-corner {
-    background: var(--sh-scroll-track, var(--sh-bg-main)) !important;
-    background-color: var(--sh-scroll-track, var(--sh-bg-main)) !important;
-}
-
-@media (max-width: 768px), (pointer: coarse) {
+/* 仅在桌面精细指针环境下覆写 ::-webkit-scrollbar：
+ * 手机/触屏 Android WebView 保留原生 0px 悬浮滚动条，避免强制退化为常驻经典轨道挤占窄屏宽度 */
+@media (hover: hover) and (pointer: fine) {
     body.st-modern .st-shell-root::-webkit-scrollbar,
     body.st-modern .st-shell-root *::-webkit-scrollbar,
     body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar,
     body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar,
     body.st-modern.st-skin-popup .popup::-webkit-scrollbar,
-    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar {
-        width: 6px;
-        height: 6px;
+    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar,
+    body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+        background: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+        background-color: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+    }
+
+    body.st-modern .st-shell-root::-webkit-scrollbar-button,
+    body.st-modern .st-shell-root *::-webkit-scrollbar-button,
+    body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-button,
+    body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-button,
+    body.st-modern.st-skin-popup .popup::-webkit-scrollbar-button,
+    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-button {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+    }
+
+    body.st-modern .st-shell-root::-webkit-scrollbar-track,
+    body.st-modern .st-shell-root *::-webkit-scrollbar-track,
+    body.st-modern .st-shell-root::-webkit-scrollbar-track:hover,
+    body.st-modern .st-shell-root *::-webkit-scrollbar-track:hover,
+    body.st-modern .st-shell-root::-webkit-scrollbar-track-piece,
+    body.st-modern .st-shell-root *::-webkit-scrollbar-track-piece,
+    body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-track,
+    body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-track,
+    body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-track:hover,
+    body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-track:hover,
+    body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-track-piece,
+    body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-track-piece,
+    body.st-modern.st-skin-popup .popup::-webkit-scrollbar-track,
+    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-track,
+    body.st-modern.st-skin-popup .popup::-webkit-scrollbar-track:hover,
+    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-track:hover,
+    body.st-modern.st-skin-popup .popup::-webkit-scrollbar-track-piece,
+    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-track-piece,
+    body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-track,
+    body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-track:hover,
+    body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-track-piece {
+        background: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+        background-color: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+        box-shadow: none !important;
+        border: none !important;
     }
 
     body.st-modern .st-shell-root::-webkit-scrollbar-thumb,
@@ -414,8 +360,76 @@ body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-corner {
     body.st-modern .st-shell-root::-webkit-scrollbar-thumb:vertical,
     body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:vertical,
     body.st-modern .st-shell-root::-webkit-scrollbar-thumb:horizontal,
-    body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:horizontal {
-        border-width: 1px !important;
+    body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:horizontal,
+    body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-thumb,
+    body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-thumb,
+    body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-thumb:vertical,
+    body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-thumb:vertical,
+    body.st-modern.st-skin-popup .popup::-webkit-scrollbar-thumb,
+    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-thumb,
+    body.st-modern.st-skin-popup .popup::-webkit-scrollbar-thumb:vertical,
+    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-thumb:vertical,
+    body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-thumb,
+    body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-thumb:vertical {
+        background-color: var(--sh-scroll-thumb, #7d7e87) !important;
+        box-shadow: none !important;
+        border-radius: 999px !important;
+        border: 2px solid var(--sh-scroll-track, var(--sh-bg-main)) !important;
+        background-clip: padding-box !important;
+        min-height: 32px;
+    }
+
+    body.st-modern .st-shell-root::-webkit-scrollbar-thumb:hover,
+    body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:hover,
+    body.st-modern .st-shell-root::-webkit-scrollbar-thumb:active,
+    body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:active,
+    body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-thumb:hover,
+    body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-thumb:hover,
+    body.st-modern.st-skin-popup .popup::-webkit-scrollbar-thumb:hover,
+    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-thumb:hover,
+    body.st-modern.st-skin-popup .select2-results__options::-webkit-scrollbar-thumb:hover {
+        background-color: var(--sh-scroll-thumb-hover, #93949f) !important;
+    }
+
+    body.st-modern .st-shell-root::-webkit-scrollbar-corner,
+    body.st-modern .st-shell-root *::-webkit-scrollbar-corner,
+    body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar-corner,
+    body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar-corner,
+    body.st-modern.st-skin-popup .popup::-webkit-scrollbar-corner,
+    body.st-modern.st-skin-popup .popup *::-webkit-scrollbar-corner {
+        background: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+        background-color: var(--sh-scroll-track, var(--sh-bg-main)) !important;
+    }
+
+    @media (max-width: 768px) {
+        body.st-modern .st-shell-root::-webkit-scrollbar,
+        body.st-modern .st-shell-root *::-webkit-scrollbar,
+        body.st-modern.st-skin-popup dialog.popup::-webkit-scrollbar,
+        body.st-modern.st-skin-popup dialog.popup *::-webkit-scrollbar,
+        body.st-modern.st-skin-popup .popup::-webkit-scrollbar,
+        body.st-modern.st-skin-popup .popup *::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+
+        body.st-modern .st-shell-root::-webkit-scrollbar-thumb,
+        body.st-modern .st-shell-root *::-webkit-scrollbar-thumb,
+        body.st-modern .st-shell-root::-webkit-scrollbar-thumb:vertical,
+        body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:vertical,
+        body.st-modern .st-shell-root::-webkit-scrollbar-thumb:horizontal,
+        body.st-modern .st-shell-root *::-webkit-scrollbar-thumb:horizontal {
+            border-width: 1px !important;
+        }
+    }
+}
+
+/* 手机/触屏端关闭 scrollbar-gutter 预留，避免主区右侧出现不对称空白带 */
+@media (max-width: 768px), (hover: none) and (pointer: coarse) {
+    body.st-modern #st-workspace .st-ws-stage,
+    body.st-modern #st-shelf .st-main-scroll,
+    body.st-modern #st-detail .st-d-body,
+    body.st-modern .st-wi-entry-list {
+        scrollbar-gutter: auto;
     }
 }
 

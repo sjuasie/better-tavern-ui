@@ -965,7 +965,11 @@ body.st-modern #st-workspace .st-ws-fav-empty-acts {
 body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext .st-ws-ext-flat-cols {
     display: flex !important;
     flex-direction: column !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
     gap: 10px !important;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext .st-ws-ext-flat-cols > #extensions_settings,
@@ -976,10 +980,17 @@ body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext .st-ws-ext-flat
 body.st-modern #st-workspace .st-ws-order-parent {
     display: flex !important;
     flex-direction: column !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .st-ws-order-item {
     order: var(--btu-ws-order, 0) !important;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .st-ws-block-hidden {
@@ -1188,6 +1199,7 @@ body.st-modern #st-workspace .drawer-content.st-ws-hosted {
     margin: 0 !important;
     padding: 0 !important;
     border: 0 !important;
+    box-sizing: border-box !important;
     border-radius: 0 !important;
     background: transparent !important;
     background-image: none !important;
@@ -1311,13 +1323,16 @@ body.st-modern #st-workspace .drawer-content.st-ws-hosted .st-ws-stack-cols {
     flex-direction: column !important;
     width: 100% !important;
     max-width: 100% !important;
+    min-width: 0 !important;
     gap: 16px !important;
     margin-top: 14px;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .st-ws-sec-block {
     width: 100% !important;
     max-width: 100% !important;
+    min-width: 0 !important;
     flex: 0 0 auto !important;
     padding: 16px 18px !important;
     border: 1px solid var(--sh-line-strong) !important;
@@ -1342,6 +1357,9 @@ body.st-modern #st-workspace .st-ws-sec-block[data-btu-sec-title]::before {
 
 /* 顶层 .inline-drawer 统一包裹为独立设置卡片，嵌套内层抽屉降级为轻卡片，视觉层级一目了然 */
 body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     scroll-margin-top: 14px;
     margin: 0 0 14px 0;
     padding: 10px 14px;
@@ -1367,12 +1385,26 @@ body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer > .inli
     border-radius: 0 !important;
     padding: 2px 0 !important;
     min-height: 28px;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer > .inline-drawer-content {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     padding-top: 10px;
     margin-top: 8px;
     border-top: 1px solid var(--sh-line);
+    box-sizing: border-box;
+    overflow-wrap: break-word;
+}
+
+body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer > .inline-drawer-content > * {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace .st-ws-sec-block .inline-drawer {
@@ -1404,17 +1436,42 @@ body.st-modern #st-workspace #left-nav-panel.st-ws-mode-ai-config #completion_pr
 body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext .extensions_block {
     display: flex;
     flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     gap: 14px;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings,
 body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings2 {
     width: 100% !important;
+    min-width: 0 !important;
     max-width: 100% !important;
     flex: 0 0 auto !important;
     display: flex;
     flex-direction: column;
     gap: 10px;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings > *,
+body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings2 > *,
+body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings > .extension_container > *,
+body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings2 > .extension_container > *,
+body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext .st-ws-ext-flat-cols > *,
+body.st-modern #st-workspace .st-ws-order-parent > *,
+body.st-modern #st-workspace .drawer-content.st-ws-hosted .st-ws-stack-cols > * {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings > :not(.extension_container),
+body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings2 > :not(.extension_container),
+body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings > .extension_container > *,
+body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings2 > .extension_container > * {
+    width: 100%;
 }
 
 body.st-modern #st-workspace #rm_extensions_block .extensions_url_block .menu_button {
@@ -2381,10 +2438,184 @@ body.st-modern #st-workspace .st-rl-dev-hint {
 }
 
 body.st-modern #st-workspace .st-rl-pane[hidden],
+body.st-modern #st-workspace .st-rl-pc-single-wrap[hidden],
+body.st-modern #st-workspace .st-pc-editor[hidden],
+body.st-modern #st-workspace .st-rl-mob-single-wrap[hidden],
+body.st-modern #st-workspace .st-rl-mob-dual-wrap[hidden],
 body.st-modern #st-workspace .st-phone-ear[hidden],
 body.st-modern #st-workspace .st-phone-nav[hidden],
 body.st-modern #st-workspace .st-phone-set[hidden] {
     display: none !important;
+}
+
+body.st-modern #st-workspace .st-rl-mode-bar {
+    margin-bottom: 10px;
+}
+
+body.st-modern #st-workspace .st-rl-single-opts {
+    margin-bottom: 4px;
+}
+
+body.st-modern #st-workspace .st-rl-order-section {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--sh-line);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+body.st-modern #st-workspace .st-rl-order-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+body.st-modern #st-workspace .st-rl-order-head-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+body.st-modern #st-workspace .st-rl-order-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+body.st-modern #st-workspace .st-rl-order-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 6px 10px;
+    border: 1px solid var(--sh-line);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-side);
+    box-sizing: border-box;
+    transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+body.st-modern #st-workspace .st-rl-order-item.is-folded {
+    opacity: 0.72;
+    background: transparent;
+}
+
+body.st-modern #st-workspace .st-rl-order-item.is-muted {
+    opacity: 0.55;
+}
+
+body.st-modern #st-workspace .st-rl-order-item.is-dragging {
+    border-color: var(--sh-accent);
+    background: var(--sh-sel-bg);
+    opacity: 0.95;
+}
+
+body.st-modern #st-workspace .st-rl-order-drag {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--sh-fg3);
+    cursor: grab;
+    touch-action: none;
+}
+
+body.st-modern #st-workspace .st-rl-order-drag:active {
+    cursor: grabbing;
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-workspace .st-rl-order-ico {
+    flex: 0 0 auto;
+    width: 16px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--sh-fg2);
+}
+
+body.st-modern #st-workspace .st-rl-order-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--st-fs-md);
+    font-weight: 500;
+    color: var(--sh-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-workspace .st-rl-order-tag {
+    flex: 0 0 auto;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--sh-hover);
+    color: var(--sh-fg3);
+    font-size: 11px;
+}
+
+body.st-modern #st-workspace .st-rl-order-acts {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+body.st-modern #st-workspace .st-rl-move-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--sh-line);
+    border-radius: var(--st-r-sm);
+    background: transparent;
+    color: var(--sh-fg2);
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+body.st-modern #st-workspace .st-rl-move-btn:hover:not(:disabled) {
+    background: var(--sh-hover);
+    color: var(--sh-fg);
+    border-color: var(--sh-line-strong);
+}
+
+body.st-modern #st-workspace .st-rl-move-btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
+
+body.st-modern #st-workspace .st-rl-fold-btn {
+    height: 26px;
+    padding: 0 9px;
+    border: 1px solid var(--sh-accent);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+body.st-modern #st-workspace .st-rl-fold-btn.is-folded {
+    border-color: var(--sh-line-strong);
+    background: transparent;
+    color: var(--sh-fg3);
+}
+
+body.st-modern #st-workspace .st-rl-fold-btn:hover {
+    filter: brightness(1.06);
 }
 
 body.st-modern #st-workspace .st-rl-mob-opts {
@@ -2933,11 +3164,11 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
 
 @media (max-width: 768px) {
     body.st-modern #st-workspace {
-        --st-ws-top-inset: env(safe-area-inset-top, 0px);
+        --st-ws-top-inset: 0px;
     }
 
     body.st-modern.st-mob-fullscreen #st-workspace {
-        --st-ws-top-inset: max(env(safe-area-inset-top, 0px), 36px);
+        --st-ws-top-inset: 36px;
     }
 
     body.st-modern.st-shelf-open #st-workspace {
@@ -2989,6 +3220,8 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
 
     body.st-modern #st-workspace .st-ws-main {
         flex: 1 1 0%;
+        width: 100%;
+        min-width: 0;
         min-height: 0;
         overflow: hidden;
     }
@@ -3227,7 +3460,14 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
     }
 
     body.st-modern #st-workspace .st-ws-stage {
+        width: 100%;
+        min-width: 0;
         padding: 10px 10px 36px;
+        scrollbar-gutter: auto;
+    }
+
+    body.st-modern #st-workspace .drawer-content.st-ws-hosted {
+        max-width: 100% !important;
     }
 
     body.st-modern #st-workspace .st-ws-sec-block {

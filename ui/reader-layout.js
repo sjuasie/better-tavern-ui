@@ -11,6 +11,67 @@ export const MOB_BAR_DIRS = new Set(['vertical', 'horizontal']);
 export const MOB_V_ALIGNS = new Set(['top', 'middle', 'bottom']);
 export const MOB_H_ALIGNS = new Set(['left', 'center', 'right']);
 
+export const READ_LAYOUT_MODES = new Set(['single', 'dual']);
+export const READ_SINGLE_POSITIONS = new Set(['top', 'bottom', 'left', 'right']);
+export const READ_BLANK_TAP_MODES = new Set(['double', 'single', 'off']);
+
+/** 阅读页设置栏可排序与折叠的内置项清单（按推荐高频优先排序） */
+export const READ_SET_ITEMS = [
+    { id: 'favorites', label: '收藏的设置', shortLabel: '收藏', icon: 'fa-solid fa-star' },
+    { id: 'ai-config-button', label: 'AI 响应配置', shortLabel: '预设', icon: 'fa-solid fa-sliders' },
+    { id: 'sys-settings-button', label: 'API 连接', shortLabel: 'API', icon: 'fa-solid fa-plug' },
+    { id: 'extensions-settings-button', label: '扩展程序', shortLabel: '扩展', icon: 'fa-solid fa-cubes' },
+    { id: 'user-settings-button', label: '用户设置', shortLabel: '用户设置', icon: 'fa-solid fa-user-cog' },
+    { id: 'WI-SP-button', label: '世界书', shortLabel: '世界书', icon: 'fa-solid fa-book-atlas' },
+    { id: 'st-ui-settings', label: '界面设置', shortLabel: '界面设置', icon: 'fa-solid fa-gear' },
+    { id: 'advanced-formatting-button', label: 'AI 回复格式化', shortLabel: '格式化', icon: 'fa-solid fa-font' },
+    { id: 'backgrounds-button', label: '背景图片', shortLabel: '背景', icon: 'fa-solid fa-panorama' },
+    { id: 'persona-management-button', label: '用户设定', shortLabel: '人设', icon: 'fa-solid fa-face-smile' },
+    { id: 'rightNavHolder', label: '角色管理', shortLabel: '角色管理', icon: 'fa-solid fa-address-card' },
+];
+
+export const READ_SET_ITEM_MAP = new Map(READ_SET_ITEMS.map(item => [item.id, item]));
+export const DEFAULT_READ_SET_ORDER = READ_SET_ITEMS.map(item => item.id);
+export const DEFAULT_READ_SET_FOLDED = [
+    'advanced-formatting-button',
+    'backgrounds-button',
+    'persona-management-button',
+    'rightNavHolder',
+];
+
+export function sanitizeReadSetOrder(raw) {
+    const out = [];
+    const seen = new Set();
+    if (Array.isArray(raw)) {
+        for (const id of raw) {
+            if (typeof id === 'string' && READ_SET_ITEM_MAP.has(id) && !seen.has(id)) {
+                seen.add(id);
+                out.push(id);
+            }
+        }
+    }
+    for (const id of DEFAULT_READ_SET_ORDER) {
+        if (!seen.has(id)) {
+            seen.add(id);
+            out.push(id);
+        }
+    }
+    return out;
+}
+
+export function sanitizeReadSetFolded(raw) {
+    if (!Array.isArray(raw)) return [...DEFAULT_READ_SET_FOLDED];
+    const out = [];
+    const seen = new Set();
+    for (const id of raw) {
+        if (typeof id === 'string' && READ_SET_ITEM_MAP.has(id) && !seen.has(id)) {
+            seen.add(id);
+            out.push(id);
+        }
+    }
+    return out;
+}
+
 export const MOBILE_SIM_VIEWPORT = {
     width: 390,
     height: 780,

@@ -10,11 +10,26 @@
  */
 
 import { isSyncStoreReady, getSyncedPrefs, writeSyncedPrefs } from './sync-store.js';
-import { MOB_TAB_SIDES, MOB_BAR_DIRS, MOB_V_ALIGNS, MOB_H_ALIGNS } from '../ui/reader-layout.js';
+import {
+    MOB_TAB_SIDES,
+    MOB_BAR_DIRS,
+    MOB_V_ALIGNS,
+    MOB_H_ALIGNS,
+    READ_LAYOUT_MODES,
+    READ_SINGLE_POSITIONS,
+    READ_BLANK_TAP_MODES,
+    DEFAULT_READ_SET_ORDER,
+    DEFAULT_READ_SET_FOLDED,
+    sanitizeReadSetOrder,
+    sanitizeReadSetFolded,
+} from '../ui/reader-layout.js';
 
 const STORAGE_KEY = 'better-tavern-ui:prefs:v6';
 const LEGACY_STORAGE_KEY = 'st-modern-ui:prefs:v6';
 export const SHELF_MOB_TOOLBAR_MODES = new Set(['scroll', 'button', 'fixed']);
+
+const READ_CHROME_THEMES = new Set(['plugin', 'tavern']);
+const READ_IDLE_HIDE_SECS = new Set([0, 3, 5, 10, 15]);
 
 export const DEFAULTS = {
     view: 'cover', // cover | grid | list
@@ -34,6 +49,8 @@ export const DEFAULTS = {
     wiExpandContentByDefault: false, // 打开长条目时默认全部展开，不折叠截断
     wsLayoutMode: 'scroll', // scroll (全量平铺) | paged (每页一组)
     showWorkspaceFavorites: true, // 在导航栏与设置工作台顶部显示「收藏」入口
+    mobWsFavAutoOpenSub: true, // 手机端打开设置收藏页时默认展开左侧目录栏
+    mobWsSettingsAutoOpenSub: false, // 手机端打开其他设置页时默认展开左侧大纲目录栏
     mobHubLayout: 'grid', // grid (多行网格) | list (竖向列表) —— 手机端底栏「酒馆」弹出样式
     clickAction: 'open', // open | detail
     skin: 'theme', // 已注册的皮肤 ID（如 theme | light | paper | glass）
@@ -62,6 +79,22 @@ export const DEFAULTS = {
     pcReadSetDir: 'vertical', // 电脑端阅读页设置栏方向：vertical | horizontal
     pcReadSetV: 'middle', // 电脑端阅读页设置栏垂直位置：top | middle | bottom
     pcReadSetH: 'right', // 电脑端阅读页设置栏水平位置：left | center | right
+    pcReadLayoutMode: 'dual', // 电脑端阅读页布局模式：single (整合单栏) | dual (分体双栏)
+    mobReadLayoutMode: 'single', // 手机/窄屏阅读页布局模式：single (整合单栏) | dual (分体双栏)
+    pcReadSinglePos: 'top', // 电脑端整合单栏停靠位置：top | bottom | left | right
+    mobReadSinglePos: 'top', // 手机/窄屏整合单栏停靠位置：top | bottom | left | right
+    pcReadAutoHide: true, // 电脑端上下阅读栏下滑自动隐藏
+    mobReadAutoHide: true, // 手机/窄屏上下阅读栏下滑自动隐藏
+    pcReadScrollUpReveal: true, // 电脑端上下阅读栏向上滚动自动展开
+    mobReadScrollUpReveal: true, // 手机/窄屏上下阅读栏向上滚动自动展开
+    pcReadIdleHideSec: 5, // 电脑端上下阅读栏无操作自动隐藏秒数（0 表示关闭）
+    mobReadIdleHideSec: 5, // 手机/窄屏上下阅读栏无操作自动隐藏秒数（0 表示关闭）
+    readBlankTapMode: 'single', // 上下阅读栏点击聊天空白处显隐：single (默认单击) | double | off
+    readExitTwoStep: true, // 隐藏态点击左上返回键先展开工具栏，再点一次返回书架
+    readChromeThemeSource: 'plugin', // 阅读页顶栏/底栏配色来源：plugin (跟随插件主题) | tavern (跟随酒馆主题)
+    readSetFoldEnabled: true, // 将低频设置项折叠至「更多」弹层（整合单栏与分体双栏共用）
+    readSetOrder: [...DEFAULT_READ_SET_ORDER], // 阅读页设置项排列顺序
+    readSetFolded: [...DEFAULT_READ_SET_FOLDED], // 折叠至「更多」弹层的设置项 ID 列表
 };
 
 let cache = null;
@@ -122,6 +155,15 @@ function sameSkinOptionsMap(a, b) {
     return true;
 }
 
+function sameStringArray(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return false;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+        if (a[i] !== b[i]) return false;
+    }
+    return true;
+}
+
 function sanitizeOverrides(raw) {
     if (!raw || typeof raw !== 'object') return {};
     const out = {};
@@ -136,6 +178,10 @@ function sanitizeOverrides(raw) {
         if (key === 'skinOptions') {
             const cleanMap = sanitizeSkinOptionsMap(val);
             if (Object.keys(cleanMap).length > 0) out.skinOptions = cleanMap;
+        } else if (key === 'readSetOrder') {
+            out.readSetOrder = sanitizeReadSetOrder(val);
+        } else if (key === 'readSetFolded') {
+            out.readSetFolded = sanitizeReadSetFolded(val);
         } else if (typeof def === 'boolean') {
             out[key] = Boolean(val);
         } else if (typeof def === 'number') {
@@ -184,6 +230,24 @@ function sanitizeOverrides(raw) {
     if (out.pcReadSetDir && !MOB_BAR_DIRS.has(out.pcReadSetDir)) delete out.pcReadSetDir;
     if (out.pcReadSetV && !MOB_V_ALIGNS.has(out.pcReadSetV)) delete out.pcReadSetV;
     if (out.pcReadSetH && !MOB_H_ALIGNS.has(out.pcReadSetH)) delete out.pcReadSetH;
+    if (out.pcReadLayoutMode && !READ_LAYOUT_MODES.has(out.pcReadLayoutMode)) delete out.pcReadLayoutMode;
+    if (out.mobReadLayoutMode && !READ_LAYOUT_MODES.has(out.mobReadLayoutMode)) delete out.mobReadLayoutMode;
+    if (out.pcReadSinglePos && !READ_SINGLE_POSITIONS.has(out.pcReadSinglePos)) delete out.pcReadSinglePos;
+    if (out.mobReadSinglePos && !READ_SINGLE_POSITIONS.has(out.mobReadSinglePos)) delete out.mobReadSinglePos;
+    if (out.readBlankTapMode && !READ_BLANK_TAP_MODES.has(out.readBlankTapMode)) delete out.readBlankTapMode;
+    if (out.readChromeThemeSource && !READ_CHROME_THEMES.has(out.readChromeThemeSource)) {
+        delete out.readChromeThemeSource;
+    }
+    if (out.pcReadIdleHideSec !== undefined) {
+        const v = Math.round(Number(out.pcReadIdleHideSec));
+        if (!READ_IDLE_HIDE_SECS.has(v)) delete out.pcReadIdleHideSec;
+        else out.pcReadIdleHideSec = v;
+    }
+    if (out.mobReadIdleHideSec !== undefined) {
+        const v = Math.round(Number(out.mobReadIdleHideSec));
+        if (!READ_IDLE_HIDE_SECS.has(v)) delete out.mobReadIdleHideSec;
+        else out.mobReadIdleHideSec = v;
+    }
     return out;
 }
 
@@ -216,6 +280,12 @@ function extractOverrides(prefsObj) {
         if (k === 'skinOptions') {
             const clean = sanitizeSkinOptionsMap(v);
             if (Object.keys(clean).length > 0) overrides.skinOptions = clean;
+        } else if (k === 'readSetOrder') {
+            const clean = sanitizeReadSetOrder(v);
+            if (!sameStringArray(clean, DEFAULTS.readSetOrder)) overrides.readSetOrder = clean;
+        } else if (k === 'readSetFolded') {
+            const clean = sanitizeReadSetFolded(v);
+            if (!sameStringArray(clean, DEFAULTS.readSetFolded)) overrides.readSetFolded = clean;
         } else if (v !== DEFAULTS[k]) {
             overrides[k] = v;
         }
@@ -227,6 +297,8 @@ function clonePrefsSnapshot(prefsObj) {
     return {
         ...prefsObj,
         skinOptions: cloneSkinOptionsMap(prefsObj.skinOptions),
+        readSetOrder: sanitizeReadSetOrder(prefsObj.readSetOrder),
+        readSetFolded: sanitizeReadSetFolded(prefsObj.readSetFolded),
     };
 }
 
@@ -248,6 +320,8 @@ function read() {
         ...DEFAULTS,
         ...overrides,
         skinOptions: cloneSkinOptionsMap(overrides.skinOptions),
+        readSetOrder: sanitizeReadSetOrder(overrides.readSetOrder),
+        readSetFolded: sanitizeReadSetFolded(overrides.readSetFolded),
     };
     return cache;
 }
@@ -275,12 +349,19 @@ export function hydratePrefsFromSyncStore() {
         ...DEFAULTS,
         ...sanitized,
         skinOptions: cloneSkinOptionsMap(sanitized.skinOptions),
+        readSetOrder: sanitizeReadSetOrder(sanitized.readSetOrder),
+        readSetFolded: sanitizeReadSetFolded(sanitized.readSetFolded),
     };
     const prev = read();
     let changed = false;
     for (const k of Object.keys(DEFAULTS)) {
         if (k === 'skinOptions') {
             if (!sameSkinOptionsMap(prev.skinOptions, next.skinOptions)) {
+                changed = true;
+                break;
+            }
+        } else if (k === 'readSetOrder' || k === 'readSetFolded') {
+            if (!sameStringArray(prev[k], next[k])) {
                 changed = true;
                 break;
             }
@@ -305,7 +386,10 @@ export function getPrefs() {
 
 export function getPref(key) {
     const val = read()[key];
-    return key === 'skinOptions' ? cloneSkinOptionsMap(val) : val;
+    if (key === 'skinOptions') return cloneSkinOptionsMap(val);
+    if (key === 'readSetOrder') return sanitizeReadSetOrder(val);
+    if (key === 'readSetFolded') return sanitizeReadSetFolded(val);
+    return val;
 }
 
 function persistPrefs(prefs) {
@@ -326,6 +410,37 @@ export function setPref(key, value) {
         prefs.skinOptions = clean;
         persistPrefs(prefs);
         return;
+    }
+    if (key === 'readSetOrder') {
+        const clean = sanitizeReadSetOrder(value);
+        if (sameStringArray(prefs.readSetOrder, clean)) return;
+        prefs.readSetOrder = clean;
+        persistPrefs(prefs);
+        return;
+    }
+    if (key === 'readSetFolded') {
+        const clean = sanitizeReadSetFolded(value);
+        if (sameStringArray(prefs.readSetFolded, clean)) return;
+        prefs.readSetFolded = clean;
+        persistPrefs(prefs);
+        return;
+    }
+    if (key === 'pcReadLayoutMode' || key === 'mobReadLayoutMode') {
+        if (!READ_LAYOUT_MODES.has(value)) return;
+    }
+    if (key === 'pcReadSinglePos' || key === 'mobReadSinglePos') {
+        if (!READ_SINGLE_POSITIONS.has(value)) return;
+    }
+    if (key === 'readBlankTapMode') {
+        if (!READ_BLANK_TAP_MODES.has(value)) return;
+    }
+    if (key === 'readChromeThemeSource') {
+        if (!READ_CHROME_THEMES.has(value)) return;
+    }
+    if (key === 'pcReadIdleHideSec' || key === 'mobReadIdleHideSec') {
+        const v = Math.round(Number(value));
+        if (!READ_IDLE_HIDE_SECS.has(v)) return;
+        value = v;
     }
     if (key === 'fastBlurStrength') {
         const n = Math.round(Number(value));
@@ -386,7 +501,12 @@ export function resetSkinOptions(skinId) {
 }
 
 export function resetPrefs() {
-    cache = { ...DEFAULTS, skinOptions: {} };
+    cache = {
+        ...DEFAULTS,
+        skinOptions: {},
+        readSetOrder: [...DEFAULT_READ_SET_ORDER],
+        readSetFolded: [...DEFAULT_READ_SET_FOLDED],
+    };
     writeLocalBootCache({});
     if (isSyncStoreReady()) {
         writeSyncedPrefs({});

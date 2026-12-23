@@ -33,6 +33,7 @@ import {
     mountChrome,
     unmountChrome,
     syncReadingAnchors,
+    syncReadCharacterChip,
     syncRailHighlight,
     scheduleSyncThemeChrome,
     closeThirdPartyNativeDrawers,
@@ -81,7 +82,7 @@ import {
 } from './ui/updater.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '0.6.1';
+const VERSION = '0.6.2';
 const BUILD_ID = `${VERSION}+${Date.now().toString(36)}`;
 
 const CSS_FILES = [
@@ -271,6 +272,7 @@ function bindEvents(ctx) {
     }
 
     const onChatChanged = () => {
+        syncReadCharacterChip();
         if (!isShelfOpen()) {
             scheduleSnapshotActiveChat();
             window.setTimeout(redirectStrandedWelcomePage, 160);
