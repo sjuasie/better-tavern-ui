@@ -1,0 +1,298 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const syntaxOnly = process.argv.includes('--syntax-only');
+
+const REQUIRED_DIST_FILES = [
+    'dist/index.js',
+    'dist/style/core.css',
+    'dist/style/detail.css',
+    'dist/style/timeline.css',
+    'dist/style/workspace.css',
+    'dist/style/worldinfo.css',
+    'dist/style/importer.css',
+    'dist/style/reader-tools.css',
+    'dist/themes/skins/paper/shell.css',
+    'dist/themes/skins/glass/shell.css',
+];
+
+const REQUIRED_EXPORTS = ['activate', 'onEnable', 'onDisable', 'onClean'];
+
+const errors = [];
+function fail(msg) {
+    errors.push(msg);
+    console.error(`  [FAIL] ${msg}`);
+}
+function ok(msg) {
+    console.log(`  [OK]   ${msg}`);
+}
+
+function collectJsFiles(dir, out = []) {
+    if (!fs.existsSync(dir)) return out;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (ent.name === 'node_modules' || ent.name === '.git') continue;
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) collectJsFiles(full, out);
+        else if (/\.(?:m?js)$/.test(ent.name)) out.push(full);
+    }
+    return out;
+}
+
+function checkJsSyntax(files) {
+    let bad = 0;
+    for (const file of files) {
+        try {
+            execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+        } catch (err) {
+            bad++;
+            fail(`JS 语法错误: ${path.relative(ROOT, file)} -> ${err.stderr?.toString() || err.message}`);
+        }
+    }
+    if (bad === 0) ok(`JS 语法检查通过（共 ${files.length} 个文件）`);
+}
+
+function stripCssComments(css) {
+    return css.replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+function checkCssBracesAndScope(relPath) {
+    const full = path.join(ROOT, relPath);
+    if (!fs.existsSync(full)) return;
+    const raw = fs.readFileSync(full, 'utf8');
+    const clean = stripCssComments(raw);
+
+    let depth = 0;
+    let inString = '';
+    for (let i = 0; i < clean.length; i++) {
+        const ch = clean[i];
+        const prev = i > 0 ? clean[i - 1] : '';
+        if (inString) {
+            if (ch === inString && prev !== '\\') inString = '';
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            inString = ch;
+            continue;
+        }
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+            depth--;
+            if (depth < 0) {
+                fail(`${relPath}: CSS 花括号不匹配（多余的 }）`);
+                return;
+            }
+        }
+    }
+    if (depth !== 0) {
+        fail(`${relPath}: CSS 花括号未闭合（剩余深度 ${depth}）`);
+        return;
+    }
+
+    // 检查顶层规则作用域（忽略 @charset / @layer / @keyframes / @media / @supports / @font-face 等 at-rule 外壳）
+    // 提取非 at-rule 的顶层选择器片段（简单状态机扫描 depth === 0 的 selector）
+    const leakedSelectors = [];
+    depth = 0;
+    inString = '';
+    let buf = '';
+    const splitTopLevelSelectors = selText => {
+        const parts = [];
+        let cur = '';
+        let pDepth = 0;
+        let bDepth = 0;
+        let q = '';
+        for (let i = 0; i < selText.length; i++) {
+            const c = selText[i];
+            const prev = i > 0 ? selText[i - 1] : '';
+            if (q) {
+                cur += c;
+                if (c === q && prev !== '\\') q = '';
+                continue;
+            }
+            if (c === '"' || c === "'") {
+                q = c;
+                cur += c;
+                continue;
+            }
+            if (c === '(') pDepth++;
+            else if (c === ')' && pDepth > 0) pDepth--;
+            else if (c === '[') bDepth++;
+            else if (c === ']' && bDepth > 0) bDepth--;
+            else if (c === ',' && pDepth === 0 && bDepth === 0) {
+                parts.push(cur);
+                cur = '';
+                continue;
+            }
+            cur += c;
+        }
+        if (cur) parts.push(cur);
+        return parts;
+    };
+
+    const checkSelectorGroup = selText => {
+        const trimmed = selText.trim();
+        if (!trimmed || trimmed.startsWith('@')) return;
+        for (const part of splitTopLevelSelectors(trimmed)) {
+            const s = part.trim();
+            if (!s) continue;
+            if (!s.includes('body.st-modern') && !s.includes('html.st-modern-root')) {
+                leakedSelectors.push(s.slice(0, 80));
+            }
+        }
+    };
+
+    for (let i = 0; i < clean.length; i++) {
+        const ch = clean[i];
+        const prev = i > 0 ? clean[i - 1] : '';
+        if (inString) {
+            if (depth === 0) buf += ch;
+            if (ch === inString && prev !== '\\') inString = '';
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            inString = ch;
+            if (depth === 0) buf += ch;
+            continue;
+        }
+        if (ch === '{') {
+            if (depth === 0) {
+                checkSelectorGroup(buf);
+                buf = '';
+            }
+            depth++;
+        } else if (ch === '}') {
+            depth--;
+            if (depth === 0) buf = '';
+        } else if (ch === ';' && depth === 0) {
+            buf = '';
+        } else if (depth === 0) {
+            buf += ch;
+        }
+    }
+
+    if (leakedSelectors.length > 0) {
+        fail(`${relPath}: 发现未限定在 body.st-modern 作用域内的顶层选择器: ${leakedSelectors.slice(0, 3).join(' | ')}`);
+    } else {
+        ok(`${relPath}: 花括号平衡且严格限定于 body.st-modern 作用域`);
+    }
+}
+
+console.log('\n[BetterTavern UI] 构建与兼容自检\n');
+
+const srcJsFiles = collectJsFiles(path.join(ROOT, 'src'));
+checkJsSyntax(srcJsFiles);
+
+if (!syntaxOnly) {
+    // 1. 版本号一致性检查
+    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    const ver = String(manifest.version || '').trim();
+    if (!ver) fail('manifest.json 缺少 version');
+    if (pkg.version !== ver) fail(`package.json version (${pkg.version}) 与 manifest.json (${ver}) 不一致`);
+
+    const indexSrc = fs.readFileSync(path.join(ROOT, 'src/index.js'), 'utf8');
+    const idxMatch = indexSrc.match(/const VERSION\s*=\s*['"]([^'"]+)['"]/);
+    if (!idxMatch || idxMatch[1] !== ver) fail(`src/index.js VERSION 与 manifest.json (${ver}) 不一致`);
+
+    const updaterSrc = fs.readFileSync(path.join(ROOT, 'src/ui/updater.js'), 'utf8');
+    const updMatch = updaterSrc.match(/const FALLBACK_VERSION\s*=\s*['"]([^'"]+)['"]/);
+    if (!updMatch || updMatch[1] !== ver) fail(`src/ui/updater.js FALLBACK_VERSION 与 manifest.json (${ver}) 不一致`);
+
+    if (errors.length === 0) ok(`版本号四方一致 (${ver})`);
+
+    // 2. dist 产物完整性与体积统计
+    let totalRaw = 0;
+    let totalGzip = 0;
+    for (const rel of REQUIRED_DIST_FILES) {
+        const full = path.join(ROOT, rel);
+        if (!fs.existsSync(full)) {
+            fail(`缺少构建产物: ${rel}（请先运行 pnpm build）`);
+            continue;
+        }
+        const buf = fs.readFileSync(full);
+        const gz = zlib.gzipSync(buf).length;
+        totalRaw += buf.length;
+        totalGzip += gz;
+        console.log(`  [DIST] ${rel.padEnd(36)} ${(buf.length / 1024).toFixed(1).padStart(7)} KB  (gzip ${(gz / 1024).toFixed(1).padStart(5)} KB)`);
+    }
+    if (totalRaw > 0) {
+        ok(`dist 总计 ${(totalRaw / 1024).toFixed(1)} KB (gzip ${(totalGzip / 1024).toFixed(1)} KB)`);
+    }
+
+    // 3. 校验 dist/index.js 语法与必需导出钩子
+    const distEntryPath = path.join(ROOT, 'dist/index.js');
+    if (fs.existsSync(distEntryPath)) {
+        try {
+            execFileSync(process.execPath, ['--input-type=module', '-e', `import { readFileSync } from 'node:fs';`], { stdio: 'pipe' });
+            // ESM 文件在临时复制为 .mjs 或直接 node --check 检查
+            const tmpMjs = path.join(ROOT, 'dist/.check-entry.tmp.mjs');
+            fs.copyFileSync(distEntryPath, tmpMjs);
+            try {
+                execFileSync(process.execPath, ['--check', tmpMjs], { stdio: 'pipe' });
+            } finally {
+                fs.rmSync(tmpMjs, { force: true });
+            }
+        } catch (err) {
+            fail(`dist/index.js 语法校验失败: ${err.message}`);
+        }
+
+        const distCode = fs.readFileSync(distEntryPath, 'utf8');
+        if (fs.existsSync(path.join(ROOT, 'dist/index2.js'))) {
+            fail('检测到异常分包产物 dist/index2.js（请检查 import.meta.url 资源匹配是否冲突）');
+        }
+        if (/['"]\.\/(?:shelf|ui|themes)\//.test(distCode)) {
+            fail('dist/index.js 仍包含未打包的源码相对路径（./shelf/ 或 ./ui/ 或 ./themes/）');
+        }
+        const missingExports = REQUIRED_EXPORTS.filter(name => !new RegExp(`\\b${name}\\b`).test(distCode));
+        if (missingExports.length > 0) {
+            fail(`dist/index.js 缺少必需生命周期导出: ${missingExports.join(', ')}`);
+        } else {
+            ok(`dist/index.js 保留全部生命周期钩子 (${REQUIRED_EXPORTS.join(', ')})`);
+        }
+    }
+
+    // 3.5 检查按需分包产物 dist/chunks/*.js
+    const chunksDir = path.join(ROOT, 'dist/chunks');
+    const chunkFiles = collectJsFiles(chunksDir);
+    if (chunkFiles.length === 0) {
+        fail('未生成任何按需懒加载分包（dist/chunks/*.js 为空）');
+    } else {
+        for (const chunkFile of chunkFiles) {
+            const relChunk = path.relative(ROOT, chunkFile).replace(/\\/g, '/');
+            const buf = fs.readFileSync(chunkFile);
+            const gz = zlib.gzipSync(buf).length;
+            console.log(`  [CHUNK] ${relChunk.padEnd(35)} ${(buf.length / 1024).toFixed(1).padStart(7)} KB  (gzip ${(gz / 1024).toFixed(1).padStart(5)} KB)`);
+            const tmpMjs = path.join(chunksDir, `.check-${path.basename(chunkFile)}.tmp.mjs`);
+            fs.copyFileSync(chunkFile, tmpMjs);
+            try {
+                execFileSync(process.execPath, ['--check', tmpMjs], { stdio: 'pipe' });
+            } catch (err) {
+                fail(`${relChunk} 语法校验失败: ${err.message}`);
+            } finally {
+                fs.rmSync(tmpMjs, { force: true });
+            }
+        }
+        ok(`按需分包检查通过（共 ${chunkFiles.length} 个 chunk）`);
+    }
+
+    // 4. CSS 作用域与括号平衡校验
+    checkCssBracesAndScope('dist/style/core.css');
+    checkCssBracesAndScope('dist/style/detail.css');
+    checkCssBracesAndScope('dist/style/timeline.css');
+    checkCssBracesAndScope('dist/style/workspace.css');
+    checkCssBracesAndScope('dist/style/worldinfo.css');
+    checkCssBracesAndScope('dist/style/importer.css');
+    checkCssBracesAndScope('dist/style/reader-tools.css');
+    checkCssBracesAndScope('dist/themes/skins/paper/shell.css');
+    checkCssBracesAndScope('dist/themes/skins/glass/shell.css');
+}
+
+if (errors.length > 0) {
+    console.error(`\n检查未通过，共 ${errors.length} 项错误。\n`);
+    process.exit(1);
+}
+console.log('\n全部检查通过。\n');

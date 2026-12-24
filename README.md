@@ -1,6 +1,6 @@
 # BetterTavern UI
 
-[![Version](https://img.shields.io/badge/Version-v0.6.2-4f8cff?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v0.7.0-4f8cff?style=flat-square)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-34c38f?style=flat-square)](LICENSE)
 
 > 面向 SillyTavern 与 TauriTavern 的现代书架与沉浸式阅读界面插件
@@ -54,4 +54,4 @@
 
 - 更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 - 为控制安装与更新耗时，开发文档不随本仓库分发，如有需要通过 Issue 联系。
-- 本项目基于 [AGPL-3.0](LICENSE) 开源许可发布。
+- 本项目基于 [AGPL-3.0](LICENSE) 开源许可发布（与 SillyTavern 、 TauriTavern 同系列许可协议）。
