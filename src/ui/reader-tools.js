@@ -165,8 +165,8 @@ function solveSelectionBarPosition(range, barW, barH) {
     const safeBottom = Math.min(vpBottom - 8, formObs ? formObs.rect.top - 8 : vpBottom - 8);
     const isTouch = isTouchDevice();
     // 触屏端系统自带选择手柄在选区尾端下方约 16-22px，原生复制栏常在选区上方，默认下移留出安全隙
-    const belowGap = isTouch ? 22 : 10;
-    const aboveGap = isTouch ? 58 : 10;
+    const belowGap = isTouch ? 28 : 10;
+    const aboveGap = isTouch ? 60 : 10;
 
     const centerX = (lastRect.left + lastRect.right) / 2;
     const clampedX = Math.max(vpLeft + 8, Math.min(vpRight - barW - 8, Math.round(centerX - barW / 2)));
@@ -327,10 +327,12 @@ function renderSelBar() {
         <span class="st-sel-arrow" aria-hidden="true"></span>`;
 
     bar.classList.toggle('is-swatches', swatchOpen);
+    bar.style.left = '8px';
+    bar.style.top = '8px';
     bar.classList.add('is-open');
     bar.setAttribute('aria-hidden', 'false');
 
-    // 先测量实际宽高再精准避让定位
+    // 先在视口安全起点测量真实宽高，再精准避让定位
     const meas = bar.getBoundingClientRect();
     const barW = Math.max(220, Math.min(window.innerWidth - 16, Math.ceil(meas.width || 336)));
     const barH = Math.max(46, Math.ceil(meas.height || 52));
@@ -470,8 +472,8 @@ async function handleSelBarAction(act, color) {
 }
 
 function evaluateCurrentSelection() {
-    if (!mounted || touchingSelection || !isReadingViewActive() || notePopCtx || drawerOpen) {
-        if (!touchingSelection) hideSelBar();
+    if (!mounted || !isReadingViewActive() || notePopCtx || drawerOpen) {
+        hideSelBar();
         return;
     }
 
@@ -1064,9 +1066,22 @@ async function handleDrawerAction(act, actEl) {
 /* 全局事件监听与生命周期                                                */
 /* ------------------------------------------------------------------ */
 
+let pointerTouchTimestamp = 0;
+
+function isTouchHoldActive() {
+    if (!touchingSelection) return false;
+    if (performance.now() - pointerTouchTimestamp > 800) {
+        touchingSelection = false;
+        return false;
+    }
+    return true;
+}
+
 function onSelectionChange() {
     if (!mounted) return;
-    scheduleEvaluateSelection(touchingSelection ? 220 : 90);
+    // Android WebView 长按划词或拖动手柄时，selectionchange 持续触发且可能走 pointercancel 而无 pointerup；
+    // 仅通过防抖平滑延后，绝不永久阻塞 evaluateCurrentSelection
+    scheduleEvaluateSelection(isTouchHoldActive() ? 220 : 110);
 }
 
 function onPointerDown(e) {
@@ -1076,6 +1091,7 @@ function onPointerDown(e) {
         if (target.closest(`#${SEL_BAR_ID}, #${NOTE_POP_ID}, #${DRAWER_ID}`)) return;
         if (target.closest('#chat .mes[mesid] .mes_text')) {
             touchingSelection = true;
+            pointerTouchTimestamp = performance.now();
         }
     }
     if (notePopCtx) {
@@ -1083,13 +1099,27 @@ function onPointerDown(e) {
     }
 }
 
-function onPointerUp() {
+function onPointerEndOrCancel() {
     if (!mounted) return;
-    if (touchingSelection) {
+    const wasTouching = touchingSelection;
+    touchingSelection = false;
+    scheduleEvaluateSelection(wasTouching ? 140 : 90);
+}
+
+function onDocumentContextMenu(e) {
+    if (!mounted) return;
+    const target = e.target;
+    if (target instanceof Element && target.closest('#chat .mes[mesid] .mes_text')) {
         touchingSelection = false;
-        scheduleEvaluateSelection(160);
-    } else {
-        scheduleEvaluateSelection(80);
+        scheduleEvaluateSelection(180);
+    }
+}
+
+function onAnyScroll(e) {
+    if (!activeSelCtx || !selBarEl?.classList.contains('is-open')) return;
+    const t = e.target;
+    if (t === document || t === window || (t instanceof Element && (t.id === 'chat' || t.id === 'sheld'))) {
+        onViewportChange();
     }
 }
 
@@ -1159,13 +1189,16 @@ export function mountReaderTools() {
 
     document.addEventListener('selectionchange', onSelectionChange);
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('pointerup', onPointerUp, { passive: true });
-    document.addEventListener('touchend', onPointerUp, { passive: true });
+    document.addEventListener('pointerup', onPointerEndOrCancel, { passive: true });
+    document.addEventListener('pointercancel', onPointerEndOrCancel, { passive: true });
+    document.addEventListener('touchend', onPointerEndOrCancel, { passive: true });
+    document.addEventListener('touchcancel', onPointerEndOrCancel, { passive: true });
+    document.addEventListener('contextmenu', onDocumentContextMenu, { passive: true });
     document.addEventListener('click', onDocumentClick, true);
+    document.addEventListener('scroll', onAnyScroll, { capture: true, passive: true });
     window.addEventListener('resize', onViewportChange, { passive: true });
     window.visualViewport?.addEventListener('resize', onViewportChange, { passive: true });
     window.visualViewport?.addEventListener('scroll', onViewportChange, { passive: true });
-    document.getElementById('chat')?.addEventListener('scroll', onViewportChange, { passive: true });
 }
 
 export function unmountReaderTools() {
@@ -1173,16 +1206,20 @@ export function unmountReaderTools() {
     clearTimeout(selDebounceTimer);
     selDebounceTimer = 0;
     touchingSelection = false;
+    pointerTouchTimestamp = 0;
 
     document.removeEventListener('selectionchange', onSelectionChange);
     document.removeEventListener('pointerdown', onPointerDown, true);
-    document.removeEventListener('pointerup', onPointerUp);
-    document.removeEventListener('touchend', onPointerUp);
+    document.removeEventListener('pointerup', onPointerEndOrCancel);
+    document.removeEventListener('pointercancel', onPointerEndOrCancel);
+    document.removeEventListener('touchend', onPointerEndOrCancel);
+    document.removeEventListener('touchcancel', onPointerEndOrCancel);
+    document.removeEventListener('contextmenu', onDocumentContextMenu);
     document.removeEventListener('click', onDocumentClick, true);
+    document.removeEventListener('scroll', onAnyScroll, true);
     window.removeEventListener('resize', onViewportChange);
     window.visualViewport?.removeEventListener('resize', onViewportChange);
     window.visualViewport?.removeEventListener('scroll', onViewportChange);
-    document.getElementById('chat')?.removeEventListener('scroll', onViewportChange);
 
     hideSelBar();
     closeNotePopover();
