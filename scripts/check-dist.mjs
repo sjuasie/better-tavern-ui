@@ -247,11 +247,42 @@ if (!syntaxOnly) {
         if (/['"]\.\/(?:shelf|ui|themes)\//.test(distCode)) {
             fail('dist/index.js 仍包含未打包的源码相对路径（./shelf/ 或 ./ui/ 或 ./themes/）');
         }
+        if (/(?:^|[;}\n])\s*import(?!\s*\()[^;\n]*['"]\.\/chunks\//.test(distCode)) {
+            fail('dist/index.js 禁止静态导入 ./chunks/（会导致跨版本更新时因缓存入口加载已删除的 hash 分包而报错）');
+        }
         const missingExports = REQUIRED_EXPORTS.filter(name => !new RegExp(`\\b${name}\\b`).test(distCode));
         if (missingExports.length > 0) {
             fail(`dist/index.js 缺少必需生命周期导出: ${missingExports.join(', ')}`);
         } else {
-            ok(`dist/index.js 保留全部生命周期钩子 (${REQUIRED_EXPORTS.join(', ')})`);
+            ok(`dist/index.js 保留全部生命周期钩子 (${REQUIRED_EXPORTS.join(', ')}) 且无静态 ./chunks/ 依赖`);
+        }
+    }
+
+    // 3.5 校验根目录兼容入口 index.js（兼容旧版缓存 manifest.json）
+    const rootEntryPath = path.join(ROOT, 'index.js');
+    if (!fs.existsSync(rootEntryPath)) {
+        fail('缺少根目录兼容入口 index.js');
+    } else {
+        try {
+            const tmpRootMjs = path.join(ROOT, 'dist/.check-root-entry.tmp.mjs');
+            fs.copyFileSync(rootEntryPath, tmpRootMjs);
+            try {
+                execFileSync(process.execPath, ['--check', tmpRootMjs], { stdio: 'pipe' });
+            } finally {
+                fs.rmSync(tmpRootMjs, { force: true });
+            }
+        } catch (err) {
+            fail(`根目录 index.js 语法校验失败: ${err.message}`);
+        }
+        const rootCode = fs.readFileSync(rootEntryPath, 'utf8');
+        if (!/['"]\.\/dist\/index\.js['"]/.test(rootCode)) {
+            fail('根目录 index.js 未指向 ./dist/index.js');
+        }
+        const missingRootExports = REQUIRED_EXPORTS.filter(name => !new RegExp(`\\b${name}\\b`).test(rootCode));
+        if (missingRootExports.length > 0) {
+            fail(`根目录 index.js 缺少必需生命周期再导出: ${missingRootExports.join(', ')}`);
+        } else {
+            ok(`根目录兼容入口 index.js 校验通过 (${REQUIRED_EXPORTS.join(', ')})`);
         }
     }
 

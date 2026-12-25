@@ -40,7 +40,7 @@ export default defineConfig(({ mode }) => {
             sourcemap: isDev ? 'inline' : false,
             minify: !isDev,
             cssMinify: !isDev,
-            target: 'es2022',
+            target: 'es2020',
             chunkSizeWarningLimit: 1200,
             reportCompressedSize: true,
             rollupOptions: {
@@ -57,36 +57,12 @@ export default defineConfig(({ mode }) => {
                     'themes/skins/glass/shell': resolve(__dirname, 'src/themes/skins/glass/shell.css'),
                 },
                 external: id => /^\/script(\.js|s\/)/.test(id),
-                preserveEntrySignatures: 'strict',
+                preserveEntrySignatures: 'allow-extension',
                 output: {
                     format: 'es',
                     entryFileNames: '[name].js',
                     chunkFileNames: 'chunks/[name].[hash].js',
                     assetFileNames: '[name][extname]',
-                    manualChunks(id) {
-                        const norm = id.replace(/\\/g, '/');
-                        if (/\.(?:css|scss|less)(?:\?|$)/.test(norm)) return;
-                        if (
-                            norm.includes('/src/shelf/util.js') ||
-                            norm.includes('/src/shelf/prefs.js') ||
-                            norm.includes('/src/shelf/sync-store.js') ||
-                            norm.includes('/src/shelf/stats.js') ||
-                            norm.includes('/src/themes/palette.js') ||
-                            norm.includes('/src/themes/engine.js') ||
-                            norm.includes('/src/themes/native-bridge.js') ||
-                            norm.includes('/src/themes/bunko-reader.js') ||
-                            norm.includes('/src/themes/registry.js') ||
-                            norm.includes('/src/themes/color-utils.js') ||
-                            norm.includes('/src/themes/skins/') ||
-                            norm.includes('/src/ui/updater.js') ||
-                            norm.includes('/src/ui/swipe-drawer.js') ||
-                            norm.includes('/src/ui/workspace-outline.js') ||
-                            norm.includes('/src/ui/lazy-loader.js') ||
-                            norm.includes('/src/ui/reader-marks.js')
-                        ) {
-                            return 'shared-core';
-                        }
-                    },
                 },
             },
         },
