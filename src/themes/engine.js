@@ -14,7 +14,7 @@
 
 import { getPrefs, getSkinOptions } from '../shelf/prefs.js';
 import { syncPopupSkinState } from './palette.js';
-import { getSkinById, resolveSkinOptions } from './registry.js';
+import { getSkinById, resolveSkinOptions, resolveSkinMeta } from './registry.js';
 import { syncNativeBuiltinTheme } from './native-bridge.js';
 
 const MODULE_URL = import.meta.url;
@@ -33,6 +33,245 @@ let activeCssSkinId = '';
 let activeCssHref = '';
 let appliedBodyAttrKeys = new Set();
 const skinAppliedListeners = new Set();
+
+const fxRuntime = {
+    seq: 0,
+    skinId: '',
+    keepBehindWorkspace: false,
+    keepInReader: false,
+    container: null,
+    controller: null,
+    payload: null,
+    paused: true,
+    bodyObserver: null,
+    visListener: null,
+    motionMql: null,
+    motionListener: null,
+};
+
+function isReducedMotion() {
+    try {
+        return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    } catch {
+        return false;
+    }
+}
+
+function isFxInReader() {
+    const body = document.body;
+    if (!body) return false;
+    return (
+        !body.classList.contains('st-shelf-open') &&
+        fxRuntime.keepInReader &&
+        Boolean(fxRuntime.skinId) &&
+        body.dataset.rdSkin === fxRuntime.skinId
+    );
+}
+
+function computeFxPaused() {
+    const body = document.body;
+    if (!body) return true;
+    if (document.hidden) return true;
+    const inShelf = body.classList.contains('st-shelf-open');
+    const inReader = isFxInReader();
+    if (!inShelf && !inReader) return true;
+    if (body.classList.contains('st-ws-open') && (!inShelf || !fxRuntime.keepBehindWorkspace)) return true;
+    if (body.classList.contains('st-modal-open')) return true;
+    if (body.classList.contains('st-vgrid-scrolling')) return true;
+    return false;
+}
+
+function teardownFxSleepObservers() {
+    fxRuntime.bodyObserver?.disconnect();
+    fxRuntime.bodyObserver = null;
+    if (fxRuntime.visListener) {
+        document.removeEventListener('visibilitychange', fxRuntime.visListener);
+        fxRuntime.visListener = null;
+    }
+    if (fxRuntime.motionMql && fxRuntime.motionListener) {
+        try {
+            fxRuntime.motionMql.removeEventListener?.('change', fxRuntime.motionListener);
+        } catch {
+            /* 忽略 */
+        }
+    }
+    fxRuntime.motionMql = null;
+    fxRuntime.motionListener = null;
+}
+
+function syncFxPauseAndMotion() {
+    const ctrl = fxRuntime.controller;
+    const nextPaused = computeFxPaused();
+    const nextReduced = isReducedMotion();
+    const nextInReader = isFxInReader();
+    const prevReduced = Boolean(fxRuntime.payload?.reducedMotion);
+    const prevInReader = Boolean(fxRuntime.payload?.inReader);
+    if (fxRuntime.payload && (nextReduced !== prevReduced || nextInReader !== prevInReader)) {
+        fxRuntime.payload = { ...fxRuntime.payload, reducedMotion: nextReduced, inReader: nextInReader };
+        try {
+            ctrl?.update?.(fxRuntime.payload);
+        } catch {
+            /* 忽略 */
+        }
+    }
+    if (nextPaused !== fxRuntime.paused) {
+        fxRuntime.paused = nextPaused;
+        try {
+            ctrl?.setPaused?.(nextPaused);
+        } catch {
+            /* 忽略 */
+        }
+    }
+}
+
+function installFxSleepObservers() {
+    teardownFxSleepObservers();
+    if (document.body && typeof MutationObserver === 'function') {
+        fxRuntime.bodyObserver = new MutationObserver(() => syncFxPauseAndMotion());
+        fxRuntime.bodyObserver.observe(document.body, {
+            attributes: true,
+            attributeFilter: ['class', 'data-rd-skin'],
+        });
+    }
+    fxRuntime.visListener = () => syncFxPauseAndMotion();
+    document.addEventListener('visibilitychange', fxRuntime.visListener);
+    try {
+        const mql = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
+        if (mql) {
+            fxRuntime.motionMql = mql;
+            fxRuntime.motionListener = () => syncFxPauseAndMotion();
+            mql.addEventListener?.('change', fxRuntime.motionListener);
+        }
+    } catch {
+        /* 忽略 */
+    }
+}
+
+export function unmountSkinFx() {
+    fxRuntime.seq += 1;
+    const ctrl = fxRuntime.controller;
+    fxRuntime.controller = null;
+    fxRuntime.skinId = '';
+    fxRuntime.keepBehindWorkspace = false;
+    fxRuntime.keepInReader = false;
+    fxRuntime.container = null;
+    fxRuntime.payload = null;
+    fxRuntime.paused = true;
+    teardownFxSleepObservers();
+    if (ctrl && typeof ctrl.destroy === 'function') {
+        try {
+            ctrl.destroy();
+        } catch {
+            /* 忽略 */
+        }
+    }
+    if (document.body && 'skinFxManaged' in document.body.dataset) {
+        delete document.body.dataset.skinFxManaged;
+    }
+}
+
+/**
+ * 同步当前皮肤的声明式/自定义运行时 FX 宿主（如 WebGL2 玻璃画布）。
+ * 统一托管休眠门控（离架 / 工作台 / 弹窗 / 滚动 / 隐屏 / fxLevel）。
+ */
+export function syncSkinFx(overrideSkinId = null, overrideOptions = null) {
+    const prefs = getPrefs();
+    const skinDesc = getSkinById(overrideSkinId ?? prefs.skin);
+    const fxLevel = prefs.fxLevel === 'static' || prefs.fxLevel === 'off' ? prefs.fxLevel : 'dynamic';
+    const container = document.querySelector('#st-shelf > .st-shelf-fx');
+
+    if (!skinDesc || typeof skinDesc.mountFx !== 'function' || fxLevel === 'off' || !(container instanceof HTMLElement)) {
+        unmountSkinFx();
+        return;
+    }
+
+    const rawOpts = overrideOptions ?? getSkinOptions(skinDesc.id);
+    const meta = resolveSkinMeta(skinDesc, rawOpts);
+    const nextKeepWs = Boolean(skinDesc.keepFxBehindWorkspace);
+    const nextKeepReader = Boolean(skinDesc.keepFxInReader);
+    const body = document.body;
+    const nextInReader = Boolean(
+        body && !body.classList.contains('st-shelf-open') && nextKeepReader && body.dataset.rdSkin === skinDesc.id,
+    );
+    const payload = {
+        skinId: skinDesc.id,
+        options: meta.options,
+        variant: meta.variant,
+        fxLevel,
+        reducedMotion: isReducedMotion(),
+        inReader: nextInReader,
+    };
+
+    if (body && body.dataset.skinFxManaged !== '1') {
+        body.dataset.skinFxManaged = '1';
+    }
+
+    if (fxRuntime.skinId === skinDesc.id && fxRuntime.container === container) {
+        fxRuntime.keepBehindWorkspace = nextKeepWs;
+        fxRuntime.keepInReader = nextKeepReader;
+        const latestPaused = computeFxPaused();
+        fxRuntime.payload = payload;
+        fxRuntime.paused = latestPaused;
+        if (fxRuntime.controller) {
+            try {
+                fxRuntime.controller.update?.(payload);
+                fxRuntime.controller.setPaused?.(latestPaused);
+            } catch {
+                /* 忽略 */
+            }
+        }
+        return;
+    }
+
+    unmountSkinFx();
+    const seq = ++fxRuntime.seq;
+    fxRuntime.skinId = skinDesc.id;
+    fxRuntime.keepBehindWorkspace = nextKeepWs;
+    fxRuntime.keepInReader = nextKeepReader;
+    fxRuntime.container = container;
+    fxRuntime.payload = payload;
+    fxRuntime.paused = computeFxPaused();
+    if (document.body) {
+        document.body.dataset.skinFxManaged = '1';
+    }
+    installFxSleepObservers();
+
+    const api = {
+        getState: () => fxRuntime.payload || payload,
+        isPaused: () => computeFxPaused(),
+    };
+
+    Promise.resolve()
+        .then(() => skinDesc.mountFx(container, api))
+        .then(ctrl => {
+            if (seq !== fxRuntime.seq || !container.isConnected) {
+                try {
+                    ctrl?.destroy?.();
+                } catch {
+                    /* 忽略 */
+                }
+                return;
+            }
+            fxRuntime.controller = ctrl || null;
+            const latestPaused = computeFxPaused();
+            fxRuntime.paused = latestPaused;
+            if (ctrl) {
+                try {
+                    ctrl.update?.(fxRuntime.payload || payload);
+                    ctrl.setPaused?.(latestPaused);
+                } catch {
+                    /* 忽略 */
+                }
+            }
+        })
+        .catch(err => {
+            if (seq !== fxRuntime.seq) return;
+            console.warn('[BetterTavern UI] 皮肤特效挂载失败，已降级为静态外观:', err);
+            if (document.body && 'skinFxManaged' in document.body.dataset) {
+                delete document.body.dataset.skinFxManaged;
+            }
+        });
+}
 
 function notifySkinApplied(detail) {
     for (const fn of [...skinAppliedListeners]) {
@@ -177,27 +416,66 @@ function ensureVarsStyleEl() {
     return el;
 }
 
-function writeSkinVarRule(skinId, resolved) {
+function buildShelfLayoutVars(shelfLayout) {
+    if (!shelfLayout || typeof shelfLayout !== 'object') return {};
+    const out = {};
+    if (shelfLayout.aspectRatio) out['--st-card-aspect'] = String(shelfLayout.aspectRatio);
+    if (shelfLayout.radiusCard) out['--st-r-card'] = String(shelfLayout.radiusCard);
+    if (shelfLayout.cardGap) out['--st-card-gap'] = String(shelfLayout.cardGap);
+    if (shelfLayout.cardBorder) out['--st-card-border'] = String(shelfLayout.cardBorder);
+    if (shelfLayout.cardShadow) out['--st-card-shadow'] = String(shelfLayout.cardShadow);
+    return out;
+}
+
+function writeSkinVarRule(skinId, resolved, meta = null) {
     if (!skinId || !resolved?.vars) {
         document.getElementById(VARS_STYLE_ID)?.remove();
         return;
     }
     const tone = resolved.tone === 'light' ? 'light' : 'dark';
+    const mergedVars = {
+        ...(resolved.vars || {}),
+        ...(meta?.variant?.vars || {}),
+        ...buildShelfLayoutVars(meta?.shelfLayout),
+    };
+    const surfaceDefaults = {
+        '--sh-bg-bar-float': mergedVars['--sh-bg-rail'] || mergedVars['--sh-bg-card'] || mergedVars['--sh-bg-solid'],
+        '--sh-bg-drawer': mergedVars['--sh-bg-side'] || mergedVars['--sh-bg-solid'],
+        '--sh-bg-popover': mergedVars['--sh-bg-card'] || mergedVars['--sh-bg-solid'],
+        '--sh-bg-modal': mergedVars['--sh-bg-main'] || mergedVars['--sh-bg-solid'],
+        '--sh-bar-blur': 'none',
+    };
     const allVars = {
-        ...resolved.vars,
-        ...buildNativeCompatVars(tone, resolved.vars, resolved.nativeOverrides),
+        ...surfaceDefaults,
+        ...mergedVars,
+        ...buildNativeCompatVars(tone, mergedVars, resolved.nativeOverrides),
     };
     const decls = [`    color-scheme: ${tone};`];
     for (const [key, val] of Object.entries(allVars)) {
         if (!key.startsWith('--') || val === undefined || val === null || val === '') continue;
         decls.push(`    ${key}: ${val};`);
     }
-    const css = [
-        `body.st-modern[data-sh-skin='${skinId}'] ${SHELL_ROOT_SELECTOR},`,
-        `body.st-modern[data-popup-skin='${skinId}'] ${POPUP_CONTAINERS} {`,
-        ...decls,
-        '}',
-    ].join('\n');
+    const blocks = [
+        [
+            `body.st-modern[data-sh-skin='${skinId}'] ${SHELL_ROOT_SELECTOR},`,
+            `body.st-modern[data-popup-skin='${skinId}'] ${POPUP_CONTAINERS} {`,
+            ...decls,
+            '}',
+        ].join('\n'),
+    ];
+
+    if (resolved.readerVars && typeof resolved.readerVars === 'object') {
+        const rdDecls = [];
+        for (const [key, val] of Object.entries(resolved.readerVars)) {
+            if (!key.startsWith('--') || val === undefined || val === null || val === '') continue;
+            rdDecls.push(`    ${key}: ${val};`);
+        }
+        if (rdDecls.length > 0) {
+            blocks.push([`body.st-modern[data-rd-skin='${skinId}'] {`, ...rdDecls, '}'].join('\n'));
+        }
+    }
+
+    const css = blocks.join('\n\n');
 
     const el = ensureVarsStyleEl();
     if (el.textContent !== css) {
@@ -214,12 +492,30 @@ function clearCustomBodyAttrs() {
     appliedBodyAttrKeys.clear();
 }
 
-function syncCustomBodyAttrs(skinDesc, options) {
+function syncCustomBodyAttrs(skinDesc, options, meta = null) {
     const body = document.body;
     if (!body) return;
-    const raw = typeof skinDesc?.getBodyAttrs === 'function' ? skinDesc.getBodyAttrs(options) : null;
+    const resolvedMeta = meta || resolveSkinMeta(skinDesc, options);
+    const fxLevel = getPrefs().fxLevel || 'dynamic';
     const nextAttrs = new Map();
-    if (raw && typeof raw === 'object') {
+    if (resolvedMeta.variant?.id) nextAttrs.set('data-skin-variant', resolvedMeta.variant.id);
+    if (resolvedMeta.surfaceStyle && resolvedMeta.surfaceStyle !== 'default') {
+        nextAttrs.set('data-skin-surface', resolvedMeta.surfaceStyle);
+    }
+    if (resolvedMeta.iconSet && resolvedMeta.iconSet !== 'default') {
+        nextAttrs.set('data-skin-icon-set', resolvedMeta.iconSet);
+    }
+    nextAttrs.set('data-fx-level', fxLevel);
+    if (fxLevel !== 'off' && resolvedMeta.fxPreset && resolvedMeta.fxPreset !== 'none') {
+        nextAttrs.set('data-skin-fx', resolvedMeta.fxPreset);
+    }
+
+    const attrSources = [
+        resolvedMeta.variant?.bodyAttrs,
+        typeof skinDesc?.getBodyAttrs === 'function' ? skinDesc.getBodyAttrs(resolvedMeta.options, resolvedMeta.variant) : null,
+    ];
+    for (const raw of attrSources) {
+        if (!raw || typeof raw !== 'object') continue;
         for (const [k, v] of Object.entries(raw)) {
             if (!k || v === undefined || v === null || v === '') continue;
             const attrName = k.startsWith('data-') ? k : `data-skin-${k}`;
@@ -301,8 +597,8 @@ export function getBootVeilBg(prefs = getPrefs()) {
     try {
         const skinDesc = getSkinById(prefs?.skin);
         if (skinDesc?.capabilities?.shell && typeof skinDesc.getBootBg === 'function') {
-            const opts = resolveSkinOptions(skinDesc, prefs?.skinOptions?.[skinDesc.id]);
-            const bg = skinDesc.getBootBg(opts);
+            const meta = resolveSkinMeta(skinDesc, prefs?.skinOptions?.[skinDesc.id]);
+            const bg = skinDesc.getBootBg(meta.options, meta.variant);
             if (bg) return bg;
         }
         const bodyBg = getComputedStyle(document.body).backgroundColor;
@@ -317,6 +613,7 @@ export function getBootVeilBg(prefs = getPrefs()) {
  * 卸载全部皮肤注入样式与状态属性（用于 onDisable / reloadStyles，确保 100% 还原原生酒馆）。
  */
 export function unmountSkin() {
+    unmountSkinFx();
     cssLoadSeq += 1;
     activeCssSkinId = '';
     activeCssHref = '';
@@ -337,15 +634,21 @@ export function unmountSkin() {
  */
 export function refreshSkinTokens(skinId = getPrefs().skin, overrideOptions = null, { silent = false } = {}) {
     const skinDesc = getSkinById(skinId);
-    if (!skinDesc?.capabilities?.shell) return;
-    const rawOpts = overrideOptions ?? getSkinOptions(skinDesc.id);
-    const options = resolveSkinOptions(skinDesc, rawOpts);
-    const resolved = typeof skinDesc.resolveTokens === 'function' ? skinDesc.resolveTokens(options) : null;
-    writeSkinVarRule(skinDesc.id, resolved);
-    syncCustomBodyAttrs(skinDesc, options);
+    const rawOpts = overrideOptions ?? (skinDesc ? getSkinOptions(skinDesc.id) : {});
+    const meta = resolveSkinMeta(skinDesc, rawOpts);
+    if (!skinDesc?.capabilities?.shell) {
+        writeSkinVarRule(null, null);
+        syncCustomBodyAttrs(skinDesc, meta.options, meta);
+        return;
+    }
+    const resolved =
+        typeof skinDesc.resolveTokens === 'function' ? skinDesc.resolveTokens(meta.options, meta.variant) : null;
+    writeSkinVarRule(skinDesc.id, resolved, meta);
+    syncCustomBodyAttrs(skinDesc, meta.options, meta);
+    syncSkinFx(skinDesc.id, meta.options);
     if (!silent && overrideOptions === null) {
         const scope = getPrefs().skinScope === 'shell' ? 'shell' : 'all';
-        notifySkinApplied({ phase: 'tokens', skinId: skinDesc.id, scope });
+        notifySkinApplied({ phase: 'tokens', skinId: skinDesc.id, variantId: meta.variant?.id || '', scope });
     }
 }
 
@@ -382,18 +685,20 @@ export function applySkin({
         }
     }
 
+    const meta = resolveSkinMeta(skinDesc, getSkinOptions(skinDesc.id));
     if (hasShell) {
-        const options = resolveSkinOptions(skinDesc, getSkinOptions(skinDesc.id));
-        const resolved = typeof skinDesc.resolveTokens === 'function' ? skinDesc.resolveTokens(options) : null;
-        writeSkinVarRule(skinDesc.id, resolved);
-        syncCustomBodyAttrs(skinDesc, options);
+        const resolved =
+            typeof skinDesc.resolveTokens === 'function' ? skinDesc.resolveTokens(meta.options, meta.variant) : null;
+        writeSkinVarRule(skinDesc.id, resolved, meta);
+        syncCustomBodyAttrs(skinDesc, meta.options, meta);
     } else {
         writeSkinVarRule('', null);
-        clearCustomBodyAttrs();
+        syncCustomBodyAttrs(skinDesc, meta.options, meta);
     }
 
     syncPopupSkinState();
-    notifySkinApplied({ phase: 'sync', skinId: skinDesc.id, scope, nativeSwitched: false });
+    syncSkinFx(skinDesc.id, meta.options);
+    notifySkinApplied({ phase: 'sync', skinId: skinDesc.id, variantId: meta.variant?.id || '', scope, nativeSwitched: false });
 
     const cssReady = syncSkinStylesheet(skinDesc, { forceReload: forceReloadCss, cacheBust });
     const nativeReady = syncNative

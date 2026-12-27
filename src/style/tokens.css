@@ -58,6 +58,11 @@ body.st-modern {
     --st-r-md: 10px;
     --st-r-lg: 14px;
     --st-r-pill: 999px;
+    --st-r-card: var(--st-r-md);
+    --st-card-aspect: 5 / 7;
+    --st-card-gap: 22px 16px;
+    --st-card-border: 1px solid var(--sh-line);
+    --st-card-shadow: var(--sh-shadow-sm);
 
     --st-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
 
@@ -69,6 +74,13 @@ body.st-modern {
     --sh-bg-card: #272832;
     --sh-bg-card-hover: #2e303c;
     --sh-bg-input: #17181f;
+
+    /* 四级表面不透明度协议（区分场景层 / 悬浮条与抽屉 / 强聚焦弹窗 / 实心兜底） */
+    --sh-bg-bar-float: #1b1c24;
+    --sh-bg-drawer: #1a1b22;
+    --sh-bg-popover: #272832;
+    --sh-bg-modal: #1f2027;
+    --sh-bar-blur: none;
 
     --sh-fg: #ececf2;
     --sh-fg2: rgba(236, 236, 242, 0.72);
@@ -104,6 +116,7 @@ body.st-modern {
 
     /* 阅读页控件独立配色（由 applyThemePalette 实时从当前阅读舞台采集，不接受“仅非阅读页”皮肤覆写） */
     --rd-surface: rgba(34, 35, 42, 0.94);
+    --rd-blur: none;
     --rd-hover: rgba(46, 48, 58, 0.98);
     --rd-fg: #f0f0f0;
     --rd-fg-muted: rgba(240, 240, 240, 0.72);
@@ -139,8 +152,8 @@ body.st-modern[data-st-theme-tone='light'] .st-shell-root {
  * ================================================================== */
 
 body.st-modern.st-skin-popup :is(dialog.popup:not(.transparent_dialogue_popup), .popup:not(.transparent_dialogue_popup), #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
-    background: var(--sh-bg-main) !important;
-    background-color: var(--sh-bg-main) !important;
+    background: var(--sh-bg-modal, var(--sh-bg-main)) !important;
+    background-color: var(--sh-bg-modal, var(--sh-bg-main)) !important;
     background-image: none !important;
     color: var(--sh-fg) !important;
     border: 1px solid var(--sh-line-strong) !important;
@@ -208,7 +221,7 @@ body.st-modern.st-skin-popup :is(dialog.popup, .popup, #dialogue_popup, #select_
 
 /* Select2 挂载在 body 末尾的弹出下拉层同步皮肤 */
 body.st-modern.st-skin-popup .select2-dropdown {
-    background-color: var(--sh-bg-card) !important;
+    background-color: var(--sh-bg-popover, var(--sh-bg-card)) !important;
     color: var(--sh-fg) !important;
     border: 1px solid var(--sh-line-strong) !important;
     border-radius: var(--st-r-md) !important;

@@ -45,6 +45,8 @@ const OWN_IDS = new Set([
     'st-wi-del-modal',
     'st-settings-confirm-modal',
     'st-fast-blur-layer',
+    'st-glass-bg',
+    'st-glass-rain-top',
 ]);
 
 const NATIVE_ST_IDS = new Set([

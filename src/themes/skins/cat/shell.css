@@ -1,0 +1,48 @@
+/* ------------------------------------------------------------------
+ * BetterTavern UI · 猫猫系列（艾露猫 / 蓝色猫）手账装饰与卡框样式
+ * ------------------------------------------------------------------ */
+
+/* 艾露猫：手账虚线缝线感卡片 + 顶部温暖猫爪角标 */
+body.st-modern[data-sh-skin='cat'] #st-shelf .st-book {
+    border-radius: var(--st-r-card, 16px);
+    box-shadow: var(--sh-shadow-sm);
+}
+
+body.st-modern[data-sh-skin='cat'] #st-shelf .st-book-card:hover .st-book {
+    transform: translateY(-3px) rotate(-0.35deg);
+    border-color: var(--sh-accent);
+    box-shadow: 0 8px 20px var(--sh-ring);
+}
+
+body.st-modern[data-sh-skin='cat'] #st-shelf .st-brand-mark {
+    border-radius: 12px 12px 10px 10px;
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern[data-sh-skin='cat'] #st-shelf .st-topbar::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+        90deg,
+        transparent 0 6px,
+        var(--sh-sel-line) 6px 12px
+    );
+    opacity: 0.45;
+}
+
+body.st-modern[data-sh-skin='cat'] #st-shelf .st-resume-btn,
+body.st-modern[data-sh-skin='cat'] #st-workspace .st-ws-sec-block,
+body.st-modern[data-sh-skin='cat'] #st-workspace .st-set-card {
+    border-radius: 16px;
+}
+
+/* 艾露猫与蓝色猫在星光/花瓣特效下的温和底衬保护 */
+body.st-modern[data-sh-skin='cat'][data-skin-fx]:not([data-fx-level='off']) #st-shelf .st-main {
+    background: color-mix(in srgb, var(--sh-bg-main) 88%, transparent);
+}

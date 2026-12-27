@@ -148,8 +148,31 @@ export default {
     id: 'paper',
     label: '纸质',
     icon: 'fa-solid fa-book-open',
+    category: 'editorial',
+    surfaceStyle: 'matte',
+    iconSet: 'editorial',
     description: '温暖再生纸与深色暮色双配色，支持同步至聊天页',
     optionsTitle: '纸质配色',
+    shelfLayout: {
+        aspectRatio: '5 / 7',
+        radiusCard: '10px',
+    },
+    variants: [
+        {
+            id: 'paper',
+            label: '文库纸',
+            icon: 'fa-solid fa-book-open',
+            swatch: '#e4dfd5',
+            preview: { bg: '#e4dfd5', card: '#f5f2eb', accent: '#4a6984', style: 'flat' },
+        },
+        {
+            id: 'dusk',
+            label: '暮色纸',
+            icon: 'fa-regular fa-moon',
+            swatch: '#1c2026',
+            preview: { bg: '#1a1e24', card: '#262c34', accent: '#7395b3', style: 'flat' },
+        },
+    ],
     preview: {
         bg: '#e4dfd5',
         card: '#f5f2eb',
@@ -167,19 +190,7 @@ export default {
             variant: raw?.variant === 'dusk' ? 'dusk' : 'paper',
         };
     },
-    controls: [
-        {
-            type: 'segment',
-            key: 'variant',
-            label: '纸面配色',
-            desc: '在再生纸与深色暮色纸之间切换',
-            syncNative: true,
-            options: [
-                { value: 'paper', label: '文库纸' },
-                { value: 'dusk', label: '暮色纸' },
-            ],
-        },
-    ],
+    controls: [],
     nativeThemeName: PAPER_NATIVE_THEME_NAME,
     nativeThemeNames: [PAPER_NATIVE_THEME_NAME, DUSK_NATIVE_THEME_NAME],
     nativeThemeRev: BUNKO_NATIVE_THEME_REV,

@@ -114,7 +114,7 @@ body.st-modern #st-read-sel-bar {
     max-width: calc(100vw - 16px);
     padding: 4px;
     border-radius: 12px;
-    background: var(--sh-bg-card, #272832);
+    background: var(--sh-bg-popover, var(--sh-bg-card, #272832));
     color: var(--sh-fg, #ececf2);
     border: 1px solid var(--sh-line-strong, rgba(255, 255, 255, 0.16));
     box-shadow: var(--sh-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.44));
@@ -230,7 +230,7 @@ body.st-modern #st-read-sel-bar .st-sel-arrow {
     left: var(--btu-sel-arrow-x, 50%);
     width: 8px;
     height: 8px;
-    background: var(--sh-bg-card, #272832);
+    background: var(--sh-bg-popover, var(--sh-bg-card, #272832));
     transform: translateX(-50%) rotate(45deg);
     pointer-events: none;
 }
@@ -264,7 +264,7 @@ body.st-modern #st-read-note-pop {
     gap: 10px;
     padding: 12px;
     border-radius: var(--st-r-lg, 14px);
-    background: var(--sh-bg-card, #272832);
+    background: var(--sh-bg-popover, var(--sh-bg-card, #272832));
     color: var(--sh-fg, #ececf2);
     border: 1px solid var(--sh-line-strong, rgba(255, 255, 255, 0.16));
     box-shadow: var(--sh-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.44));
@@ -390,7 +390,7 @@ body.st-modern #st-read-drawer .st-rd-panel {
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: var(--sh-bg-side, #1a1b22);
+    background: var(--sh-bg-drawer, var(--sh-bg-side, #1a1b22));
     color: var(--sh-fg, #ececf2);
     border-left: 1px solid var(--sh-line-strong, rgba(255, 255, 255, 0.16));
     box-shadow: var(--sh-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.44));

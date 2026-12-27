@@ -20,7 +20,9 @@ import {
     resolveSkinOptions,
 } from './registry.js';
 
-const MIGRATION_FLAG_KEY = 'better-tavern-ui:native-theme-migrated:v1';
+export const MANAGED_NATIVE_THEME_NAME = 'BetterTavern UI';
+
+const MIGRATION_FLAG_KEY = 'better-tavern-ui:native-theme-migrated:v2';
 const NATIVE_THEME_REV_KEY = 'better-tavern-ui:native-theme-revs:v1';
 const BUILTIN_CSS_HEADER_PREFIX = '/* BetterTavern Built-in Theme:';
 
@@ -46,7 +48,34 @@ function getExpectedThemeRev(skinDesc, themeObj = null) {
     return hashText(themeObj?.custom_css ?? '');
 }
 
-function resolveSkinNativeThemeName(skinDesc, options) {
+function getCompositeRev(skinDesc, options, themeObj = null) {
+    const baseRev = getExpectedThemeRev(skinDesc, themeObj);
+    const variantId = String(options?.variant ?? skinDesc?.defaultOptions?.variant ?? '').trim();
+    return `${skinDesc?.id || 'skin'}:${variantId || 'default'}:${baseRev}`;
+}
+
+function buildManagedThemePayload(skinDesc, options, { overrideName = '' } = {}) {
+    if (typeof skinDesc?.buildNativeTheme !== 'function') return null;
+    const raw = skinDesc.buildNativeTheme(options);
+    if (!raw || typeof raw !== 'object') return null;
+    const themeObj = { ...raw };
+    const defaultExportName = String(raw.name || `BetterTavern - ${skinDesc.label}`);
+    themeObj.name = overrideName ? String(overrideName).trim() : MANAGED_NATIVE_THEME_NAME;
+    const expectedRev = getCompositeRev(skinDesc, options, themeObj);
+    let css = String(themeObj.custom_css ?? '');
+    if (css.includes('[btu-rev:')) {
+        css = css.replace(/\[btu-rev:[^\]]*\]/g, `[btu-rev:${expectedRev}]`);
+    } else {
+        css = `${BUILTIN_CSS_HEADER_PREFIX} ${themeObj.name} [btu-rev:${expectedRev}] */\n${css}`;
+    }
+    themeObj.custom_css = css;
+    return { themeObj, expectedRev, defaultExportName };
+}
+
+function resolveSkinNativeThemeName(skinDesc, options, { managed = true } = {}) {
+    if (managed && typeof skinDesc?.buildNativeTheme === 'function') {
+        return MANAGED_NATIVE_THEME_NAME;
+    }
     if (typeof skinDesc?.getNativeThemeName === 'function') {
         const dynamicName = skinDesc.getNativeThemeName(options);
         if (dynamicName) return String(dynamicName);
@@ -56,6 +85,12 @@ function resolveSkinNativeThemeName(skinDesc, options) {
         return String(skinDesc.buildNativeTheme(options)?.name || '');
     }
     return '';
+}
+
+function isManagedOrLegacyTheme(name) {
+    const val = String(name ?? '').trim();
+    if (!val) return false;
+    return val === MANAGED_NATIVE_THEME_NAME || isBuiltinNativeThemeName(val);
 }
 
 function readInstalledRevMap() {
@@ -85,12 +120,13 @@ function writeInstalledRev(themeName, rev) {
 async function withHydratedUserSettings(fn) {
     const rt = globalThis.__TAURITAVERN_PANEL_RUNTIME__;
     const host = document.getElementById('user-settings-block');
-    const canWake = Boolean(rt && host?.isConnected && typeof rt.setVisible === 'function');
+    const slotId = host?.dataset?.ttRuntimeSlotId || 'panel:user-settings-block';
+    const canWake = Boolean(rt && host?.isConnected && slotId && typeof rt.setVisible === 'function');
     let woke = false;
 
-    if (canWake && !document.getElementById('themes')) {
+    if (canWake && (!document.getElementById('themes') || !document.getElementById('customCSS'))) {
         try {
-            rt.setVisible('user-settings-block', true);
+            rt.setVisible(slotId, true);
             rt.reconcile?.();
             woke = true;
             const deadline = Date.now() + 480;
@@ -105,9 +141,14 @@ async function withHydratedUserSettings(fn) {
     try {
         return await fn();
     } finally {
-        if (woke && host?.isConnected && !host.classList.contains('openDrawer')) {
+        if (
+            woke &&
+            host?.isConnected &&
+            !host.classList.contains('openDrawer') &&
+            !host.classList.contains('st-ws-hosted')
+        ) {
             try {
-                rt.setVisible('user-settings-block', false);
+                rt.setVisible(slotId, false);
                 rt.reconcile?.();
             } catch {
                 /* 忽略 */
@@ -165,9 +206,22 @@ async function saveThemeToServer(targetName, themeObj, puMod) {
     }
 }
 
+const COLOR_THEME_VAR_MAP = [
+    ['main_text_color', '--SmartThemeBodyColor'],
+    ['italics_text_color', '--SmartThemeEmColor'],
+    ['underline_text_color', '--SmartThemeUnderlineColor'],
+    ['quote_text_color', '--SmartThemeQuoteColor'],
+    ['blur_tint_color', '--SmartThemeBlurTintColor'],
+    ['chat_tint_color', '--SmartThemeChatTintColor'],
+    ['user_mes_blur_tint_color', '--SmartThemeUserMesBlurTintColor'],
+    ['bot_mes_blur_tint_color', '--SmartThemeBotMesBlurTintColor'],
+    ['shadow_color', '--SmartThemeShadowColor'],
+    ['border_color', '--SmartThemeBorderColor'],
+];
+
 /**
- * 若当前激活的正是本内置主题且未被用户彻底替换为其他自定义 CSS，实时同步最新 custom_css，
- * 消除 power-user.js 私有 themes[] 缓存要等下次整页刷新才生效的延迟。
+ * 若当前激活的正是托管主题且未被用户彻底替换为其他自定义 CSS，实时同步配色变量与 custom_css，
+ * 使单槽位「BetterTavern UI」在切换皮肤或深浅变体时无需刷新整页即刻生效。
  */
 function applyLiveCustomCssIfBuiltIn(themeObj, puMod) {
     if (!themeObj?.name || typeof themeObj.custom_css !== 'string') return false;
@@ -175,31 +229,56 @@ function applyLiveCustomCssIfBuiltIn(themeObj, puMod) {
     if (pu && pu.theme !== themeObj.name) return false;
     const curCss = String(pu?.custom_css ?? '').trim();
     if (curCss && !curCss.startsWith(BUILTIN_CSS_HEADER_PREFIX)) return false;
-    if (curCss === themeObj.custom_css.trim()) return false;
+
+    let changed = false;
+    const rootStyle = document.documentElement?.style;
+    for (const [propKey, cssVar] of COLOR_THEME_VAR_MAP) {
+        const val = themeObj[propKey];
+        if (typeof val !== 'string' || !val) continue;
+        if (pu && pu[propKey] !== val) {
+            pu[propKey] = val;
+            changed = true;
+        }
+        if (rootStyle) {
+            rootStyle.setProperty(cssVar, val);
+            if (propKey === 'main_text_color') {
+                const m = val.match(/\(([^)]+)\)/);
+                const parts = m?.[1]?.split(',').map(s => s.trim()) || [];
+                if (parts.length >= 3) {
+                    rootStyle.setProperty('--SmartThemeCheckboxBgColorR', parts[0]);
+                    rootStyle.setProperty('--SmartThemeCheckboxBgColorG', parts[1]);
+                    rootStyle.setProperty('--SmartThemeCheckboxBgColorB', parts[2]);
+                    if (parts[3] !== undefined) rootStyle.setProperty('--SmartThemeCheckboxBgColorA', parts[3]);
+                }
+            } else if (propKey === 'blur_tint_color') {
+                document.querySelector('meta[name=theme-color]')?.setAttribute('content', val);
+            }
+        }
+    }
+
+    if (curCss === themeObj.custom_css.trim()) return changed;
 
     const textarea = document.getElementById('customCSS');
     if (textarea instanceof HTMLTextAreaElement) {
         textarea.value = themeObj.custom_css;
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
-        return true;
     }
 
-    if (pu) {
+    if (pu && pu.custom_css !== themeObj.custom_css) {
         pu.custom_css = themeObj.custom_css;
     }
     const styleEl = document.getElementById('custom-style');
-    if (styleEl) {
+    if (styleEl && styleEl.textContent !== themeObj.custom_css) {
         styleEl.textContent = themeObj.custom_css;
     }
     return true;
 }
 
-async function ensureBuiltinThemeInstalled(skinDesc, options, { currentNativeTheme = '', puMod = null } = {}) {
-    if (typeof skinDesc?.buildNativeTheme !== 'function') return { ok: false, themeObj: null, expectedRev: '' };
-    const themeObj = skinDesc.buildNativeTheme(options);
-    if (!themeObj?.name) return { ok: false, themeObj: null, expectedRev: '' };
+async function ensureBuiltinThemeInstalled(skinDesc, options, { currentNativeTheme = '', puMod = null, overrideName = '' } = {}) {
+    const built = buildManagedThemePayload(skinDesc, options, { overrideName });
+    if (!built?.themeObj?.name) return { ok: false, themeObj: null, expectedRev: '' };
+    const { themeObj, expectedRev } = built;
     const targetName = themeObj.name;
-    const expectedRev = getExpectedThemeRev(skinDesc, themeObj);
     const mod = puMod || (await getPowerUserMod());
 
     if (getThemeSelectOptions().includes(targetName)) {
@@ -339,7 +418,7 @@ export function syncNativeBuiltinTheme({ skin, skinScope, userAction = false, pr
                     const targetName = resolveSkinNativeThemeName(skinDesc, options);
                     if (!targetName) return;
 
-                    if (currentNativeTheme && !isBuiltinNativeThemeName(currentNativeTheme)) {
+                    if (currentNativeTheme && !isManagedOrLegacyTheme(currentNativeTheme)) {
                         if (prefs.prevNativeTheme !== currentNativeTheme) {
                             setPref('prevNativeTheme', currentNativeTheme);
                         }
@@ -353,7 +432,7 @@ export function syncNativeBuiltinTheme({ skin, skinScope, userAction = false, pr
                         const switched = await switchNativeThemeTo(targetName);
                         if (switched) result = { switched: true, targetName };
                     }
-                    // 若本会话刚升级过磁盘主题，ST 内存 themes[] 可能仍为旧副本，切换后再补同步实时 CSS
+                    // 若本会话更新过托管槽位主题，切换后再补同步实时配色与 CSS
                     if (ok && themeObj) {
                         const liveCss = String(puMod?.power_user?.custom_css ?? '');
                         if (
@@ -368,16 +447,16 @@ export function syncNativeBuiltinTheme({ skin, skinScope, userAction = false, pr
                 }
 
                 // 仅在用户主动切离「全部界面」且当前仍处于本插件内置主题时还原原主题
-                if (userAction && isBuiltinNativeThemeName(currentNativeTheme)) {
+                if (userAction && isManagedOrLegacyTheme(currentNativeTheme)) {
                     const options = getThemeSelectOptions();
                     const saved = String(prevNativeTheme || getPrefs().prevNativeTheme || '').trim();
                     const restoreTarget =
                         (saved &&
-                            !isBuiltinNativeThemeName(saved) &&
+                            !isManagedOrLegacyTheme(saved) &&
                             (options.length === 0 || options.includes(saved)) &&
                             saved) ||
-                        options.find(n => /^Default\b/i.test(n) && !isBuiltinNativeThemeName(n)) ||
-                        options.find(n => !isBuiltinNativeThemeName(n)) ||
+                        options.find(n => /^Default\b/i.test(n) && !isManagedOrLegacyTheme(n)) ||
+                        options.find(n => !isManagedOrLegacyTheme(n)) ||
                         '';
                     if (restoreTarget && restoreTarget !== currentNativeTheme) {
                         const switched = await switchNativeThemeTo(restoreTarget);
@@ -407,12 +486,9 @@ export async function refreshBuiltinNativeThemeIfOutdated() {
     }
 
     const options = resolveSkinOptions(skinDesc, getSkinOptions(skinDesc.id));
-    const targetName = resolveSkinNativeThemeName(skinDesc, options);
-    const fastExpectedRev =
-        skinDesc.nativeThemeRev !== undefined && skinDesc.nativeThemeRev !== null
-            ? String(skinDesc.nativeThemeRev)
-            : '';
-    if (targetName && fastExpectedRev && readInstalledRevMap()[targetName] === fastExpectedRev) {
+    const targetName = MANAGED_NATIVE_THEME_NAME;
+    const fastExpectedRev = getCompositeRev(skinDesc, options);
+    if (fastExpectedRev && readInstalledRevMap()[targetName] === fastExpectedRev) {
         return false;
     }
 
@@ -427,8 +503,7 @@ export async function refreshBuiltinNativeThemeIfOutdated() {
                 const currentNativeTheme = String(
                     puMod?.power_user?.theme || (sel instanceof HTMLSelectElement ? sel.value : '') || '',
                 ).trim();
-                const name = targetName || skinDesc.buildNativeTheme(options)?.name || '';
-                if (!name || currentNativeTheme !== name) return;
+                if (currentNativeTheme !== targetName) return;
                 const { ok } = await ensureBuiltinThemeInstalled(skinDesc, options, {
                     currentNativeTheme,
                     puMod,
@@ -485,7 +560,33 @@ export function uninstallNativeThemeChangeListener() {
     externalThemeChangeCb = null;
 }
 
-/** 老版本升级一次性迁移：若之前已开启带阅读页能力的内置主题全开启模式，自动迁移为原生主题 */
+export async function exportSkinAsNativeTheme({ skinId = getPrefs().skin, customName = '' } = {}) {
+    const skinDesc = getSkinById(skinId);
+    if (!skinDesc?.capabilities?.reader || typeof skinDesc.buildNativeTheme !== 'function') {
+        return { ok: false, name: '', reason: '当前主题不包含酒馆阅读页独立包' };
+    }
+    const options = resolveSkinOptions(skinDesc, getSkinOptions(skinDesc.id));
+    const previewBuild = buildManagedThemePayload(skinDesc, options);
+    const targetName = String(customName || previewBuild?.defaultExportName || `BetterTavern - ${skinDesc.label}`).trim();
+    let result = { ok: false, name: targetName };
+    syncChain = syncChain
+        .catch(() => {})
+        .then(async () => {
+            await withHydratedUserSettings(async () => {
+                const puMod = await getPowerUserMod();
+                const { ok } = await ensureBuiltinThemeInstalled(skinDesc, options, {
+                    currentNativeTheme: readCurrentNativeTheme(puMod),
+                    puMod,
+                    overrideName: targetName,
+                });
+                if (ok) result = { ok: true, name: targetName };
+            });
+        });
+    await syncChain;
+    return result;
+}
+
+/** 老版本升级一次性迁移：若之前使用旧版「BetterTavern - *」主题名，统一收敛至单槽位「BetterTavern UI」 */
 export async function migrateLegacyNativeThemeIfNeeded() {
     try {
         if (localStorage.getItem(MIGRATION_FLAG_KEY) === '1') return false;

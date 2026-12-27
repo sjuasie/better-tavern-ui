@@ -46,6 +46,22 @@ body.st-modern.st-shelf-open #chat {
  * 一、全宽顶栏
  * ================================================================== */
 
+body.st-modern #st-shelf > .st-shelf-fx {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity 220ms ease;
+}
+
+body.st-modern #st-shelf > .st-topbar,
+body.st-modern #st-shelf > .st-body {
+    position: relative;
+    z-index: 1;
+}
+
 body.st-modern #st-shelf .st-topbar {
     flex: 0 0 var(--st-topbar-h);
     height: var(--st-topbar-h);
@@ -874,6 +890,11 @@ body.st-modern #st-shelf .st-tools {
     flex: 0 0 auto;
 }
 
+/* 语义分组容器：所有非合并主题默认 display: contents（零布局入侵），按需由特定皮肤接管为 | 分隔胶囊 */
+body.st-modern #st-shelf .st-tool-group {
+    display: contents;
+}
+
 body.st-modern #st-shelf .st-temp-chat-btn {
     display: inline-flex;
     align-items: center;
@@ -1341,7 +1362,7 @@ body.st-modern #st-shelf .st-main-scroll {
 body.st-modern #st-shelf .st-grid[data-view='cover'] {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--st-card-w, 156px), 1fr));
-    gap: 22px 16px;
+    gap: var(--st-card-gap, 22px 16px);
     padding: 20px 22px 52px;
     align-content: start;
 }
@@ -1358,12 +1379,12 @@ body.st-modern #st-shelf .st-book-card {
 
 body.st-modern #st-shelf .st-book {
     position: relative;
-    aspect-ratio: 5 / 7;
-    border-radius: var(--st-r-md);
+    aspect-ratio: var(--st-card-aspect, 5 / 7);
+    border-radius: var(--st-r-card, var(--st-r-md));
     overflow: hidden;
     background: var(--sh-bg-card);
-    border: 1px solid var(--sh-line);
-    box-shadow: var(--sh-shadow-sm);
+    border: var(--st-card-border, 1px solid var(--sh-line));
+    box-shadow: var(--st-card-shadow, var(--sh-shadow-sm));
     cursor: pointer;
     box-sizing: border-box;
     transition: border-color 140ms ease, transform 140ms ease;
@@ -2136,7 +2157,7 @@ body.st-modern #st-shelf .st-empty-desc {
         box-sizing: border-box;
     }
 
-    body.st-modern #st-shelf .st-tools > .st-pop-wrap {
+    body.st-modern #st-shelf .st-tools .st-pop-wrap {
         min-width: 0;
         flex: 0 1 auto;
     }
@@ -4681,4 +4702,125 @@ body.st-modern #st-update-modal .st-upd-link:hover {
     body.st-modern #st-shelf .st-mob-fold-btn i {
         transition: none !important;
     }
+
+    body.st-modern #st-shelf > .st-shelf-fx,
+    body.st-modern #st-shelf > .st-shelf-fx::before,
+    body.st-modern #st-shelf > .st-shelf-fx::after {
+        animation: none !important;
+    }
+}
+
+/* ==================================================================
+ * 书架底层 GPU 氛围特效槽位（.st-shelf-fx，严格只读背景层 + 自动休眠门控）
+ * ================================================================== */
+
+body.st-modern:not(.st-shelf-open) #st-shelf > .st-shelf-fx,
+body.st-modern.st-ws-open #st-shelf > .st-shelf-fx,
+body.st-modern[data-fx-level='off'] #st-shelf > .st-shelf-fx {
+    display: none !important;
+}
+
+body.st-modern[data-skin-fx]:not([data-fx-level='off']) #st-shelf > .st-shelf-fx,
+body.st-modern[data-skin-fx-managed='1']:not([data-fx-level='off']) #st-shelf > .st-shelf-fx {
+    opacity: 1;
+}
+
+body.st-modern[data-skin-fx-managed='1'] #st-shelf > .st-shelf-fx::before,
+body.st-modern[data-skin-fx-managed='1'] #st-shelf > .st-shelf-fx::after {
+    content: none !important;
+    display: none !important;
+}
+
+body.st-modern[data-fx-level='static'] #st-shelf > .st-shelf-fx,
+body.st-modern[data-fx-level='static'] #st-shelf > .st-shelf-fx::before,
+body.st-modern[data-fx-level='static'] #st-shelf > .st-shelf-fx::after {
+    animation: none !important;
+}
+
+body.st-modern.st-vgrid-scrolling #st-shelf > .st-shelf-fx,
+body.st-modern.st-vgrid-scrolling #st-shelf > .st-shelf-fx::before,
+body.st-modern.st-vgrid-scrolling #st-shelf > .st-shelf-fx::after {
+    animation-play-state: paused !important;
+}
+
+@keyframes btu-fx-rain-drift {
+    0% { transform: translate3d(0, -140px, 0); }
+    100% { transform: translate3d(-12px, 0, 0); }
+}
+
+@keyframes btu-fx-snow-drift {
+    0% { transform: translate3d(-16px, -180px, 0); }
+    50% { transform: translate3d(14px, -90px, 0); }
+    100% { transform: translate3d(-16px, 0, 0); }
+}
+
+@keyframes btu-fx-twinkle-drift {
+    0% { transform: translate3d(0, 0, 0); opacity: 0.45; }
+    50% { transform: translate3d(8px, -12px, 0); opacity: 0.85; }
+    100% { transform: translate3d(0, 0, 0); opacity: 0.45; }
+}
+
+/* 雨窗质感（磨砂微格 + 双层纯 GPU SVG 晶莹雨珠下滑，不占主线程/零实时 backdrop 重算） */
+body.st-modern[data-skin-fx='rain']:not([data-fx-level='off']) #st-shelf > .st-shelf-fx::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+        radial-gradient(ellipse 68% 54% at 14% 12%, rgba(255, 255, 255, 0.22) 0%, transparent 66%);
+    background-size: 28px 28px, 28px 28px, 100% 100%;
+    opacity: 0.72;
+}
+
+body.st-modern[data-skin-fx='rain']:not([data-fx-level='off']) #st-shelf > .st-shelf-fx::after {
+    content: '';
+    position: absolute;
+    inset: -140px -24px 0 -24px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='140' viewBox='0 0 220 140'%3E%3Cg fill='none'%3E%3Cellipse cx='26' cy='22' rx='3.2' ry='4.6' fill='rgba(255,255,255,0.22)' stroke='rgba(255,255,255,0.5)' stroke-width='.9'/%3E%3Ccircle cx='25' cy='20.5' r='1' fill='rgba(255,255,255,0.75)'/%3E%3Cellipse cx='88' cy='58' rx='4.2' ry='6.2' fill='rgba(255,255,255,0.18)' stroke='rgba(255,255,255,0.46)' stroke-width='1'/%3E%3Ccircle cx='86.6' cy='55.8' r='1.3' fill='rgba(255,255,255,0.78)'/%3E%3Cpath d='M88 38c0 9-1 14 0 18' stroke='rgba(255,255,255,0.28)' stroke-width='1.2' stroke-linecap='round'/%3E%3Cellipse cx='152' cy='32' rx='2.6' ry='3.8' fill='rgba(255,255,255,0.2)' stroke='rgba(255,255,255,0.45)' stroke-width='.8'/%3E%3Cellipse cx='192' cy='96' rx='4.8' ry='6.8' fill='rgba(255,255,255,0.18)' stroke='rgba(255,255,255,0.48)' stroke-width='1'/%3E%3Ccircle cx='190.4' cy='93.5' r='1.4' fill='rgba(255,255,255,0.82)'/%3E%3Cpath d='M192 70c0 12 0 18 0 21' stroke='rgba(255,255,255,0.24)' stroke-width='1.3' stroke-linecap='round'/%3E%3Cellipse cx='54' cy='108' rx='2.8' ry='4.2' fill='rgba(255,255,255,0.18)' stroke='rgba(255,255,255,0.42)' stroke-width='.8'/%3E%3Cellipse cx='128' cy='116' rx='3.6' ry='5.2' fill='rgba(255,255,255,0.16)' stroke='rgba(255,255,255,0.42)' stroke-width='.9'/%3E%3C/g%3E%3C/svg%3E");
+    background-size: 220px 140px;
+    will-change: transform;
+    animation: btu-fx-rain-drift 9.5s linear infinite;
+}
+
+/* 飞雪质感 */
+body.st-modern[data-skin-fx='snow']:not([data-fx-level='off']) #st-shelf > .st-shelf-fx::after {
+    content: '';
+    position: absolute;
+    inset: -180px -24px 0 -24px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Ccircle cx='28' cy='34' r='2.2' fill='rgba(255,255,255,0.52)'/%3E%3Ccircle cx='108' cy='22' r='1.5' fill='rgba(255,255,255,0.4)'/%3E%3Ccircle cx='152' cy='86' r='2.8' fill='rgba(255,255,255,0.45)'/%3E%3Ccircle cx='66' cy='124' r='1.8' fill='rgba(255,255,255,0.38)'/%3E%3Ccircle cx='134' cy='154' r='2.1' fill='rgba(255,255,255,0.48)'/%3E%3C/svg%3E");
+    background-size: 180px 180px;
+    will-change: transform;
+    animation: btu-fx-snow-drift 13s linear infinite;
+}
+
+/* 素雾微格 */
+body.st-modern[data-skin-fx='mist']:not([data-fx-level='off']) #st-shelf > .st-shelf-fx::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image:
+        radial-gradient(64% 52% at 22% 18%, rgba(255, 255, 255, 0.14) 0%, transparent 70%),
+        radial-gradient(54% 48% at 84% 78%, rgba(255, 255, 255, 0.1) 0%, transparent 72%);
+}
+
+/* 星芒 / 花瓣氛围 */
+body.st-modern[data-skin-fx='sparkles']:not([data-fx-level='off']) #st-shelf > .st-shelf-fx::after {
+    content: '';
+    position: absolute;
+    inset: -24px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'%3E%3Cpath d='M36 22l3 8 8 3-8 3-3 8-3-8-8-3 8-3zM146 64l2.4 6.2 6.2 2.4-6.2 2.4-2.4 6.2-2.4-6.2-6.2-2.4 6.2-2.4zM82 142l3.2 8.4 8.4 3.2-8.4 3.2-3.2 8.4-3.2-8.4-8.4-3.2 8.4-3.2z' fill='rgba(255,214,128,0.45)'/%3E%3Ccircle cx='168' cy='168' r='2.2' fill='rgba(255,255,255,0.42)'/%3E%3C/svg%3E");
+    background-size: 200px 200px;
+    will-change: transform, opacity;
+    animation: btu-fx-twinkle-drift 7.5s ease-in-out infinite;
+}
+
+body.st-modern[data-skin-fx='petals']:not([data-fx-level='off']) #st-shelf > .st-shelf-fx::after {
+    content: '';
+    position: absolute;
+    inset: -180px -24px 0 -24px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='180' viewBox='0 0 200 180'%3E%3Cpath d='M36 26c6 0 10 5 8 11-5 2-11-3-8-11zM122 68c7-1 11 4 9 10-6 2-12-3-9-10zM172 132c6 1 9 6 7 11-5 1-10-4-7-11zM68 136c6 0 9 5 7 10-5 2-10-3-7-10z' fill='rgba(255,176,204,0.34)'/%3E%3C/svg%3E");
+    background-size: 200px 180px;
+    will-change: transform;
+    animation: btu-fx-snow-drift 15s linear infinite;
 }

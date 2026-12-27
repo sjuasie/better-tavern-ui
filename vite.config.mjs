@@ -25,9 +25,10 @@ function stripCssEntryStubs() {
 
 export default defineConfig(({ mode }) => {
     const isDev = mode === 'development';
-    const buildTag = isDev ? `${version}+dev.${Date.now().toString(36)}` : version;
+    const buildTag = `${version}+${isDev ? 'dev.' : ''}${Date.now().toString(36)}`;
 
     return {
+        base: './',
         define: {
             __BTU_BUILD_TAG__: JSON.stringify(buildTag),
             __BTU_DEV__: JSON.stringify(isDev),
@@ -55,6 +56,8 @@ export default defineConfig(({ mode }) => {
                     'style/reader-tools': resolve(__dirname, 'src/style/reader-tools.css'),
                     'themes/skins/paper/shell': resolve(__dirname, 'src/themes/skins/paper/shell.css'),
                     'themes/skins/glass/shell': resolve(__dirname, 'src/themes/skins/glass/shell.css'),
+                    'themes/skins/cat/shell': resolve(__dirname, 'src/themes/skins/cat/shell.css'),
+                    'themes/skins/anime/shell': resolve(__dirname, 'src/themes/skins/anime/shell.css'),
                 },
                 external: id => /^\/script(\.js|s\/)/.test(id),
                 preserveEntrySignatures: 'allow-extension',
