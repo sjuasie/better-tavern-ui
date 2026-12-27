@@ -6,6 +6,7 @@ export default {
     id: 'theme',
     label: '跟随主题',
     icon: 'fa-solid fa-circle-half-stroke',
+    category: 'native',
     description: '跟随酒馆当前主题与自定义样式',
     preview: {
         bg: '#232630',

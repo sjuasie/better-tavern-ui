@@ -276,6 +276,9 @@ export default {
     id: 'light',
     label: '极简',
     icon: 'fa-regular fa-sun',
+    category: 'minimal',
+    surfaceStyle: 'flat',
+    iconSet: 'default',
     description: '清爽克制的纯色书架与设置页，内置多套明暗配色，聊天页保持当前主题',
     optionsTitle: '极简配色',
     preview: {

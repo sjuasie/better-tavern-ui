@@ -1417,6 +1417,7 @@ function flushDeferredShelfImages() {
     window.clearTimeout(vgrid.fastScrollIdleTimer);
     vgrid.fastScrollIdleTimer = 0;
     vgrid.isFastScrolling = false;
+    document.body?.classList.remove('st-vgrid-scrolling');
     const grid = state.els?.grid;
     if (!grid) return;
     const prioImgs = grid.querySelectorAll('img.st-book-img[data-src][data-prio="high"]');
@@ -1525,7 +1526,8 @@ function computeVirtualGeometry(view, prefs, rows, hasWorldSlot) {
     }
 
     const totalRows = Math.ceil(rows.length / cols);
-    const layoutKey = `${view}|${isMob ? 'm' : 'd'}|${cols}|${Math.round(colW * 2)}|${hasWorldSlot ? 1 : 0}|${prefs.showTime ? 1 : 0}|${prefs.showBadge ? 1 : 0}`;
+    const activeVariant = String(prefs.skinOptions?.[prefs.skin]?.variant || '');
+    const layoutKey = `${view}|${isMob ? 'm' : 'd'}|${cols}|${Math.round(colW * 2)}|${hasWorldSlot ? 1 : 0}|${prefs.showTime ? 1 : 0}|${prefs.showBadge ? 1 : 0}|${prefs.skin}|${activeVariant}|${prefs.skinScope}`;
     const cachedStride = vgrid.strideCache.get(layoutKey);
 
     let estStride = cachedStride || 0;
@@ -1705,6 +1707,9 @@ function handleMainScroll() {
 
     if (velocity > FAST_SCROLL_VELOCITY_PX) {
         vgrid.isFastScrolling = true;
+        if (getPrefs().fxLevel === 'dynamic') {
+            document.body?.classList.add('st-vgrid-scrolling');
+        }
         cancelCoverWarmup();
         window.clearTimeout(vgrid.fastScrollIdleTimer);
         vgrid.fastScrollIdleTimer = window.setTimeout(flushDeferredShelfImages, FAST_SCROLL_SETTLE_MS);
@@ -2023,6 +2028,7 @@ function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
         vgrid.renderSeq += 1;
         if (resetScroll) vgrid.scrollDir = 1;
         vgrid.isFastScrolling = false;
+        document.body?.classList.remove('st-vgrid-scrolling');
         window.clearTimeout(vgrid.fastScrollIdleTimer);
         vgrid.fastScrollIdleTimer = 0;
         renderVirtualWindow({ forceFull: true });
@@ -2108,22 +2114,24 @@ function renderCharBatchBar(visibleRows = state.lastVisibleRows, snap = getShelf
             <span class="st-cbar-drag-hint"><i class="fa-solid fa-up-down-left-right"></i> 可拖动卡片到左侧标签、收藏或上方删除区</span>
         </div>
         <div class="st-cbar-ops">
-            <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="tags"${selCount === 0 ? ' disabled' : ''}>
-                <i class="fa-solid fa-tags"></i><span>添加标签</span>
-            </button>
-            <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="bind-embedded-worlds"${selCount === 0 ? ' disabled' : ''} title="为已选中且未绑定世界书的角色卡一键导入并绑定内嵌世界书">
-                <i class="fa-solid fa-book-bookmark"></i><span>绑定内嵌世界书</span>
-            </button>
-            ${
-                inTagFilter
-                    ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="remove-cur-tag"${selCount === 0 ? ' disabled' : ''} title="将已选角色卡移出当前标签「${esc(singleFilterTag)}」">
-                           <i class="fa-solid fa-tag"></i><span>移出此标签</span>
-                       </button>`
-                    : ''
-            }
-            <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="fav"${selCount === 0 ? ' disabled' : ''}>
-                <i class="fa-${allFav ? 'regular' : 'solid'} fa-star"></i><span>${allFav ? '取消收藏' : '收藏'}</span>
-            </button>
+            <div class="st-tool-group" data-group="batch-ops">
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="tags"${selCount === 0 ? ' disabled' : ''}>
+                    <i class="fa-solid fa-tags"></i><span>添加标签</span>
+                </button>
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="bind-embedded-worlds"${selCount === 0 ? ' disabled' : ''} title="为已选中且未绑定世界书的角色卡一键导入并绑定内嵌世界书">
+                    <i class="fa-solid fa-book-bookmark"></i><span>绑定内嵌世界书</span>
+                </button>
+                ${
+                    inTagFilter
+                        ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="remove-cur-tag"${selCount === 0 ? ' disabled' : ''} title="将已选角色卡移出当前标签「${esc(singleFilterTag)}」">
+                               <i class="fa-solid fa-tag"></i><span>移出此标签</span>
+                           </button>`
+                        : ''
+                }
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="fav"${selCount === 0 ? ' disabled' : ''}>
+                    <i class="fa-${allFav ? 'regular' : 'solid'} fa-star"></i><span>${allFav ? '取消收藏' : '收藏'}</span>
+                </button>
+            </div>
             <button type="button" class="st-btn st-btn-danger st-btn-xs" data-cbar="delete"${selCount === 0 ? ' disabled' : ''}>
                 <i class="fa-solid fa-trash-can"></i><span>删除${selCount > 0 ? `(${selCount})` : ''}</span>
             </button>
@@ -4788,6 +4796,7 @@ function buildDom() {
     shelf.setAttribute('aria-label', '角色卡书架');
     const brandName = isTauriTavern() ? 'TauriTavern' : 'SillyTavern';
     shelf.innerHTML = `
+        <div class="st-shelf-fx" aria-hidden="true"></div>
         <header class="st-topbar">
             <div class="st-brand">
                 <span class="st-brand-mark" aria-hidden="true"><i class="fa-solid fa-book-open"></i></span>
@@ -4853,6 +4862,7 @@ function buildDom() {
                     <div class="st-mob-tray">
                         <div class="st-mob-tray-inner">
                             <div class="st-tools">
+                        <div class="st-tool-group" data-group="shelf-view">
                         <button type="button" class="st-temp-chat-btn" data-act="temp-chat" title="开始临时聊天（不创建角色卡、不保存记录）">
                             <i class="fa-regular fa-comment-dots"></i>
                             <span>临时聊天</span>
@@ -4904,6 +4914,7 @@ function buildDom() {
                             <div class="st-pop-menu st-sort-menu">
                                 ${SORTS.map(s => `<button type="button" data-sort="${s.id}">${s.label}</button>`).join('')}
                             </div>
+                        </div>
                         </div>
 
                         <div class="st-pop-wrap">
@@ -6073,7 +6084,14 @@ function buildDom() {
             if (mainChanged || skinChanged || mobToolbarModeChanged) state.dirty = true;
             return;
         }
-        if (skinChanged) renderTopbar();
+        if (skinChanged) {
+            vgrid.strideCache.clear();
+            renderTopbar();
+            if (vgrid.active) {
+                vgrid.prefsSnap = { ...getPrefs() };
+                renderVirtualWindow({ forceFull: false });
+            }
+        }
         if (mainChanged) renderMain(getShelfSnap(), { resetScroll: resetOrderChanged });
     });
 

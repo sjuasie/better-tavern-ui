@@ -19,6 +19,8 @@ const REQUIRED_DIST_FILES = [
     'dist/style/reader-tools.css',
     'dist/themes/skins/paper/shell.css',
     'dist/themes/skins/glass/shell.css',
+    'dist/themes/skins/cat/shell.css',
+    'dist/themes/skins/anime/shell.css',
 ];
 
 const REQUIRED_EXPORTS = ['activate', 'onEnable', 'onDisable', 'onClean'];
@@ -320,6 +322,8 @@ if (!syntaxOnly) {
     checkCssBracesAndScope('dist/style/reader-tools.css');
     checkCssBracesAndScope('dist/themes/skins/paper/shell.css');
     checkCssBracesAndScope('dist/themes/skins/glass/shell.css');
+    checkCssBracesAndScope('dist/themes/skins/cat/shell.css');
+    checkCssBracesAndScope('dist/themes/skins/anime/shell.css');
 }
 
 if (errors.length > 0) {

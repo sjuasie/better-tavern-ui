@@ -7,9 +7,54 @@ import themeSkin from './skins/theme.js';
 import lightSkin from './skins/light/index.js';
 import paperSkin from './skins/paper/index.js';
 import glassSkin from './skins/glass/index.js';
+import catSkin from './skins/cat/index.js';
+import animeSkin from './skins/anime/index.js';
 
 const skins = new Map();
 const changeListeners = new Set();
+
+function normalizeVariantList(rawVariants) {
+    if (!Array.isArray(rawVariants)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const v of rawVariants) {
+        if (!v || typeof v !== 'object') continue;
+        const id = String(v.id ?? '').trim();
+        if (!id || !/^[a-z0-9_-]+$/i.test(id) || seen.has(id)) continue;
+        seen.add(id);
+        out.push({
+            ...v,
+            id,
+            label: String(v.label ?? id).trim() || id,
+        });
+    }
+    return out;
+}
+
+function normalizeFxPresets(rawFx) {
+    if (!Array.isArray(rawFx)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of rawFx) {
+        if (typeof item === 'string') {
+            const id = item.trim();
+            if (!id || seen.has(id)) continue;
+            seen.add(id);
+            out.push({ id, label: id });
+            continue;
+        }
+        if (!item || typeof item !== 'object') continue;
+        const id = String(item.id ?? '').trim();
+        if (!id || !/^[a-z0-9_-]+$/i.test(id) || seen.has(id)) continue;
+        seen.add(id);
+        out.push({
+            id,
+            label: String(item.label ?? id).trim() || id,
+            hint: item.hint ? String(item.hint) : '',
+        });
+    }
+    return out;
+}
 
 function normalizeSkinDescriptor(raw) {
     if (!raw || typeof raw !== 'object') return null;
@@ -19,17 +64,39 @@ function normalizeSkinDescriptor(raw) {
     const capabilities = {
         shell: Boolean(raw.capabilities?.shell),
         reader: Boolean(raw.capabilities?.reader),
+        nativeSync: Boolean(raw.capabilities?.nativeSync ?? raw.capabilities?.reader),
     };
+    const variants = normalizeVariantList(raw.variants);
+    const fxPresets = normalizeFxPresets(raw.fxPresets);
+    const defaultOptions =
+        raw.defaultOptions && typeof raw.defaultOptions === 'object' ? { ...raw.defaultOptions } : {};
+    if (variants.length > 0 && !defaultOptions.variant) {
+        defaultOptions.variant = variants[0].id;
+    }
+    const defaultFx = typeof raw.defaultFx === 'string' && raw.defaultFx.trim() ? raw.defaultFx.trim() : 'none';
+    if (fxPresets.length > 0 && defaultOptions.fx === undefined) {
+        defaultOptions.fx = defaultFx;
+    }
     return {
         ...raw,
         id,
         label,
+        badge: String(raw.badge ?? '').trim(),
+        locked: Boolean(raw.locked),
+        lockedReason: String(raw.lockedReason ?? '该主题尚未完成，敬请期待').trim() || '该主题尚未完成，敬请期待',
         icon: String(raw.icon ?? 'fa-solid fa-palette'),
         description: String(raw.description ?? ''),
-        inTopbarCycle: raw.inTopbarCycle !== false,
+        category: String(raw.category ?? 'custom'),
+        inTopbarCycle: !raw.locked && raw.inTopbarCycle !== false,
+        surfaceStyle: String(raw.surfaceStyle ?? 'default'),
+        iconSet: String(raw.iconSet ?? 'default'),
+        variants,
+        fxPresets,
+        defaultFx,
+        shelfLayout: raw.shelfLayout && typeof raw.shelfLayout === 'object' ? { ...raw.shelfLayout } : null,
+        preview: raw.preview && typeof raw.preview === 'object' ? { ...raw.preview } : null,
         capabilities,
-        defaultOptions:
-            raw.defaultOptions && typeof raw.defaultOptions === 'object' ? { ...raw.defaultOptions } : {},
+        defaultOptions,
         controls: Array.isArray(raw.controls) ? raw.controls : [],
     };
 }
@@ -82,20 +149,22 @@ export function hasSkin(id) {
     return skins.has(String(id ?? ''));
 }
 
-export function getSkinById(id) {
+export function getSkinById(id, { includeLocked = false } = {}) {
     const key = String(id ?? '');
-    return skins.get(key) ?? skins.get('theme') ?? [...skins.values()][0] ?? null;
+    const hit = skins.get(key);
+    if (hit && (includeLocked || !hit.locked)) return hit;
+    return skins.get('theme') ?? [...skins.values()].find(s => !s.locked) ?? [...skins.values()][0] ?? null;
 }
 
 export function getNextSkinId(currentId) {
-    const cycle = [...skins.values()].filter(s => s.inTopbarCycle);
+    const cycle = [...skins.values()].filter(s => s.inTopbarCycle && !s.locked);
     if (cycle.length === 0) return 'theme';
     const idx = cycle.findIndex(s => s.id === currentId);
     return cycle[(idx + 1 + cycle.length) % cycle.length].id;
 }
 
 export function getBuiltinNativeThemeNames() {
-    const names = new Set();
+    const names = new Set(['BetterTavern UI']);
     for (const skin of skins.values()) {
         if (!skin.capabilities?.reader) continue;
         if (skin.nativeThemeName) names.add(skin.nativeThemeName);
@@ -156,13 +225,83 @@ export function resolveSkinOptions(skinDesc, storedOptions = null) {
         }
     }
     if (typeof skinDesc?.normalizeOptions === 'function') {
-        return skinDesc.normalizeOptions(merged);
+        return skinDesc.normalizeOptions(merged, storedOptions);
     }
     return merged;
 }
 
 // 内置皮肤注册顺序（同步决定设置页展示与顶栏循环顺序）
+export function getSkinVariants(skinDesc) {
+    return Array.isArray(skinDesc?.variants) ? skinDesc.variants : [];
+}
+
+export function resolveActiveVariant(skinDesc, rawOptions = {}) {
+    const variants = getSkinVariants(skinDesc);
+    if (!variants.length) return null;
+    const vid = String(rawOptions?.variant ?? skinDesc?.defaultOptions?.variant ?? variants[0]?.id ?? '').trim();
+    return variants.find(v => v.id === vid) || variants[0] || null;
+}
+
+export function resolveSkinFxPreset(skinDesc, rawOptions = {}, variant = null) {
+    const presets = Array.isArray(skinDesc?.fxPresets) ? skinDesc.fxPresets : [];
+    if (!presets.length) return 'none';
+    const valid = new Set(presets.map(p => p.id));
+    const cand = String(rawOptions?.fx ?? '').trim();
+    if (cand && valid.has(cand)) return cand;
+    const varFx = String(variant?.defaultFx ?? '').trim();
+    if (varFx && valid.has(varFx)) return varFx;
+    const defFx = String(skinDesc?.defaultFx ?? '').trim();
+    if (defFx && valid.has(defFx)) return defFx;
+    return 'none';
+}
+
+export function resolveSkinMeta(skinDesc, rawOptions = {}) {
+    if (!skinDesc) {
+        return {
+            options: {},
+            variant: null,
+            fxPreset: 'none',
+            label: '跟随主题',
+            icon: 'fa-solid fa-palette',
+            surfaceStyle: 'default',
+            iconSet: 'default',
+            shelfLayout: {},
+            preview: {},
+        };
+    }
+    const options = resolveSkinOptions(skinDesc, rawOptions);
+    const variant = resolveActiveVariant(skinDesc, options);
+    const fxPreset = resolveSkinFxPreset(skinDesc, options, variant);
+    const label =
+        typeof skinDesc.getLabel === 'function'
+            ? skinDesc.getLabel(options, variant)
+            : variant?.label
+              ? `${skinDesc.label} · ${variant.label}`
+              : skinDesc.label;
+    const icon =
+        typeof skinDesc.getIcon === 'function'
+            ? skinDesc.getIcon(options, variant)
+            : variant?.icon || skinDesc.icon || 'fa-solid fa-palette';
+    const surfaceStyle = String(options.surfaceStyle || variant?.surfaceStyle || skinDesc.surfaceStyle || 'default');
+    const iconSet = String(options.iconSet || variant?.iconSet || skinDesc.iconSet || 'default');
+    const shelfLayout = { ...(skinDesc.shelfLayout || {}), ...(variant?.shelfLayout || {}) };
+    const preview = { ...(skinDesc.preview || {}), ...(variant?.preview || {}) };
+    return {
+        options,
+        variant,
+        fxPreset,
+        label,
+        icon,
+        surfaceStyle,
+        iconSet,
+        shelfLayout,
+        preview,
+    };
+}
+
 registerSkin(themeSkin);
 registerSkin(lightSkin);
-registerSkin(paperSkin);
 registerSkin(glassSkin);
+registerSkin(paperSkin);
+registerSkin(catSkin);
+registerSkin(animeSkin);

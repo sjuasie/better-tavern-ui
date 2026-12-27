@@ -1,599 +1,299 @@
 /**
- * 内置皮肤 · 液态玻璃（仅书架 / 设置工作台外壳，轻量高性能 + 多层级控件质感）
+ * 内置皮肤 · 液态玻璃（纯透无色光学玻璃 + 参考 1 复刻顶层雨滴 + 磨砂/透明全局联动）
  *
- * 设计与工程原则：
- *   - 严控 GPU 模糊预算：仅在少数静态壳层与活动浮层启用轻量 backdrop-filter，滚动区卡片零 blur、零 background-attachment: fixed；
- *   - 「透出壁纸」可读性保护：书架适度透出酒馆壁纸，设置工作台 / 寄宿面板 / 世界书 / 弹窗自动提升至高可读磨砂雾底；
- *   - 四级按钮视觉层级（主操作彩色胶囊 / 焦态轻盈玻璃 / 次要扁平幽灵工具钮 / 凹槽分段器），降低边框高光刺眼感并消除手机端密集单调；
- *   - 严守社区兼容契约 #2：绝不对 #st-rail / .st-rail-drawers / html / body 加 filter 或 backdrop-filter。
+ * 美术核心原则：
+ *   - 彻底抛弃“染色玻璃”思维：所有面板、胶囊、边框均采用纯中性无色白玻 + 极轻暗底衬，
+ *     整页的全部色彩与情绪完全由背后的背景画面透过玻璃自然呈现；
+ *   - 精简直觉化配置：仅保留「玻璃质感（磨砂 / 透明）」「窗面雨滴（关闭 / 细雨 / 小雨 / 中雨 / 大雨）」
+ *     「夹丝网格（开 / 关）」「背景画面（默认背景 / 酒馆壁纸）」；
+ *   - 切换「磨砂 / 透明」同时改变底层玻璃窗与全部前景玻璃界面，设置页直接透出实时玻璃雨窗；
+ *   - 阅读页悬浮栏、划词工具栏、笔记弹窗与全书抽屉维持高可读中性暗玻 + 磨砂，绝不透字穿帮。
  */
 
-import {
-    clamp,
-    normalizeHex,
-    hexToRgb,
-    rgbToHsl,
-    hslToHex,
-    mixHex,
-    rgba,
-    ensureContrast,
-    pickOnColor,
-} from '../../color-utils.js';
+import { GLASS_ARTWORKS, DEFAULT_GLASS_ARTWORK, hasGlassArtwork, getGlassArtwork } from './artworks.js';
+import { GLASS_NATIVE_THEME_NAME, GLASS_NATIVE_THEME_REV, buildGlassNativeTheme } from './reader.js';
 
-const GLASS_PRESETS = [
-    {
-        id: 'frost',
-        label: '极简霜白',
-        title: '中性冰霜浅灰白 · 百搭任意角色封面',
-        tone: 'light',
-        color: '#6b87ad',
-        secondary: '#9ab4d4',
-        neutral: true,
-        swatch: 'linear-gradient(135deg, #f3f6fa 0%, #c8d6e8 100%)',
-        accent: '#3464a3',
-    },
-    {
-        id: 'glacier',
-        label: '晴空冰晶',
-        title: '清透冰蓝玻璃 · 柔和水蓝流光',
-        tone: 'light',
-        color: '#4f92e0',
-        secondary: '#7acbf2',
-        swatch: 'linear-gradient(135deg, #e7f1fc 0%, #65a3ec 100%)',
-        accent: '#2868bd',
-    },
-    {
-        id: 'celadon',
-        label: '汝窑天青',
-        title: '宋瓷青玉玻璃 · 清润冷釉碧青',
-        tone: 'light',
-        color: '#2e9692',
-        secondary: '#76d6c0',
-        swatch: 'linear-gradient(135deg, #dcf1ef 0%, #3aa39e 100%)',
-        accent: '#1d7472',
-    },
-    {
-        id: 'sakura',
-        label: '暮樱初雪',
-        title: '低饱和柔粉樱玻 · 淡绯与微紫过渡',
-        tone: 'light',
-        color: '#cf698d',
-        secondary: '#a98de8',
-        swatch: 'linear-gradient(135deg, #f7e4ec 0%, #d47598 100%)',
-        accent: '#a93c64',
-    },
-    {
-        id: 'obsidian',
-        label: '玄曜石墨',
-        title: '中性暗黑石墨琉璃 · 低调百搭护眼',
-        tone: 'dark',
-        color: '#7c96ba',
-        secondary: '#627c9e',
-        neutral: true,
-        swatch: 'linear-gradient(135deg, #1b2029 0%, #4b5c74 100%)',
-        accent: '#8cb4ea',
-    },
-    {
-        id: 'abyss',
-        label: '深海极光',
-        title: '深邃海蓝烟熏琉璃 · 极光冰青点缀',
-        tone: 'dark',
-        color: '#559ef5',
-        secondary: '#38cfbf',
-        swatch: 'linear-gradient(135deg, #122138 0%, #4992e8 100%)',
-        accent: '#76beff',
-    },
-    {
-        id: 'nebula',
-        label: '星夜紫晶',
-        title: '暗夜紫晶琉璃 · 柔绯与星紫微光',
-        tone: 'dark',
-        color: '#9d78f2',
-        secondary: '#df72b0',
-        swatch: 'linear-gradient(135deg, #1b1432 0%, #926ce8 100%)',
-        accent: '#bc9dff',
-    },
-    {
-        id: 'pine',
-        label: '松烟墨翠',
-        title: '深墨翡翠琉璃 · 静谧松翠与暖金微光',
-        tone: 'dark',
-        color: '#43bd97',
-        secondary: '#cfa662',
-        swatch: 'linear-gradient(135deg, #0f231f 0%, #3aad89 100%)',
-        accent: '#60d6b0',
-    },
-];
+const VALID_MATERIALS = new Set(['frosted', 'clear']);
+const VALID_RAINS = new Set(['off', 'drizzle', 'light', 'normal', 'heavy']);
 
-const PRESET_BY_ID = new Map(GLASS_PRESETS.map(p => [p.id, p]));
-
-const FROST_PROFILES = {
-    off: { blur: '0px', blurLg: '0px', sat: '1', alphaShift: 0.06 },
-    clear: { blur: '6px', blurLg: '10px', sat: '1.34', alphaShift: -0.05 },
-    balanced: { blur: '10px', blurLg: '15px', sat: '1.44', alphaShift: 0 },
-    frosted: { blur: '15px', blurLg: '20px', sat: '1.32', alphaShift: 0.09 },
+const DEFAULT_OPTIONS = {
+    material: 'clear',
+    rain: 'drizzle',
+    wired: false,
+    artwork: DEFAULT_GLASS_ARTWORK,
 };
 
-function deriveSecondaryHex(baseHex, preset) {
-    if (preset && preset.secondary) return preset.secondary;
-    const hsl = rgbToHsl(hexToRgb(baseHex));
-    const shiftedH = (hsl.h + 32) % 360;
-    const s = clamp(hsl.s * 0.9 + 0.06, 0.24, 0.82);
-    const l = clamp(hsl.l * 0.92 + 0.08, 0.42, 0.78);
-    return hslToHex(shiftedH, s, l);
+function migrateLegacyOptions(merged, rawStored) {
+    if (!rawStored || typeof rawStored !== 'object') return merged;
+    const out = { ...merged };
+
+    if (!Object.hasOwn(rawStored, 'material') && Object.hasOwn(rawStored, 'frost')) {
+        if (rawStored.frost === 'clear' || rawStored.frost === 'off') out.material = 'clear';
+        else out.material = 'frosted';
+    } else if (rawStored.material === 'fine' || rawStored.material === 'coarse') {
+        out.material = 'frosted';
+    }
+
+    if (
+        !Object.hasOwn(rawStored, 'rain') &&
+        (Object.hasOwn(rawStored, 'weather') || Object.hasOwn(rawStored, 'fx') || Object.hasOwn(rawStored, 'fxIntensity'))
+    ) {
+        if (rawStored.weather === 'none' || rawStored.fx === 'none') out.rain = 'off';
+        else if (rawStored.fxIntensity === 'low') out.rain = 'drizzle';
+        else if (rawStored.fxIntensity === 'high') out.rain = 'heavy';
+        else out.rain = 'drizzle';
+    }
+
+    if (!Object.hasOwn(rawStored, 'wired') && typeof rawStored.pattern === 'string') {
+        out.wired = rawStored.pattern === 'wired';
+    }
+
+    if (!Object.hasOwn(rawStored, 'artwork') && rawStored.backdrop === 'wallpaper') {
+        out.artwork = 'wallpaper';
+    }
+
+    return out;
 }
 
 function buildGlassPalette(options) {
-    const preset = PRESET_BY_ID.get(options.preset) || null;
-    const tone = options.tone === 'dark' ? 'dark' : 'light';
-    const isLight = tone === 'light';
-    const isNeutral = Boolean(preset?.neutral);
-    const baseHex = normalizeHex(options.color, preset?.color || '#6b87ad');
-    const secHex = deriveSecondaryHex(baseHex, preset);
-    const baseHsl = rgbToHsl(hexToRgb(baseHex));
-    const secHsl = rgbToHsl(hexToRgb(secHex));
-    const frost = FROST_PROFILES[options.frost] || FROST_PROFILES.balanced;
+    const isClear = options.material === 'clear';
+    const artwork = getGlassArtwork(options.artwork);
 
-    const h = baseHsl.h;
-    const sRaw = baseHsl.s;
+    // 100% 纯中性无色光学玻璃（绝不对玻璃本体染绿/染蓝/染棕）
+    const uiBlur = isClear ? '4px' : '18px';
+    const uiBlurLg = isClear ? '10px' : '26px';
+    const uiSat = isClear ? '122%' : '138%';
 
-    if (isLight) {
-        const satCanvas = isNeutral ? 0.1 : clamp(sRaw * 0.34 + 0.06, 0.12, 0.32);
-        const canvasSolid = hslToHex(h, satCanvas, isNeutral ? 0.915 : 0.885);
-        const canvasDeep = hslToHex((h + 8) % 360, clamp(satCanvas * 1.12, 0.1, 0.36), isNeutral ? 0.875 : 0.842);
-        const cardSolidFallback = hslToHex(h, clamp(satCanvas * 0.35, 0.04, 0.14), 0.97);
-        const inputSolidFallback = hslToHex(h, clamp(satCanvas * 0.55, 0.06, 0.22), 0.93);
+    const solidBg = '#121518';
+    const railBg = isClear ? 'rgba(10, 14, 16, 0.22)' : 'rgba(14, 18, 20, 0.44)';
+    const sideBg = isClear ? 'rgba(10, 14, 16, 0.20)' : 'rgba(14, 18, 20, 0.42)';
+    const headBg = isClear ? 'rgba(10, 14, 16, 0.16)' : 'rgba(14, 18, 20, 0.36)';
+    const cardBg = isClear ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.10)';
+    const cardHoverBg = isClear ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.16)';
+    const inputBg = isClear ? 'rgba(6, 10, 12, 0.26)' : 'rgba(6, 10, 12, 0.34)';
 
-        const accentSeed =
-            preset?.tone === 'light' && preset.accent
-                ? preset.accent
-                : hslToHex(h, clamp(Math.max(sRaw, 0.46), 0.4, 0.82), 0.4);
-        const accent = ensureContrast(accentSeed, canvasSolid, 4.3, true);
-        const accentFg = ensureContrast(accent, canvasDeep, 5.0, true);
-        const primary = ensureContrast(accentSeed, '#ffffff', 4.0, true);
-        const primaryHover = mixHex(primary, '#000000', 0.12);
-        const primaryFg = pickOnColor(primary, '#111622', '#ffffff');
-
-        const fg = hslToHex(h, clamp(satCanvas * 0.55, 0.08, 0.2), 0.13);
-        const fg2 = hslToHex(h, clamp(satCanvas * 0.5, 0.07, 0.18), 0.31);
-        const fg3 = hslToHex(h, clamp(satCanvas * 0.42, 0.05, 0.16), 0.45);
-
-        const tintInk = hslToHex(h, clamp(sRaw * 0.45 + 0.08, 0.14, 0.38), 0.26);
-        const orbSat = isNeutral ? 0.32 : clamp(Math.max(sRaw * 0.86, 0.48), 0.42, 0.82);
-        const orb1 = hslToHex(h, orbSat, isNeutral ? 0.76 : 0.69);
-        const orb2 = hslToHex(secHsl.h, isNeutral ? 0.28 : clamp(Math.max(secHsl.s * 0.82, 0.44), 0.38, 0.78), isNeutral ? 0.8 : 0.73);
-        const orb3 = hslToHex((h + 210) % 360, isNeutral ? 0.18 : 0.34, 0.94);
-
-        const aPanel = clamp(0.52 + frost.alphaShift, 0.42, 0.72);
-        const aCard = clamp(0.54 + frost.alphaShift, 0.44, 0.74);
-        const aPill = clamp(0.54 + frost.alphaShift * 0.7, 0.44, 0.72);
-        const aInput = clamp(0.6 + frost.alphaShift * 0.6, 0.48, 0.78);
-        const aPop = clamp(0.84 + frost.alphaShift * 0.35, 0.76, 0.93);
-        const aModal = clamp(0.86 + frost.alphaShift * 0.3, 0.8, 0.94);
-
-        const vars = {
-            '--sh-bg-solid': canvasSolid,
-            '--sh-bg-rail': rgba('#ffffff', aPanel),
-            '--sh-bg-side': rgba('#ffffff', clamp(aPanel - 0.04, 0.4, 0.7)),
-            '--sh-bg-main': canvasSolid,
-            '--sh-bg-card': rgba('#ffffff', aCard),
-            '--sh-bg-card-hover': rgba('#ffffff', clamp(aCard + 0.16, 0.64, 0.88)),
-            '--sh-bg-input': rgba('#ffffff', aInput),
-            '--sh-scroll-track-main': canvasSolid,
-            '--sh-scroll-track-side': mixHex(canvasSolid, '#ffffff', aCard),
-            '--sh-scroll-track-rail': mixHex(canvasSolid, '#ffffff', aPanel),
-            '--sh-scroll-track-card': mixHex(canvasSolid, '#ffffff', aPop),
-            '--sh-scroll-track-input': mixHex(canvasSolid, '#ffffff', aInput),
-
-            '--sh-fg': fg,
-            '--sh-fg2': fg2,
-            '--sh-fg3': fg3,
-
-            '--sh-line': rgba(tintInk, 0.11),
-            '--sh-line-strong': rgba(tintInk, 0.2),
-            '--sh-hover': rgba('#ffffff', 0.48),
-            '--sh-inset-hi': 'rgba(255, 255, 255, 0.76)',
-
-            '--sh-accent': accent,
-            '--sh-accent-fg': accentFg,
-            '--sh-ring': rgba(accent, 0.28),
-            '--sh-sel-bg': rgba(accent, 0.14),
-            '--sh-sel-line': rgba(accent, 0.42),
-            '--sh-sel-fg': fg,
-
-            '--sh-primary': primary,
-            '--sh-primary-fg': primaryFg,
-            '--sh-primary-hover': primaryHover,
-
-            '--sh-danger': '#c92a39',
-            '--sh-danger-bg': 'rgba(201, 42, 57, 0.12)',
-            '--sh-danger-line': 'rgba(201, 42, 57, 0.32)',
-            '--sh-warn': '#a95b0f',
-
-            '--sh-shadow-xs': `0 1px 4px ${rgba(tintInk, 0.08)}, inset 0 1px 0 rgba(255, 255, 255, 0.62)`,
-            '--sh-shadow-sm': `0 4px 14px ${rgba(tintInk, 0.1)}, inset 0 1px 0 rgba(255, 255, 255, 0.7)`,
-            '--sh-shadow-md': `0 12px 30px ${rgba(tintInk, 0.16)}, inset 0 1px 0 rgba(255, 255, 255, 0.78)`,
-            '--sh-backdrop': rgba(tintInk, 0.34),
-
-            /* 轻量晶莹液态玻璃令牌（光学釉面折光 + 极细棱线 + 零额外模糊开销） */
-            '--gl-blur': frost.blur,
-            '--gl-blur-lg': frost.blurLg,
-            '--gl-sat': frost.sat,
-            '--gl-canvas-base': canvasSolid,
-            '--gl-canvas-deep': canvasDeep,
-            '--gl-canvas-wallpaper-veil': rgba(canvasSolid, 0.5),
-            '--gl-ws-wallpaper-bg': rgba(canvasSolid, 0.9),
-            '--gl-ws-card-wallpaper': rgba(cardSolidFallback, 0.87),
-            '--gl-ws-sub-wallpaper': rgba(inputSolidFallback, 0.83),
-            '--gl-ws-input-wallpaper': rgba('#ffffff', 0.91),
-            '--gl-orb-1': rgba(orb1, isNeutral ? 0.44 : 0.54),
-            '--gl-orb-2': rgba(orb2, isNeutral ? 0.36 : 0.48),
-            '--gl-orb-3': rgba(orb3, 0.58),
-            '--gl-grid-line': rgba(tintInk, 0.07),
-
-            '--gl-surface': rgba('#ffffff', aCard),
-            '--gl-surface-sub': rgba('#ffffff', clamp(aCard - 0.14, 0.32, 0.58)),
-            '--gl-surface-ws': rgba(cardSolidFallback, clamp(aCard + 0.15, 0.68, 0.84)),
-            '--gl-surface-ws-sub': rgba(inputSolidFallback, clamp(aCard + 0.04, 0.54, 0.74)),
-            '--gl-surface-strong': rgba(cardSolidFallback, aPop),
-            '--gl-surface-modal': rgba(cardSolidFallback, aModal),
-            '--gl-surface-rail': rgba('#ffffff', clamp(aPanel + 0.04, 0.46, 0.76)),
-            '--gl-surface-mob-hub': rgba(cardSolidFallback, 0.92),
-
-            /* 四级按钮/控件表面：柔雾幽灵钮 vs 晶莹焦态玻璃胶囊 */
-            '--gl-quiet-bg': rgba('#ffffff', 0.34),
-            '--gl-quiet-hover': rgba('#ffffff', 0.7),
-            '--gl-quiet-border': rgba(tintInk, 0.12),
-            '--gl-pill-bg': rgba('#ffffff', aPill),
-            '--gl-pill-hover': rgba('#ffffff', clamp(aPill + 0.22, 0.68, 0.88)),
-            '--gl-pill-active': rgba('#ffffff', clamp(aPill + 0.3, 0.8, 0.95)),
-            '--gl-input-bg': rgba('#ffffff', aInput),
-            '--gl-input-focus': rgba('#ffffff', clamp(aInput + 0.24, 0.82, 0.96)),
-            '--gl-track-bg': rgba(tintInk, 0.15),
-            '--gl-thumb-core': rgba(accent, 0.24),
-
-            '--gl-border': 'rgba(255, 255, 255, 0.78)',
-            '--gl-border-outer': rgba(tintInk, 0.14),
-            '--gl-border-crystal': 'rgba(255, 255, 255, 0.84)',
-            '--gl-sheen-hi': 'rgba(255, 255, 255, 0.62)',
-            '--gl-sheen-mid': 'rgba(255, 255, 255, 0.32)',
-            '--gl-sheen-soft': 'rgba(255, 255, 255, 0.2)',
-
-            /* 零模糊增耗的纯光学玻璃釉面：左上切面微光 + 中心清透 + 右下柔和回光 */
-            '--gl-glaze-card': 'linear-gradient(152deg, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.14) 36%, rgba(255, 255, 255, 0.02) 66%, rgba(255, 255, 255, 0.28) 100%)',
-            '--gl-glaze-panel': 'linear-gradient(160deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.14) 38%, rgba(255, 255, 255, 0.04) 72%, rgba(255, 255, 255, 0.26) 100%)',
-            '--gl-glaze-pill': 'linear-gradient(180deg, rgba(255, 255, 255, 0.66) 0%, rgba(255, 255, 255, 0.14) 52%, rgba(255, 255, 255, 0.28) 100%)',
-
-            /* 极细晶莹棱线光学影（高雅克制，绝不刺眼，同时拉出通透厚度与浮层景深） */
-            '--gl-refract-pill': [
-                'inset 0 1px 0 rgba(255, 255, 255, 0.94)',
-                `inset 0 -1px 0 ${rgba(tintInk, 0.07)}`,
-                `0 2px 10px ${rgba(tintInk, 0.11)}`,
-                `0 1px 2px ${rgba(tintInk, 0.05)}`,
-            ].join(', '),
-            '--gl-refract-pill-hover': [
-                'inset 0 1px 0 rgba(255, 255, 255, 0.98)',
-                `inset 0 -1px 0 ${rgba(accent, 0.16)}`,
-                `0 5px 15px ${rgba(tintInk, 0.14)}`,
-            ].join(', '),
-            '--gl-refract-panel': [
-                'inset 0 1px 0 rgba(255, 255, 255, 0.92)',
-                'inset 1px 0 0 rgba(255, 255, 255, 0.44)',
-                `0 14px 34px ${rgba(tintInk, 0.15)}`,
-                `0 2px 8px ${rgba(tintInk, 0.07)}`,
-            ].join(', '),
-            '--gl-refract-inset': [
-                `inset 0 1px 3px ${rgba(tintInk, 0.09)}`,
-                'inset 0 -1px 0 rgba(255, 255, 255, 0.78)',
-            ].join(', '),
-            '--gl-refract-card': [
-                'inset 0 1px 0 rgba(255, 255, 255, 0.88)',
-                `inset 0 -1px 0 ${rgba(tintInk, 0.05)}`,
-                `0 4px 16px ${rgba(tintInk, 0.09)}`,
-                `0 1px 3px ${rgba(tintInk, 0.05)}`,
-            ].join(', '),
-            '--gl-refract-card-hover': [
-                'inset 0 1px 0 rgba(255, 255, 255, 0.96)',
-                `inset 0 -1px 0 ${rgba(accent, 0.12)}`,
-                `0 10px 26px ${rgba(tintInk, 0.15)}`,
-            ].join(', '),
-            '--gl-refract-primary': [
-                'inset 0 1px 0 rgba(255, 255, 255, 0.48)',
-                'inset 0 -1px 0 rgba(0, 0, 0, 0.14)',
-                `0 5px 16px ${rgba(primary, 0.34)}`,
-            ].join(', '),
-        };
-
-        return {
-            tone: 'light',
-            bootBg: canvasSolid,
-            preview: { bg: canvasSolid, card: rgba('#ffffff', 0.64), accent: primary, style: 'glass' },
-            vars,
-            nativeOverrides: {
-                '--SmartThemeBlurTintColor': cardSolidFallback,
-                '--SmartThemeChatTintColor': canvasSolid,
-                '--SmartThemeUserMesBlurTintColor': inputSolidFallback,
-                '--SmartThemeBotMesBlurTintColor': cardSolidFallback,
-                '--chat-tint-color': canvasSolid,
-                '--blur-tint-color': cardSolidFallback,
-            },
-        };
-    }
-
-    // 深色琉璃（Smoked Liquid Glass）
-    const satBg = isNeutral ? 0.11 : clamp(sRaw * 0.36 + 0.06, 0.12, 0.34);
-    const canvasSolid = hslToHex(h, satBg, 0.088);
-    const canvasDeep = hslToHex((h + 8) % 360, clamp(satBg * 1.08, 0.1, 0.38), 0.062);
-    const railTint = hslToHex(h, clamp(satBg * 0.95, 0.1, 0.3), 0.135);
-    const cardTint = hslToHex(h, clamp(satBg * 0.85, 0.08, 0.28), 0.175);
-    const inputTint = hslToHex(h, clamp(satBg * 0.95, 0.09, 0.3), 0.115);
-
-    const accentSeed =
-        preset?.tone === 'dark' && preset.accent
-            ? preset.accent
-            : hslToHex(h, clamp(Math.max(sRaw, 0.5), 0.42, 0.86), 0.68);
-    const accent = ensureContrast(accentSeed, canvasSolid, 4.8, false);
-    const accentFg = ensureContrast(mixHex(accent, '#ffffff', 0.16), canvasSolid, 5.6, false);
-    const primary = hslToHex(h, clamp(Math.max(sRaw, 0.44), 0.38, 0.82), 0.52);
-    const primaryHover = mixHex(primary, '#ffffff', 0.12);
-    const primaryFg = pickOnColor(primary, '#0f141f', '#ffffff');
-
-    const fg = hslToHex(h, clamp(satBg * 0.28, 0.04, 0.14), 0.94);
-    const fg2 = rgba(fg, 0.76);
-    const fg3 = rgba(fg, 0.52);
-
-    const rimTint = hslToHex(h, isNeutral ? 0.2 : clamp(sRaw * 0.62 + 0.08, 0.22, 0.66), 0.88);
-    const orb1 = hslToHex(h, isNeutral ? 0.28 : clamp(Math.max(sRaw * 0.86, 0.44), 0.4, 0.8), isNeutral ? 0.36 : 0.42);
-    const orb2 = hslToHex(secHsl.h, isNeutral ? 0.24 : clamp(Math.max(secHsl.s * 0.82, 0.4), 0.36, 0.76), isNeutral ? 0.32 : 0.38);
-    const orb3 = hslToHex((h + 24) % 360, isNeutral ? 0.18 : 0.44, 0.48);
-
-    const aPanel = clamp(0.52 + frost.alphaShift, 0.42, 0.72);
-    const aCard = clamp(0.56 + frost.alphaShift, 0.46, 0.76);
-    const aPill = clamp(0.52 + frost.alphaShift * 0.7, 0.42, 0.7);
-    const aInput = clamp(0.64 + frost.alphaShift * 0.6, 0.52, 0.8);
-    const aPop = clamp(0.86 + frost.alphaShift * 0.3, 0.78, 0.93);
-    const aModal = clamp(0.88 + frost.alphaShift * 0.25, 0.82, 0.95);
+    // 工作台与浮层表面（书架态采用参考 1 通透晶玻；阅读页压在荧光高亮之上维持高可读暗玻防透字）
+    const wsShellBg = isClear
+        ? 'linear-gradient(158deg, rgba(16, 20, 22, 0.34), rgba(10, 14, 16, 0.46) 59%, rgba(12, 16, 18, 0.40))'
+        : 'linear-gradient(158deg, rgba(16, 20, 22, 0.46), rgba(10, 14, 16, 0.60) 59%, rgba(12, 16, 18, 0.52))';
+    const wsReadBg = isClear
+        ? 'linear-gradient(158deg, rgba(14, 18, 20, 0.78), rgba(10, 14, 16, 0.86) 59%, rgba(12, 16, 18, 0.82))'
+        : 'linear-gradient(158deg, rgba(14, 18, 20, 0.82), rgba(10, 14, 16, 0.90) 59%, rgba(12, 16, 18, 0.86))';
+    const popShelfBg = isClear
+        ? 'linear-gradient(158deg, rgba(18, 22, 24, 0.36), rgba(10, 14, 16, 0.48) 59%, rgba(12, 16, 18, 0.42))'
+        : 'linear-gradient(158deg, rgba(18, 22, 24, 0.46), rgba(10, 14, 16, 0.60) 59%, rgba(12, 16, 18, 0.52))';
+    const modalShelfBg = isClear
+        ? 'linear-gradient(158deg, rgba(16, 20, 22, 0.44), rgba(10, 14, 16, 0.58) 59%, rgba(12, 16, 18, 0.50))'
+        : 'linear-gradient(158deg, rgba(16, 20, 22, 0.54), rgba(10, 14, 16, 0.68) 59%, rgba(12, 16, 18, 0.60))';
+    const popReadBg = isClear ? 'rgba(14, 18, 20, 0.86)' : 'rgba(14, 18, 20, 0.90)';
+    const modalReadBg = wsReadBg;
 
     const vars = {
-        '--sh-bg-solid': canvasSolid,
-        '--sh-bg-rail': rgba(railTint, aPanel),
-        '--sh-bg-side': rgba(cardTint, clamp(aPanel - 0.04, 0.4, 0.7)),
-        '--sh-bg-main': canvasSolid,
-        '--sh-bg-card': rgba(cardTint, aCard),
-        '--sh-bg-card-hover': rgba(mixHex(cardTint, '#ffffff', 0.12), clamp(aCard + 0.14, 0.62, 0.88)),
-        '--sh-bg-input': rgba(inputTint, aInput),
-        '--sh-scroll-track-main': canvasSolid,
-        '--sh-scroll-track-side': mixHex(canvasSolid, cardTint, aCard),
-        '--sh-scroll-track-rail': mixHex(canvasSolid, railTint, aPanel),
-        '--sh-scroll-track-card': mixHex(canvasSolid, cardTint, aPop),
-        '--sh-scroll-track-input': mixHex(canvasSolid, inputTint, aInput),
+        /* Tier 4 · 实心兜底 */
+        '--sh-bg-solid': solidBg,
+        '--sh-bg-main': solidBg,
 
-        '--sh-fg': fg,
-        '--sh-fg2': fg2,
-        '--sh-fg3': fg3,
+        /* Tier 1 · 书架纯透白玻与壳层 */
+        '--sh-bg-rail': railBg,
+        '--sh-bg-side': sideBg,
+        '--sh-bg-card': cardBg,
+        '--sh-bg-card-hover': cardHoverBg,
+        '--sh-bg-input': inputBg,
 
-        '--sh-line': rgba(rimTint, 0.12),
-        '--sh-line-strong': rgba(rimTint, 0.21),
-        '--sh-hover': rgba(rimTint, 0.11),
-        '--sh-inset-hi': rgba(rimTint, 0.16),
+        /* Tier 2 · 覆盖正文的阅读悬浮条与全书抽屉（高不透明度纯中性暗玻 + 磨砂） */
+        '--sh-bg-bar-float': 'rgba(12, 16, 18, 0.84)',
+        '--sh-bg-drawer': 'rgba(12, 15, 18, 0.91)',
+        '--sh-bar-blur': 'blur(18px) saturate(135%)',
 
-        '--sh-accent': accent,
-        '--sh-accent-fg': accentFg,
-        '--sh-ring': rgba(accent, 0.32),
-        '--sh-sel-bg': rgba(accent, 0.2),
-        '--sh-sel-line': rgba(accent, 0.48),
-        '--sh-sel-fg': fg,
+        /* Tier 3 · 强聚焦弹窗、划词栏、笔记气泡与酒馆原生弹窗（压在荧光高亮上 100% 清晰） */
+        '--sh-bg-popover': 'rgba(14, 17, 20, 0.93)',
+        '--sh-bg-modal': 'rgba(14, 17, 20, 0.94)',
 
-        '--sh-primary': primary,
-        '--sh-primary-fg': primaryFg,
-        '--sh-primary-hover': primaryHover,
+        '--sh-scroll-track-main': '#121518',
+        '--sh-scroll-track-side': '#14181b',
+        '--sh-scroll-track-rail': '#121518',
+        '--sh-scroll-track-card': '#161a1e',
+        '--sh-scroll-track-input': '#101316',
 
-        '--sh-danger': '#f2707a',
-        '--sh-danger-bg': 'rgba(242, 112, 122, 0.16)',
-        '--sh-danger-line': 'rgba(242, 112, 122, 0.38)',
-        '--sh-warn': '#efb55c',
+        /* 纯净发光白字 + 雾白辅字（零杂色） */
+        '--sh-fg': '#ffffff',
+        '--sh-fg2': 'rgba(255, 255, 255, 0.80)',
+        '--sh-fg3': 'rgba(255, 255, 255, 0.54)',
 
-        '--sh-shadow-xs': `0 1px 4px rgba(0, 0, 0, 0.3), inset 0 1px 0 ${rgba(rimTint, 0.18)}`,
-        '--sh-shadow-sm': `0 5px 16px rgba(0, 0, 0, 0.38), inset 0 1px 0 ${rgba(rimTint, 0.2)}`,
-        '--sh-shadow-md': `0 14px 34px rgba(0, 0, 0, 0.5), inset 0 1px 0 ${rgba(rimTint, 0.24)}`,
-        '--sh-backdrop': 'rgba(3, 6, 14, 0.62)',
+        '--sh-line': 'rgba(255, 255, 255, 0.16)',
+        '--sh-line-strong': 'rgba(255, 255, 255, 0.28)',
+        '--sh-hover': 'rgba(255, 255, 255, 0.12)',
+        '--sh-inset-hi': 'rgba(255, 255, 255, 0.28)',
 
-        '--gl-blur': frost.blur,
-        '--gl-blur-lg': frost.blurLg,
-        '--gl-sat': frost.sat,
-        '--gl-canvas-base': canvasSolid,
-        '--gl-canvas-deep': canvasDeep,
-        '--gl-canvas-wallpaper-veil': rgba(canvasSolid, 0.56),
-        '--gl-ws-wallpaper-bg': rgba(canvasSolid, 0.91),
-        '--gl-ws-card-wallpaper': rgba(cardTint, 0.87),
-        '--gl-ws-sub-wallpaper': rgba(inputTint, 0.85),
-        '--gl-ws-input-wallpaper': rgba(inputTint, 0.91),
-        '--gl-orb-1': rgba(orb1, isNeutral ? 0.34 : 0.44),
-        '--gl-orb-2': rgba(orb2, isNeutral ? 0.28 : 0.4),
-        '--gl-orb-3': rgba(orb3, isNeutral ? 0.14 : 0.2),
-        '--gl-grid-line': rgba(rimTint, 0.06),
+        /* 无色晶白强调系统（让色彩完全归属于背景图） */
+        '--sh-accent': '#ffffff',
+        '--sh-accent-fg': '#ffffff',
+        '--sh-ring': 'rgba(255, 255, 255, 0.30)',
+        '--sh-sel-bg': 'rgba(255, 255, 255, 0.20)',
+        '--sh-sel-line': 'rgba(255, 255, 255, 0.46)',
+        '--sh-sel-fg': '#ffffff',
 
-        '--gl-surface': rgba(cardTint, aCard),
-        '--gl-surface-sub': rgba(inputTint, clamp(aCard - 0.1, 0.34, 0.62)),
-        '--gl-surface-ws': rgba(cardTint, clamp(aCard + 0.15, 0.7, 0.86)),
-        '--gl-surface-ws-sub': rgba(inputTint, clamp(aCard + 0.06, 0.6, 0.78)),
-        '--gl-surface-strong': rgba(cardTint, aPop),
-        '--gl-surface-modal': rgba(railTint, aModal),
-        '--gl-surface-rail': rgba(railTint, clamp(aPanel + 0.06, 0.48, 0.76)),
-        '--gl-surface-mob-hub': rgba(railTint, 0.94),
+        '--sh-primary': 'rgba(255, 255, 255, 0.92)',
+        '--sh-primary-fg': '#121619',
+        '--sh-primary-hover': '#ffffff',
 
-        '--gl-quiet-bg': rgba(rimTint, 0.07),
-        '--gl-quiet-hover': rgba(rimTint, 0.15),
-        '--gl-quiet-border': rgba(rimTint, 0.13),
-        '--gl-pill-bg': rgba(cardTint, aPill),
-        '--gl-pill-hover': rgba(mixHex(cardTint, '#ffffff', 0.14), clamp(aPill + 0.2, 0.66, 0.86)),
-        '--gl-pill-active': rgba(mixHex(cardTint, accent, 0.22), clamp(aPill + 0.24, 0.72, 0.9)),
-        '--gl-input-bg': rgba(inputTint, aInput),
-        '--gl-input-focus': rgba(cardTint, clamp(aInput + 0.16, 0.74, 0.92)),
-        '--gl-track-bg': 'rgba(0, 0, 0, 0.38)',
-        '--gl-thumb-core': rgba(accent, 0.3),
+        '--sh-danger': '#ff868c',
+        '--sh-danger-bg': 'rgba(255, 110, 118, 0.18)',
+        '--sh-danger-line': 'rgba(255, 134, 140, 0.44)',
+        '--sh-warn': '#ffd089',
 
-        '--gl-border': rgba(rimTint, 0.32),
-        '--gl-border-outer': rgba(rimTint, 0.18),
-        '--gl-border-crystal': rgba(rimTint, 0.36),
-        '--gl-sheen-hi': rgba(rimTint, 0.28),
-        '--gl-sheen-mid': rgba(rimTint, 0.14),
-        '--gl-sheen-soft': rgba(rimTint, 0.08),
+        '--sh-shadow-xs': 'inset 0 0 0 1px rgba(255, 255, 255, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 8px rgba(0, 0, 0, 0.16)',
+        '--sh-shadow-sm': 'inset 0 0 0 1px rgba(255, 255, 255, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 8px 24px rgba(0, 0, 0, 0.24)',
+        '--sh-shadow-md': '0 18px 46px rgba(0, 0, 0, 0.34), 0 4px 12px rgba(0, 0, 0, 0.22)',
+        '--sh-backdrop': 'rgba(4, 7, 9, 0.42)',
 
-        '--gl-glaze-card': `linear-gradient(152deg, ${rgba(rimTint, 0.15)} 0%, ${rgba(rimTint, 0.04)} 36%, transparent 66%, ${rgba(rimTint, 0.08)} 100%)`,
-        '--gl-glaze-panel': `linear-gradient(160deg, ${rgba(rimTint, 0.18)} 0%, ${rgba(rimTint, 0.05)} 38%, transparent 72%, ${rgba(rimTint, 0.09)} 100%)`,
-        '--gl-glaze-pill': `linear-gradient(180deg, ${rgba(rimTint, 0.2)} 0%, ${rgba(rimTint, 0.04)} 52%, ${rgba(rimTint, 0.08)} 100%)`,
+        /* 参考 1 复刻光学液态玻璃专用令牌 */
+        '--gl-ui-blur': uiBlur,
+        '--gl-ui-blur-lg': uiBlurLg,
+        '--gl-ui-sat': uiSat,
+        '--gl-spring': 'cubic-bezier(0.2, 0.94, 0.32, 1.16)',
+        '--gl-settle': 'cubic-bezier(0.22, 1, 0.36, 1)',
+        '--gl-text-shadow': '0 1px 3px rgba(0, 0, 0, 0.42)',
 
-        '--gl-refract-pill': [
-            `inset 0 1px 0 ${rgba(rimTint, 0.44)}`,
-            'inset 0 -1px 0 rgba(0, 0, 0, 0.38)',
-            '0 3px 12px rgba(0, 0, 0, 0.34)',
-        ].join(', '),
-        '--gl-refract-pill-hover': [
-            `inset 0 1px 0 ${rgba(rimTint, 0.56)}`,
-            `inset 0 -1px 0 ${rgba(accent, 0.28)}`,
-            '0 6px 16px rgba(0, 0, 0, 0.42)',
-        ].join(', '),
-        '--gl-refract-panel': [
-            `inset 0 1px 0 ${rgba(rimTint, 0.38)}`,
-            `inset 1px 0 0 ${rgba(rimTint, 0.16)}`,
-            '0 14px 36px rgba(0, 0, 0, 0.48)',
-        ].join(', '),
-        '--gl-refract-inset': [
-            'inset 0 1px 3px rgba(0, 0, 0, 0.38)',
-            `inset 0 -1px 0 ${rgba(rimTint, 0.18)}`,
-        ].join(', '),
-        '--gl-refract-card': [
-            `inset 0 1px 0 ${rgba(rimTint, 0.34)}`,
-            'inset 0 -1px 0 rgba(0, 0, 0, 0.28)',
-            '0 6px 18px rgba(0, 0, 0, 0.34)',
-        ].join(', '),
-        '--gl-refract-card-hover': [
-            `inset 0 1px 0 ${rgba(rimTint, 0.46)}`,
-            `inset 0 -1px 0 ${rgba(accent, 0.2)}`,
-            '0 10px 26px rgba(0, 0, 0, 0.46)',
-        ].join(', '),
-        '--gl-refract-primary': [
-            'inset 0 1px 0 rgba(255, 255, 255, 0.38)',
-            'inset 0 -1px 0 rgba(0, 0, 0, 0.22)',
-            `0 6px 18px ${rgba(primary, 0.4)}`,
-        ].join(', '),
+        '--gl-surface-rail': railBg,
+        '--gl-surface-side': sideBg,
+        '--gl-surface-head': headBg,
+        '--gl-surface-ws-shell': wsShellBg,
+        '--gl-surface-ws-read': wsReadBg,
+        '--gl-surface-tile': 'linear-gradient(145deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05))',
+        '--gl-surface-tile-hover': 'linear-gradient(145deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.09))',
+        '--gl-surface-pill': 'linear-gradient(160deg, rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0.06))',
+        '--gl-surface-active': 'rgba(255, 255, 255, 0.22)',
+        '--gl-surface-groove': 'rgba(4, 10, 12, 0.28)',
+        '--gl-surface-pop-shelf': popShelfBg,
+        '--gl-surface-modal-shelf': modalShelfBg,
+        '--gl-surface-pop': popReadBg,
+        '--gl-surface-modal': modalReadBg,
+
+        '--gl-edge': 'inset 0 0 0 1px rgba(255, 255, 255, 0.17), inset 0 1px 0 rgba(255, 255, 255, 0.28)',
+        '--gl-edge-strong': 'inset 0 0 0 1px rgba(255, 255, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.46), inset 0 -1px 0 rgba(255, 255, 255, 0.10)',
+        '--gl-rim-grad': 'linear-gradient(145deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.34) 32%, rgba(255, 255, 255, 0.12) 51%, rgba(255, 255, 255, 0.54) 91%, rgba(255, 255, 255, 0.82))',
+        '--gl-bloom': 'radial-gradient(ellipse at 4% -16%, rgba(255, 255, 255, 0.20), transparent 52%)',
+        '--gl-group-sep': 'rgba(255, 255, 255, 0.22)',
+    };
+
+    const tintRgb = Array.isArray(artwork.glassTint) ? artwork.glassTint.join(', ') : '14, 18, 20';
+    const tintDeepRgb = Array.isArray(artwork.glassTintDeep) ? artwork.glassTintDeep.join(', ') : '10, 14, 16';
+    const readerVars = {
+        '--gl-rd-tint': tintRgb,
+        '--gl-rd-tint-deep': tintDeepRgb,
+        '--gl-rd-a1': isClear ? '0.44' : '0.50',
+        '--gl-rd-a2': isClear ? '0.56' : '0.62',
+        '--gl-rd-a3': isClear ? '0.50' : '0.56',
+        '--gl-rd-user-base-a': isClear ? '0.34' : '0.40',
+        '--gl-rd-input-a1': isClear ? '0.50' : '0.54',
+        '--gl-rd-input-a2': isClear ? '0.60' : '0.64',
     };
 
     return {
         tone: 'dark',
-        bootBg: canvasSolid,
-        preview: { bg: canvasSolid, card: rgba(cardTint, 0.78), accent, style: 'glass' },
+        bootBg: solidBg,
+        preview: {
+            bg: artwork.preview?.bg || '#6b7d72',
+            card: artwork.preview?.card || 'rgba(255, 255, 255, 0.20)',
+            accent: artwork.preview?.accent || '#ffffff',
+            style: 'glass',
+        },
         vars,
+        readerVars,
         nativeOverrides: {
-            '--SmartThemeBlurTintColor': cardTint,
-            '--SmartThemeChatTintColor': canvasSolid,
-            '--SmartThemeUserMesBlurTintColor': cardTint,
-            '--SmartThemeBotMesBlurTintColor': railTint,
-            '--chat-tint-color': canvasSolid,
-            '--blur-tint-color': cardTint,
+            '--SmartThemeBlurTintColor': isClear ? 'rgba(10, 16, 18, 0.28)' : 'rgba(12, 18, 20, 0.36)',
+            '--SmartThemeChatTintColor': isClear ? 'rgba(10, 14, 16, 0.24)' : 'rgba(12, 16, 18, 0.40)',
+            '--SmartThemeUserMesBlurTintColor': isClear ? 'rgba(255, 255, 255, 0.09)' : 'rgba(255, 255, 255, 0.11)',
+            '--SmartThemeBotMesBlurTintColor': isClear ? 'rgba(10, 16, 18, 0.26)' : 'rgba(12, 18, 20, 0.34)',
+            '--chat-tint-color': isClear ? 'rgba(10, 14, 16, 0.24)' : 'rgba(12, 16, 18, 0.40)',
+            '--blur-tint-color': isClear ? 'rgba(10, 16, 18, 0.28)' : 'rgba(12, 18, 20, 0.36)',
+            '--grey10': 'rgba(255, 255, 255, 0.10)',
+            '--grey30': 'rgba(255, 255, 255, 0.18)',
+            '--greyCAIbg': 'rgba(10, 16, 18, 0.30)',
+            '--black30a': 'rgba(8, 12, 14, 0.20)',
+            '--black50a': 'rgba(8, 12, 14, 0.34)',
+            '--black70a': 'rgba(8, 12, 14, 0.48)',
+            '--black90a': 'rgba(8, 12, 14, 0.62)',
         },
     };
 }
 
-const DEFAULT_OPTIONS = {
-    preset: 'frost',
-    color: '#6b87ad',
-    tone: 'light',
-    backdrop: 'aurora',
-    frost: 'balanced',
-};
-
-const VALID_TONES = new Set(['light', 'dark']);
-const VALID_BACKDROPS = new Set(['aurora', 'grid', 'mist', 'wallpaper']);
-const VALID_FROSTS = new Set(['off', 'clear', 'balanced', 'frosted']);
-
 export default {
     id: 'glass',
-    label: '液态玻璃',
+    label: '玻璃',
+    badge: '耗性能',
     icon: 'fa-solid fa-droplet',
-    description: '轻盈通透的玻璃书架与设置工作台，支持自由换色，聊天页保持当前主题',
-    optionsTitle: '液态玻璃样式',
+    category: 'fx',
+    surfaceStyle: 'glass',
+    iconSet: 'rounded',
+    keepFxBehindWorkspace: true,
+    keepFxInReader: true,
+    description: '光学玻璃与雨窗氛围，支持书架与阅读页全站联动，视觉效果较消耗性能',
+    optionsTitle: '玻璃',
     preview: {
-        bg: '#dce4ef',
-        card: 'rgba(255, 255, 255, 0.64)',
-        accent: '#3464a3',
+        bg: '#6b7d72',
+        card: 'rgba(255, 255, 255, 0.20)',
+        accent: '#ffffff',
         style: 'glass',
     },
     capabilities: {
         shell: true,
-        reader: false,
+        reader: true,
     },
     shellCss: 'themes/skins/glass/shell.css',
+    nativeThemeName: GLASS_NATIVE_THEME_NAME,
+    nativeThemeNames: [GLASS_NATIVE_THEME_NAME],
+    nativeThemeRev: GLASS_NATIVE_THEME_REV,
     defaultOptions: DEFAULT_OPTIONS,
-    normalizeOptions(raw) {
-        const hasPreset = PRESET_BY_ID.has(raw.preset);
-        const preset = raw.preset === 'custom' || hasPreset ? raw.preset : raw.color ? 'custom' : DEFAULT_OPTIONS.preset;
-        const matched = PRESET_BY_ID.get(preset);
-        const color = normalizeHex(raw.color, matched?.color || DEFAULT_OPTIONS.color);
-        const tone = VALID_TONES.has(raw.tone) ? raw.tone : matched?.tone || DEFAULT_OPTIONS.tone;
-        const backdrop = VALID_BACKDROPS.has(raw.backdrop) ? raw.backdrop : DEFAULT_OPTIONS.backdrop;
-        const frost = VALID_FROSTS.has(raw.frost) ? raw.frost : DEFAULT_OPTIONS.frost;
-        return { preset, color, tone, backdrop, frost };
+    normalizeOptions(raw, rawStored = null) {
+        const src = migrateLegacyOptions(raw || {}, rawStored);
+        const material = VALID_MATERIALS.has(src.material) ? src.material : DEFAULT_OPTIONS.material;
+        const rain = VALID_RAINS.has(src.rain) ? src.rain : DEFAULT_OPTIONS.rain;
+        const wired = typeof src.wired === 'boolean' ? src.wired : DEFAULT_OPTIONS.wired;
+        const artwork = hasGlassArtwork(src.artwork) ? src.artwork : DEFAULT_GLASS_ARTWORK;
+        return { material, rain, wired, artwork };
     },
     controls: [
         {
-            type: 'swatches',
-            key: 'preset',
-            label: '精选色板',
-            desc: '一键切换浅色晶透或深色琉璃配色，也可以在下方自由调色',
-            items: GLASS_PRESETS.map(p => ({
-                id: p.id,
-                label: p.label,
-                title: p.title,
-                swatch: p.swatch,
-                accent: p.accent,
-                patch: {
-                    color: p.color,
-                    tone: p.tone,
-                },
-            })),
-        },
-        {
-            type: 'color',
-            key: 'color',
-            label: '自定义主色',
-            desc: '任选主色调，底板光晕与按钮强调色会自动匹配对比度',
-            onChangePatch: () => ({ preset: 'custom' }),
-        },
-        {
             type: 'segment',
-            key: 'tone',
-            label: '明暗质感',
-            desc: '切换清透浅色或暗色琉璃质感',
+            key: 'material',
+            label: '玻璃质感',
+            desc: '同时切换背景玻璃与全部前景界面的磨砂与通透程度',
             options: [
-                { value: 'light', label: '浅色晶透' },
-                { value: 'dark', label: '深色琉璃' },
+                { value: 'frosted', label: '磨砂' },
+                { value: 'clear', label: '透明' },
             ],
         },
         {
             type: 'segment',
-            key: 'backdrop',
-            label: '背景底板',
-            desc: '调整书架底板纹理；透出壁纸时设置页会自动保持高可读磨砂底色',
-            options: [
-                { value: 'aurora', label: '柔光流彩' },
-                { value: 'grid', label: '建筑微格' },
-                { value: 'mist', label: '纯净素雾' },
-                { value: 'wallpaper', label: '透出壁纸' },
-            ],
-        },
-        {
-            type: 'segment',
-            key: 'frost',
-            label: '磨砂层次',
-            desc: '调节玻璃顶栏与浮层的模糊度，选关闭可仅保留通透光泽',
+            key: 'rain',
+            label: '窗面雨滴',
+            desc: '调节落在玻璃表层的雨滴密度与滑落速度',
             options: [
                 { value: 'off', label: '关闭' },
-                { value: 'clear', label: '清透' },
-                { value: 'balanced', label: '标准' },
-                { value: 'frosted', label: '浓霜' },
+                { value: 'drizzle', label: '细雨' },
+                { value: 'light', label: '小雨' },
+                { value: 'normal', label: '中雨' },
+                { value: 'heavy', label: '大雨' },
             ],
+        },
+        {
+            type: 'toggle',
+            key: 'wired',
+            label: '夹丝网格',
+            desc: '在玻璃底板上叠加细密透明金属丝网',
+        },
+        {
+            type: 'segment',
+            key: 'artwork',
+            label: '背景画面',
+            desc: '选择玻璃背后的背景画面，书架与阅读页同步生效',
+            options: GLASS_ARTWORKS.map(a => ({
+                value: a.id,
+                label: a.label,
+                ...(a.openModule ? { openModule: a.openModule } : null),
+            })),
         },
     ],
     getBootBg(options) {
@@ -604,9 +304,10 @@ export default {
     },
     getBodyAttrs(options) {
         return {
-            'data-glass-tone': options.tone === 'dark' ? 'dark' : 'light',
-            'data-glass-backdrop': VALID_BACKDROPS.has(options.backdrop) ? options.backdrop : 'aurora',
-            'data-glass-frost': VALID_FROSTS.has(options.frost) ? options.frost : DEFAULT_OPTIONS.frost,
+            'data-glass-material': VALID_MATERIALS.has(options.material) ? options.material : DEFAULT_OPTIONS.material,
+            'data-glass-rain': VALID_RAINS.has(options.rain) ? options.rain : DEFAULT_OPTIONS.rain,
+            'data-glass-wired': options.wired ? '1' : '0',
+            'data-glass-artwork': hasGlassArtwork(options.artwork) ? options.artwork : DEFAULT_GLASS_ARTWORK,
         };
     },
     resolveTokens(options) {
@@ -614,7 +315,17 @@ export default {
         return {
             tone: pal.tone,
             vars: pal.vars,
+            readerVars: pal.readerVars,
             nativeOverrides: pal.nativeOverrides,
         };
+    },
+    buildNativeTheme() {
+        return buildGlassNativeTheme();
+    },
+    async mountFx(container, api) {
+        const { mountGlassStage } = await import('./gl-stage.js');
+        const stage = mountGlassStage(container, api.getState());
+        stage.setPaused(api.isPaused());
+        return stage;
     },
 };

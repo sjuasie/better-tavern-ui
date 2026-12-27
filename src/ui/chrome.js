@@ -98,6 +98,8 @@ const OWN_OVERLAY_IDS = new Set([
     'st-wi-del-modal',
     'st-settings-confirm-modal',
     'st-fast-blur-layer',
+    'st-glass-bg',
+    'st-glass-rain-top',
 ]);
 
 const NATIVE_CORE_IDS = new Set([
@@ -335,8 +337,9 @@ let chatScrollEl = null;
 let lastChatScrollTop = 0;
 let chatScrollDownAcc = 0;
 let chatScrollUpAcc = 0;
-let scrollJumpsTimer = 0;
-let scrollJumpsShown = false;
+let singleExpandAnimTimer = 0;
+let singleExpandAnimPanel = null;
+let singleExpandAnimHandler = null;
 const chatPullState = {
     active: false,
     startX: 0,
@@ -358,6 +361,8 @@ let lastAnchorSnap = {
     formTop: null,
     sheldL: null,
     sheldR: null,
+    barL: null,
+    barR: null,
     sig: '',
 };
 let lastMobLayout = null;
@@ -756,7 +761,9 @@ function readTopChromeSurfaceSample() {
 }
 
 function isCustomVisualLockActive() {
-    if (getPrefs().syncThemeChrome === false) return true;
+    const prefs = getPrefs();
+    // 仅在「跟随酒馆主题」模式下，关闭「同步社区主题外观」才锁定插件默认深色视觉
+    if ((prefs.skin || 'theme') === 'theme' && prefs.syncThemeChrome === false) return true;
     return false;
 }
 
@@ -767,15 +774,15 @@ function isRailVisualLocked() {
 
 function isReadRightVisualLocked() {
     if (isCustomVisualLockActive()) return true;
-    if (getPrefs().readChromeThemeSource !== 'tavern' && document.body.dataset.shSkin) return true;
+    if (document.body.dataset.shSkin) return true;
     return Boolean(document.body.dataset.rdSkin);
 }
 
-function syncReadChromeThemeBinding(prefs = getPrefs()) {
-    const usePlugin = prefs.readChromeThemeSource !== 'tavern';
-    document.body.classList.toggle('st-read-theme-plugin', usePlugin);
+function syncReadChromeThemeBinding() {
+    // 统一视觉域：阅读页导航/设置条始终跟随插件当前外观（或在「跟随酒馆主题」下随 syncThemeChrome 开关）
+    document.body.classList.add('st-read-theme-plugin');
     for (const el of [readLeft, readRight, readJumps, readMorePopover]) {
-        if (el) el.classList.toggle('st-shell-root', usePlugin);
+        if (el) el.classList.add('st-shell-root');
     }
 }
 
@@ -2626,7 +2633,6 @@ function getReaderLayoutSignature(prefs = getPrefs(), { compact = false, isPcVie
             String(modeState.idleHideSec),
             prefs.readBlankTapMode || 'single',
             prefs.readExitTwoStep !== false ? '1' : '0',
-            prefs.readChromeThemeSource || 'plugin',
             foldSig,
         ].join('|');
     }
@@ -2670,6 +2676,27 @@ function getReaderLayoutSignature(prefs = getPrefs(), { compact = false, isPcVie
     ].join('|');
 }
 
+function measureReaderContentBounds(sheldRect, vw) {
+    const sheldLeft = sheldRect && sheldRect.width >= 120 ? sheldRect.left : Math.round(vw * 0.2);
+    const sheldRight = sheldRect && sheldRect.width >= 120 ? sheldRect.right : Math.round(vw * 0.8);
+    const sheldW = Math.max(120, sheldRight - sheldLeft);
+
+    const sendForm = document.getElementById('send_form');
+    const sendRect = sendForm?.getBoundingClientRect?.();
+    const useSendBounds =
+        sendRect &&
+        sendRect.width >= Math.max(200, sheldW * 0.6) &&
+        sendRect.left >= sheldLeft - 2 &&
+        sendRect.right <= sheldRight + 2;
+
+    return {
+        sheldLeft,
+        sheldRight,
+        barLeft: useSendBounds ? sendRect.left : sheldLeft,
+        barRight: useSendBounds ? sendRect.right : sheldRight,
+    };
+}
+
 function measureReaderViewport(preViewport = null) {
     let viewport;
     if (preViewport) {
@@ -2696,9 +2723,8 @@ function measureReaderViewport(preViewport = null) {
 
         const sheld = document.getElementById('sheld');
         const sheldRect = sheld?.getBoundingClientRect();
-        const sheldLeft = sheldRect && sheldRect.width >= 120 ? sheldRect.left : Math.round(vw * 0.2);
-        const sheldRight = sheldRect && sheldRect.width >= 120 ? sheldRect.right : Math.round(vw * 0.8);
-        viewport = { width: vw, height: vh, topInset, bottomInset, formTop, sheldLeft, sheldRight };
+        const { sheldLeft, sheldRight, barLeft, barRight } = measureReaderContentBounds(sheldRect, vw);
+        viewport = { width: vw, height: vh, topInset, bottomInset, formTop, sheldLeft, sheldRight, barLeft, barRight };
     }
 
     const holder = document.getElementById('top-settings-holder');
@@ -2832,6 +2858,8 @@ export function syncReadCharacterChip() {
 function updateSingleBarLayout(viewport) {
     if (!readLeft || !readRight) return;
     const { width: vw, height: vh, topInset, formTop, sheldLeft, sheldRight } = viewport;
+    const barLeftRaw = Number.isFinite(viewport.barLeft) ? viewport.barLeft : sheldLeft;
+    const barRightRaw = Number.isFinite(viewport.barRight) ? viewport.barRight : sheldRight;
     const isMob = vw <= 768;
     const safeTop = isMob ? Math.max(0, topInset) : 0;
     const formBottomOffset = Math.max(0, Math.round(vh - formTop));
@@ -2842,39 +2870,48 @@ function updateSingleBarLayout(viewport) {
     readRight.dataset.singlePos = 'reader';
 
     // #st-read-right = 顶部主栏
-    // PC 端与阅读页（#sheld）宽度左右对齐（与酒馆原生顶栏一致）；手机端 100% 全宽贴顶
+    // PC 端为悬浮自适应卡片：左缘与阅读主体（#send_form / #sheld）对齐、宽度随按钮自适应、上限不超阅读主体；
+    // 手机端保持 100% 全宽贴顶
+    let pcBarLeft = 8;
     if (isMob) {
         readRight.dataset.aligned = 'full';
         readRight.style.setProperty('--st-rr-left', '0px');
         readRight.style.setProperty('--st-rr-right', '0px');
+        readRight.style.setProperty('--st-rr-top', '0px');
         readRight.style.setProperty('--st-rr-width', '100%');
         readRight.style.setProperty('--st-rr-max-w', '100vw');
+        readRight.style.setProperty('--st-rr-max-h', `${56 + safeTop}px`);
     } else {
-        const leftPx = Math.max(8, Math.round(sheldLeft));
-        const widthPx = Math.max(320, Math.min(vw - leftPx - 8, Math.round(sheldRight - sheldLeft)));
+        const insetX = 8;
+        pcBarLeft = Math.max(8, Math.round(barLeftRaw) + insetX);
+        const maxWidthPx = Math.max(
+            280,
+            Math.min(vw - pcBarLeft - 8, Math.round(barRightRaw - barLeftRaw) - insetX * 2),
+        );
         readRight.dataset.aligned = 'sheld';
-        readRight.style.setProperty('--st-rr-left', `${leftPx}px`);
+        readRight.style.setProperty('--st-rr-left', `${pcBarLeft}px`);
         readRight.style.setProperty('--st-rr-right', 'auto');
-        readRight.style.setProperty('--st-rr-width', `${widthPx}px`);
-        readRight.style.setProperty('--st-rr-max-w', `${widthPx}px`);
+        readRight.style.setProperty('--st-rr-top', '8px');
+        readRight.style.setProperty('--st-rr-width', 'auto');
+        readRight.style.setProperty('--st-rr-max-w', `${maxWidthPx}px`);
+        readRight.style.setProperty('--st-rr-max-h', '62px');
     }
-    readRight.style.setProperty('--st-rr-top', '0px');
     readRight.style.setProperty('--st-rr-bottom', 'auto');
-    readRight.style.setProperty('--st-rr-max-h', `${56 + safeTop}px`);
 
-    // #st-read-left = 隐藏态左上角极简「☰」，中心坐标与展开态「‹」图标严格重合
-    const microLeft = isMob ? 8 : Math.max(8, Math.round(sheldLeft)) + 8;
+    // #st-read-left = 隐藏态左上角极简「>」，中心坐标与展开态「<」图标严格重合
+    const microLeft = isMob ? 7 : pcBarLeft + 8;
+    const microTop = isMob ? safeTop + 7 : 14;
     readLeft.style.setProperty('--st-rl-left', `${microLeft}px`);
     readLeft.style.setProperty('--st-rl-right', 'auto');
-    readLeft.style.setProperty('--st-rl-top', `${safeTop + 2}px`);
+    readLeft.style.setProperty('--st-rl-top', `${microTop}px`);
     readLeft.style.setProperty('--st-rl-bottom', 'auto');
 
-    // #st-read-jumps = 同列竖排「顶部 / 底部」小按钮
+    // #st-read-jumps = 同列竖排纯箭头跳转按钮（与顶栏显隐完全同步）
     // 电脑端宽屏优先贴在聊天区（#sheld）右外沿，彻底不挡正文与滚动条；窄屏/手机端贴视口右下
     if (readJumps) {
         const outerSpace = vw - sheldRight;
-        if (!isMob && outerSpace >= 82) {
-            readJumps.style.setProperty('--st-rj-left', `${Math.round(sheldRight + 12)}px`);
+        if (!isMob && outerSpace >= 54) {
+            readJumps.style.setProperty('--st-rj-left', `${Math.round(sheldRight + 10)}px`);
             readJumps.style.setProperty('--st-rj-right', 'auto');
             readJumps.dataset.side = 'outer';
         } else {
@@ -2975,19 +3012,52 @@ function scheduleIdleFade() {
 
 function syncReadJumpsVisibility() {
     if (!readJumps) return;
-    const show = singleMode && (!singleCollapsed || scrollJumpsShown);
+    const show = singleMode && !singleCollapsed;
     readJumps.classList.toggle('is-show', show);
 }
 
-function pulseScrollJumps() {
-    if (!singleMode || !readJumps) return;
-    scrollJumpsShown = true;
-    syncReadJumpsVisibility();
-    clearTimeout(scrollJumpsTimer);
-    scrollJumpsTimer = window.setTimeout(() => {
-        scrollJumpsShown = false;
-        syncReadJumpsVisibility();
-    }, 1800);
+function clearSingleExpandAnim() {
+    if (singleExpandAnimTimer) {
+        clearTimeout(singleExpandAnimTimer);
+        singleExpandAnimTimer = 0;
+    }
+    if (singleExpandAnimPanel && singleExpandAnimHandler) {
+        singleExpandAnimPanel.removeEventListener('animationend', singleExpandAnimHandler);
+    }
+    singleExpandAnimPanel = null;
+    singleExpandAnimHandler = null;
+    if (readRight) {
+        readRight.classList.remove('is-expanding');
+        readRight.style.removeProperty('--st-rr-anim-w');
+        readRight.style.removeProperty('--st-rr-dock-w');
+    }
+}
+
+function triggerSingleExpandAnim() {
+    if (!singleMode || singleCollapsed || !readRight) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
+    const panel = readRight.querySelector('.st-rr-panel');
+    const dockRow = readRight.querySelector('.st-rr-dock-row');
+    if (!panel || !dockRow) return;
+    if (readRight.querySelector('.drawer-content.openDrawer')) return;
+
+    clearSingleExpandAnim();
+    const panelW = Math.ceil(panel.getBoundingClientRect().width);
+    const dockW = Math.ceil(dockRow.getBoundingClientRect().width);
+    if (panelW <= 48 || dockW <= 44) return;
+
+    readRight.style.setProperty('--st-rr-anim-w', `${panelW}px`);
+    readRight.style.setProperty('--st-rr-dock-w', `${dockW}px`);
+    void panel.offsetWidth;
+    readRight.classList.add('is-expanding');
+
+    singleExpandAnimPanel = panel;
+    singleExpandAnimHandler = event => {
+        if (event && event.target !== panel) return;
+        clearSingleExpandAnim();
+    };
+    panel.addEventListener('animationend', singleExpandAnimHandler);
+    singleExpandAnimTimer = window.setTimeout(clearSingleExpandAnim, 340);
 }
 
 function clearSingleIdleHideTimer() {
@@ -3040,6 +3110,7 @@ function applyEdgeCollapseState(preViewport = null) {
         readLeft.classList.remove('is-guided');
         readRight.classList.toggle('is-collapsed', singleCollapsed);
         if (singleCollapsed) {
+            clearSingleExpandAnim();
             closeReadMorePopover();
             clearSingleIdleHideTimer();
         } else {
@@ -3057,8 +3128,7 @@ function applyEdgeCollapseState(preViewport = null) {
     }
 
     clearSingleIdleHideTimer();
-    clearTimeout(scrollJumpsTimer);
-    scrollJumpsShown = false;
+    clearSingleExpandAnim();
     syncReadJumpsVisibility();
     document.body.classList.remove('st-read-single-collapsed', 'st-read-top-pinned', 'st-read-top-overlay');
 
@@ -3094,6 +3164,9 @@ function setSingleCollapsed(collapsed) {
     chatScrollUpAcc = 0;
     singleCollapsed = next;
     applyEdgeCollapseState();
+    if (!next) {
+        triggerSingleExpandAnim();
+    }
 }
 
 function setEdgeCollapsed(collapsed) {
@@ -3124,7 +3197,6 @@ function handleChatScroll() {
 
     if (delta > 0) {
         chatScrollUpAcc = 0;
-        pulseScrollJumps();
         if (singleAutoHide && !singleCollapsed) {
             chatScrollDownAcc += delta;
             if (chatScrollDownAcc >= 44 && curTop > 20) {
@@ -3495,17 +3567,22 @@ export function syncReadingAnchors(arg) {
         const formRect = formEl?.getBoundingClientRect();
         const formTop =
             formRect && formRect.height > 0 && formRect.top > 120 ? Math.round(formRect.top) : vh - bottomInset;
+        const { sheldLeft, sheldRight, barLeft, barRight } = measureReaderContentBounds(rect, vw);
         const preViewport = {
             width: Math.max(260, vw),
             height: Math.max(320, vh),
             topInset,
             bottomInset,
             formTop,
-            sheldLeft: rect.left,
-            sheldRight: rect.right,
+            sheldLeft,
+            sheldRight,
+            barLeft,
+            barRight,
         };
-        const sheldL = Math.round(rect.left);
-        const sheldR = Math.round(rect.right);
+        const sheldL = Math.round(sheldLeft);
+        const sheldR = Math.round(sheldRight);
+        const barL = Math.round(barLeft);
+        const barR = Math.round(barRight);
         const sig = getReaderLayoutSignature(prefs, { compact, isPcViewport: vw > 768 });
 
         const wasSingle = singleMode;
@@ -3547,10 +3624,12 @@ export function syncReadingAnchors(arg) {
             lastAnchorSnap.formTop !== formTop ||
             lastAnchorSnap.sheldL !== sheldL ||
             lastAnchorSnap.sheldR !== sheldR ||
+            lastAnchorSnap.barL !== barL ||
+            lastAnchorSnap.barR !== barR ||
             lastAnchorSnap.sig !== sig;
         if (!force && !geometryChanged && !enteredRead && wasSingle === singleMode && wasEdge === edgeMode) return;
 
-        lastAnchorSnap = { leftX, rightX, compact, single: singleMode, vw, vh, formTop, sheldL, sheldR, sig };
+        lastAnchorSnap = { leftX, rightX, compact, single: singleMode, vw, vh, formTop, sheldL, sheldR, barL, barR, sig };
         document.body.classList.toggle('st-read-compact', compact);
         readLeft.style.setProperty('--st-read-left-x', `${leftX}px`);
         readRight.style.setProperty('--st-read-right-x', `${rightX}px`);
@@ -3690,11 +3769,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
             <span class="st-edge-bar" aria-hidden="true"></span>
         </button>
         <button type="button" class="st-read-micro-btn" data-act="micro-expand" title="展开阅读栏" aria-label="展开阅读栏">
-            <span class="st-micro-bars" aria-hidden="true">
-                <span></span>
-                <span></span>
-                <span></span>
-            </span>
+            <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
         </button>
         <div class="st-rl-panel">
             <button type="button" class="st-rl-btn" data-act="go-shelf" title="返回角色卡书架">
@@ -3724,18 +3799,16 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
         </div>`;
     document.body.appendChild(readLeft);
 
-    /* 2.5 上下阅读栏右下角同列竖排「顶部 / 底部」小按钮（展开态与下滑时显示） */
+    /* 2.5 上下阅读栏右下角同列竖排纯箭头跳转按钮（与顶栏显隐完全同步） */
     readJumps = document.createElement('div');
     readJumps.id = 'st-read-jumps';
     readJumps.setAttribute('aria-label', '快速跳转');
     readJumps.innerHTML = `
-        <button type="button" class="st-rbj-btn" data-act="scroll-top" title="回到本条顶部 / 上一条">
+        <button type="button" class="st-rbj-btn" data-act="scroll-top" title="回到本条顶部 / 上一条" aria-label="回到本条顶部 / 上一条">
             <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
-            <span>顶部</span>
         </button>
-        <button type="button" class="st-rbj-btn" data-act="scroll-bottom" title="滚动到底部">
+        <button type="button" class="st-rbj-btn" data-act="scroll-bottom" title="滚动到底部" aria-label="滚动到底部">
             <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
-            <span>底部</span>
         </button>`;
     document.body.appendChild(readJumps);
 
@@ -4110,11 +4183,13 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
         sheldResizeObserver.observe(sheld);
     }
     const formSheld = document.getElementById('form_sheld');
-    if (formSheld && typeof ResizeObserver === 'function') {
+    const sendForm = document.getElementById('send_form');
+    if ((formSheld || sendForm) && typeof ResizeObserver === 'function') {
         formResizeObserver = new ResizeObserver(() => {
             if (!document.body.classList.contains('st-shelf-open')) syncReadingAnchors();
         });
-        formResizeObserver.observe(formSheld);
+        if (formSheld) formResizeObserver.observe(formSheld);
+        if (sendForm) formResizeObserver.observe(sendForm);
     }
     window.addEventListener('resize', handleWindowResize, { passive: true });
 }
@@ -4147,6 +4222,8 @@ export function setChromeMode(mode) {
             formTop: null,
             sheldL: null,
             sheldR: null,
+            barL: null,
+            barR: null,
             sig: '',
         };
         syncReadingAnchors(true);
@@ -4154,6 +4231,7 @@ export function setChromeMode(mode) {
     } else {
         justEnteredRead = false;
         clearSingleIdleHideTimer();
+        clearSingleExpandAnim();
         document.body.classList.remove('st-read-top-pinned', 'st-read-top-overlay');
         hideReadHint(false);
         syncCommunityMenuButtonVisibility();
@@ -4203,8 +4281,7 @@ export function unmountChrome() {
     if (rafId) cancelAnimationFrame(rafId);
     clearTimeout(idleFadeTimer);
     clearTimeout(hintAutoTimer);
-    clearTimeout(scrollJumpsTimer);
-    scrollJumpsShown = false;
+    clearSingleExpandAnim();
     if (ttSettingsReparkTimer) {
         clearTimeout(ttSettingsReparkTimer);
         ttSettingsReparkTimer = 0;

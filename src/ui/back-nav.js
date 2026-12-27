@@ -168,6 +168,7 @@ export function createBackNavController(deps = {}) {
     const openShelf = deps.openShelf ?? (() => {});
     const handleChromeBack = deps.handleChromeBack ?? (() => false);
     const handleReaderToolsBack = deps.handleReaderToolsBack ?? (() => false);
+    const handleOnboardingBack = deps.handleOnboardingBack ?? (() => false);
     const handleUpdaterModalBack = deps.handleUpdaterModalBack ?? (() => false);
     const isImporterOpen = deps.isImporterOpen ?? (() => false);
     const closeImporter = deps.closeImporter ?? (() => {});
@@ -451,6 +452,9 @@ export function createBackNavController(deps = {}) {
             return true;
         }
         if (handleChromeBack()) {
+            return true;
+        }
+        if (handleOnboardingBack()) {
             return true;
         }
         if (handleUpdaterModalBack()) {
