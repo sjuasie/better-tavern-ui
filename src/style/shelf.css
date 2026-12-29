@@ -667,68 +667,8 @@ body.st-modern #st-shelf .st-shelf-item.is-active {
     font-weight: 500;
 }
 
-body.st-modern #st-shelf .st-tag-item-ops {
-    display: none;
-    align-items: center;
-    gap: 2px;
-    flex: 0 0 auto;
-}
-
-body.st-modern #st-shelf .st-tag-quick-hide,
-body.st-modern #st-shelf .st-tag-quick-del {
-    display: grid;
-    width: var(--st-ctl-sm);
-    height: var(--st-ctl-sm);
-    flex: 0 0 auto;
-    place-items: center;
-    border: 0;
-    border-radius: var(--st-r-xs);
-    background: transparent;
-    color: var(--sh-fg3);
-    font-size: var(--st-ico-sm);
-    cursor: pointer;
-    padding: 0;
-}
-
-body.st-modern #st-shelf .st-tag-quick-hide:hover {
-    background: var(--sh-sel-bg);
-    color: var(--sh-accent-fg);
-}
-
-body.st-modern #st-shelf .st-tag-quick-hide.is-unhide {
-    color: var(--sh-fg2);
-}
-
-body.st-modern #st-shelf .st-tag-quick-del:hover {
-    background: var(--sh-danger-bg);
-    color: var(--sh-danger);
-}
-
-body.st-modern #st-shelf .st-shelf-tag-item:hover .st-tag-item-ops,
-body.st-modern #st-shelf .st-shelf-tag-item:focus-within .st-tag-item-ops {
-    display: inline-flex;
-}
-
-body.st-modern #st-shelf .st-shelf-tag-item:hover .st-shelf-item-count,
-body.st-modern #st-shelf .st-shelf-tag-item:focus-within .st-shelf-item-count {
-    display: none;
-}
-
 body.st-modern #st-shelf .st-shelf-tag-item.is-hidden-tag {
     color: var(--sh-fg2);
-}
-
-body.st-modern #st-shelf .st-shelf-tag-item.is-hidden-tag .st-tag-item-ops {
-    display: inline-flex;
-}
-
-body.st-modern #st-shelf .st-shelf-tag-item.is-hidden-tag .st-tag-quick-del {
-    display: none;
-}
-
-body.st-modern #st-shelf .st-shelf-tag-item.is-hidden-tag:hover .st-tag-quick-del,
-body.st-modern #st-shelf .st-shelf-tag-item.is-hidden-tag:focus-within .st-tag-quick-del {
-    display: grid;
 }
 
 body.st-modern #st-shelf .st-col-hidden-tags {
@@ -777,29 +717,6 @@ body.st-modern #st-shelf .st-col-hidden-all:hover {
     background: var(--sh-hover);
 }
 
-@media (hover: none), (max-width: 768px) {
-    body.st-modern #st-shelf .st-shelf-tag-item .st-tag-item-ops {
-        display: inline-flex;
-    }
-
-    body.st-modern #st-shelf .st-shelf-tag-item .st-tag-quick-del {
-        display: none;
-    }
-
-    body.st-modern #st-shelf .st-shelf-tag-item .st-tag-quick-hide {
-        opacity: 0.72;
-    }
-
-    body.st-modern #st-shelf .st-shelf-tag-item.is-hidden-tag .st-tag-quick-hide {
-        opacity: 1;
-    }
-
-    body.st-modern #st-shelf .st-shelf-tag-item:hover .st-shelf-item-count,
-    body.st-modern #st-shelf .st-shelf-tag-item:focus-within .st-shelf-item-count {
-        display: inline;
-    }
-}
-
 body.st-modern #st-shelf .st-shelf-drop-badge {
     display: none;
     flex: 0 0 auto;
@@ -842,11 +759,6 @@ body.st-modern.st-dragging-card #st-shelf [data-drop-fav],
 body.st-modern.st-dragging-card #st-shelf [data-drop-create-tag] {
     border-color: var(--sh-sel-line);
     border-style: dashed;
-}
-
-body.st-modern.st-dragging-card #st-shelf .st-tag-item-ops,
-body.st-modern.st-dragging-card #st-shelf .st-tag-quick-del {
-    display: none !important;
 }
 
 body.st-modern.st-dragging-card #st-shelf [data-drop-tag].is-drop-over,
@@ -3300,15 +3212,6 @@ body.st-modern #st-shelf.is-char-selecting .st-row {
 /* 左侧标签多选态 + 拖拽排序态 */
 body.st-modern #st-shelf.is-tag-selecting .st-tag-sel-chk {
     display: inline-flex;
-}
-
-body.st-modern #st-shelf.is-tag-selecting .st-tag-item-ops,
-body.st-modern #st-shelf.is-tag-selecting .st-tag-quick-del {
-    display: none !important;
-}
-
-body.st-modern #st-shelf.is-tag-selecting .st-shelf-tag-item:hover .st-shelf-item-count {
-    display: inline;
 }
 
 body.st-modern #st-shelf .st-shelf-tag-item.is-tag-selected {

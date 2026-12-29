@@ -548,14 +548,6 @@ function toggleHiddenTag(tagName, forceHidden = null) {
     if (state.tagMgrOpen) renderTagManager();
 }
 
-function unhideAllHiddenTags() {
-    const cur = getPref('hiddenTags');
-    if (cur.length === 0) return;
-    setPref('hiddenTags', []);
-    toast('info', '已取消全部标签隐藏');
-    if (state.tagMgrOpen) renderTagManager();
-}
-
 function formatHiddenTagSummary(hiddenTags) {
     if (!Array.isArray(hiddenTags) || hiddenTags.length === 0) return '';
     const clean = hiddenTags.map(t => t.name.replace(/\u200B/g, ''));
@@ -867,18 +859,6 @@ function renderSidebar(snap = getShelfSnap()) {
                 <span class="st-shelf-item-name">${esc(tag.name)}</span>
                 <span class="st-shelf-drop-badge">${tagDropText}</span>
                 <span class="st-shelf-item-count">${tag.count}</span>
-                <span class="st-tag-item-ops">
-                    <button type="button" class="st-tag-quick-hide${isHidden ? ' is-unhide' : ''}" data-toggle-hide-tag="${esc(tag.name)}" title="${isHidden ? `在首页取消隐藏「${esc(cleanName)}」` : `在首页隐藏「${esc(cleanName)}」`}" aria-label="${isHidden ? `取消隐藏 ${esc(cleanName)}` : `隐藏 ${esc(cleanName)}`}">
-                        <i class="fa-regular ${isHidden ? 'fa-eye' : 'fa-eye-slash'}"></i>
-                    </button>
-                    ${
-                        isProtected
-                            ? ''
-                            : `<button type="button" class="st-tag-quick-del" data-quick-del-tag="${esc(tag.id)}" title="删除标签「${esc(cleanName)}」">
-                                   <i class="fa-solid fa-trash-can"></i>
-                               </button>`
-                    }
-                </span>
             </div>`;
     };
 
@@ -900,11 +880,7 @@ function renderSidebar(snap = getShelfSnap()) {
                         <i class="fa-regular fa-eye-slash" aria-hidden="true"></i>
                         <span>已隐藏（${hiddenTagList.length}）</span>
                     </span>
-                    ${
-                        hiddenTagList.length > 1
-                            ? `<button type="button" class="st-col-hidden-all" data-act="unhide-all-tags" title="取消全部标签隐藏">全部显示</button>`
-                            : ''
-                    }
+                    <button type="button" class="st-col-hidden-all" data-act="manage-tags" title="在标签管理中取消隐藏">取消隐藏</button>
                 </div>
                 <div class="st-col-group">${hiddenTagList.map(t => renderTagRow(t, true)).join('')}</div>
             </div>`;
@@ -944,6 +920,9 @@ function renderTagBatchBar(tagList = getShelfSnap().tagList) {
     const selCount = state.selectedTagIds.size;
     const allSelected = tagList.length > 0 && tagList.every(t => state.selectedTagIds.has(t.id));
     const charSelCount = state.charSelectMode ? state.selectedCharAvatars.size : 0;
+    const hiddenTagSet = getHiddenTagSet();
+    const selTags = selCount > 0 ? getSelectedTagObjects() : [];
+    const allSelHidden = selTags.length > 0 && selTags.every(t => hiddenTagSet.has(t.name));
 
     const paletteHtml = state.tagBatchColorOpen && selCount > 0
         ? `<div class="st-tbar-palette">
@@ -983,6 +962,9 @@ function renderTagBatchBar(tagList = getShelfSnap().tagList) {
                        }
                        <button type="button" class="st-tbar-btn${state.tagBatchColorOpen ? ' is-active' : ''}" data-tbar="color"${selCount === 0 ? ' disabled' : ''} title="批量设置颜色">
                            <i class="fa-solid fa-palette"></i><span>改色</span>
+                       </button>
+                       <button type="button" class="st-tbar-btn" data-tbar="toggle-hide"${selCount === 0 ? ' disabled' : ''} title="${allSelHidden ? '在首页取消隐藏所选标签' : '在首页隐藏所选标签'}">
+                           <i class="fa-regular ${allSelHidden ? 'fa-eye' : 'fa-eye-slash'}"></i><span>${allSelHidden ? '取消隐藏' : '隐藏'}</span>
                        </button>
                        <button type="button" class="st-tbar-btn" data-tbar="merge"${selCount < 2 ? ' disabled' : ''} title="合并选中的多个标签">
                            <i class="fa-solid fa-code-merge"></i><span>合并</span>
@@ -5749,25 +5731,9 @@ function buildDom() {
     });
 
     const handleFilterClick = event => {
-        const hideToggle = event.target.closest('[data-toggle-hide-tag]');
-        if (hideToggle) {
-            event.stopPropagation();
-            toggleHiddenTag(hideToggle.dataset.toggleHideTag);
-            return;
-        }
-        const quickDel = event.target.closest('[data-quick-del-tag]');
-        if (quickDel) {
-            event.stopPropagation();
-            void confirmQuickDeleteTag(quickDel.dataset.quickDelTag);
-            return;
-        }
         const actEl = event.target.closest('[data-act]');
         if (actEl) {
             const act = actEl.dataset.act;
-            if (act === 'unhide-all-tags') {
-                unhideAllHiddenTags();
-                return;
-            }
             if (act === 'toggle-tag-select') {
                 if (state.tagSelectMode) exitTagSelectMode();
                 else enterTagSelectMode();
@@ -5908,6 +5874,20 @@ function buildDom() {
             const tags = getSelectedTagObjects();
             const chars = getSelectedCharacters();
             await batchAttachTagsToCharacters(tags, chars);
+            return;
+        }
+        if (act === 'toggle-hide') {
+            const tags = getSelectedTagObjects();
+            if (tags.length === 0) return;
+            const cur = getPref('hiddenTags');
+            const curSet = new Set(cur);
+            const allHidden = tags.every(t => curSet.has(t.name));
+            const next = allHidden
+                ? cur.filter(name => !tags.some(t => t.name === name))
+                : [...cur, ...tags.map(t => t.name).filter(name => !curSet.has(name))];
+            setPref('hiddenTags', next);
+            toast('info', allHidden ? `已取消隐藏 ${tags.length} 个标签` : `已在首页隐藏 ${tags.length} 个标签`);
+            if (state.tagMgrOpen) renderTagManager();
             return;
         }
         if (act === 'merge') {
