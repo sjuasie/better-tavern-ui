@@ -324,6 +324,21 @@ if (!syntaxOnly) {
     checkCssBracesAndScope('dist/themes/skins/glass/shell.css');
     checkCssBracesAndScope('dist/themes/skins/cat/shell.css');
     checkCssBracesAndScope('dist/themes/skins/anime/shell.css');
+
+    // 5. 防止 CSS 构建压缩把 translate: none 覆写为 transform: translate(0, 0) 或删掉标准 backdrop-filter
+    const coreCssPath = path.join(ROOT, 'dist/style/core.css');
+    if (fs.existsSync(coreCssPath)) {
+        const coreCss = fs.readFileSync(coreCssPath, 'utf8');
+        if (/#top-settings-holder[^{]*\{[^}]*transform:\s*translate\(0,\s*0\)/.test(coreCss)) {
+            fail('dist/style/core.css 中 #top-settings-holder 存在降级后的 transform:translate(0,0)（会破坏 translate 隔离并制造非法 fixed 包含块）');
+        } else if (!/translate:\s*none\s*!important/.test(coreCss) || !/scale:\s*none\s*!important/.test(coreCss)) {
+            fail('dist/style/core.css 缺少 translate/scale 隔离声明');
+        } else if (!/(?:^|[;{]\s*)backdrop-filter:/.test(coreCss)) {
+            fail('dist/style/core.css 缺少标准 backdrop-filter 属性');
+        } else {
+            ok('dist/style/core.css 完整保留 translate/scale/transform/backdrop-filter 隔离声明');
+        }
+    }
 }
 
 if (errors.length > 0) {

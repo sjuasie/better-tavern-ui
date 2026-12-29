@@ -10,7 +10,20 @@
  *   - 安全删除角色卡弹窗：支持勾选连带删除全部聊天记录与绑定的世界书（附跨角色共用风险提醒）
  */
 
-import { esc, coverUrl, getCtx, isFav, isTauriTavern, relTime, getCharacterTags, getEmbeddedCharacterTags, deleteCharactersSilently } from './util.js';
+import {
+    esc,
+    coverUrl,
+    fullAvatarUrl,
+    bumpAvatarVersion,
+    buildMultipartHeaders,
+    getCtx,
+    isFav,
+    isTauriTavern,
+    relTime,
+    getCharacterTags,
+    getEmbeddedCharacterTags,
+    deleteCharactersSilently,
+} from './util.js';
 import { syncModalOpenClass } from '../themes/palette.js';
 import { deleteWorldBooksSilentlyLazy } from '../ui/lazy-loader.js';
 import {
@@ -46,6 +59,8 @@ let openPopover = null; // 'tags' | 'export' | 'more' | null
 let tagSearchQuery = '';
 let deleteConfirmOpen = false;
 let deleteBusy = false;
+let avatarViewerOpen = false;
+let avatarUploading = false;
 let deletingChatFile = null;
 let renamingChatFile = null;
 let hydratingAvatar = null;
@@ -660,6 +675,144 @@ async function renameCurrentChar() {
     }
 }
 
+function refreshNativeAvatarImages(avatarKey, ver) {
+    const ctx = getCtx();
+    const baseThumb =
+        typeof ctx?.getThumbnailUrl === 'function'
+            ? ctx.getThumbnailUrl('avatar', avatarKey)
+            : `/thumbnail?type=avatar&file=${encodeURIComponent(avatarKey)}`;
+    const baseFull = `/characters/${encodeURIComponent(avatarKey)}`;
+
+    void fetch(baseThumb, { method: 'GET', cache: 'reload' }).catch(() => {});
+    void fetch(baseFull, { method: 'GET', cache: 'reload' }).catch(() => {});
+
+    const encodedAvatar = encodeURIComponent(avatarKey);
+    for (const img of document.querySelectorAll('img')) {
+        if (!(img instanceof HTMLImageElement)) continue;
+        const src = img.getAttribute('src') || '';
+        if (!src) continue;
+        if (src.includes(encodedAvatar) || src.includes(avatarKey)) {
+            if (src.startsWith('/thumbnail') || src.startsWith('/characters/')) {
+                const clean = src.replace(/([?&])(v|t)=\d+/g, '$1').replace(/[?&]$/, '');
+                img.src = `${clean}${clean.includes('?') ? '&' : '?'}v=${ver}`;
+            }
+        }
+    }
+}
+
+function renderAvatarOverlay() {
+    const ch = getChar();
+    if (!refs?.avatarOverlay) return;
+    if (!avatarViewerOpen || !ch) {
+        refs.avatarOverlay.hidden = true;
+        refs.avatarOverlay.innerHTML = '';
+        return;
+    }
+
+    const f = getField(ch);
+    const fullSrc = fullAvatarUrl(ch);
+    const fallbackSrc = coverUrl(ch);
+
+    refs.avatarOverlay.hidden = false;
+    refs.avatarOverlay.innerHTML = `
+        <div class="st-av-dialog" role="dialog" aria-label="查看角色头像">
+            <div class="st-av-stage">
+                <img class="st-av-img" src="${esc(fullSrc)}" alt="${esc(f.name)}">
+            </div>
+            <div class="st-av-bar">
+                <span class="st-av-title">${esc(f.name)}</span>
+                <div class="st-av-acts">
+                    <button type="button" class="st-btn st-btn-primary" data-av-act="replace"${avatarUploading ? ' disabled' : ''}>
+                        <i class="fa-solid ${avatarUploading ? 'fa-spinner fa-spin' : 'fa-camera'}"></i>
+                        <span>${avatarUploading ? '上传中…' : '更换头像'}</span>
+                    </button>
+                    <button type="button" class="st-btn st-btn-ghost" data-av-act="close">关闭</button>
+                </div>
+            </div>
+        </div>`;
+
+    const img = refs.avatarOverlay.querySelector('.st-av-img');
+    if (img instanceof HTMLImageElement && fallbackSrc && fallbackSrc !== fullSrc) {
+        img.addEventListener(
+            'error',
+            () => {
+                if (img.dataset.fallbackUsed) return;
+                img.dataset.fallbackUsed = '1';
+                img.src = fallbackSrc;
+            },
+            { once: true },
+        );
+    }
+}
+
+function openAvatarViewer() {
+    if (!getChar()) return;
+    setPopover(null);
+    avatarViewerOpen = true;
+    renderAvatarOverlay();
+}
+
+function replaceCharAvatar() {
+    const ch = getChar();
+    const ctx = getCtx();
+    if (!ch || !ch.avatar || !ctx || avatarUploading) return;
+    setPopover(null);
+
+    const targetAvatar = ch.avatar;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/jpeg,image/webp,image/gif,image/avif,image/*';
+    input.addEventListener('change', async () => {
+        const file = input.files?.[0];
+        if (!file || file.size === 0) return;
+
+        avatarUploading = true;
+        renderHead();
+        renderAvatarOverlay();
+
+        try {
+            const formData = new FormData();
+            formData.append('avatar', file, file.name);
+            formData.append('avatar_url', targetAvatar);
+
+            const res = await fetch('/api/characters/edit-avatar', {
+                method: 'POST',
+                headers: buildMultipartHeaders(ctx),
+                body: formData,
+                cache: 'no-cache',
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+            const ver = bumpAvatarVersion(targetAvatar);
+            refreshNativeAvatarImages(targetAvatar, ver);
+
+            if (isCurrentActiveChar()) {
+                try {
+                    if (ctx?.eventSource?.emit && ctx?.eventTypes?.CHARACTER_EDITED) {
+                        void ctx.eventSource.emit(ctx.eventTypes.CHARACTER_EDITED, {
+                            detail: { id: currentIdx, character: getChar() },
+                        });
+                    }
+                } catch {
+                    /* 忽略 */
+                }
+            }
+
+            renderHead();
+            renderAvatarOverlay();
+            notifyChanged();
+            toast('success', '已更换角色头像');
+        } catch (err) {
+            toast('error', `更换头像失败：${err?.message || err}`);
+        } finally {
+            avatarUploading = false;
+            renderHead();
+            renderAvatarOverlay();
+        }
+    });
+    input.click();
+}
+
 async function replaceCharWithFile() {
     const ch = getChar();
     if (!ch) return;
@@ -1222,6 +1375,9 @@ function renderMorePopover() {
     const inChat = isCurrentActiveChar();
 
     refs.morePop.innerHTML = `
+        <button type="button" data-more-act="view-avatar"><i class="fa-regular fa-eye"></i>查看原图头像</button>
+        <button type="button" data-more-act="edit-avatar"><i class="fa-solid fa-camera"></i>更换角色头像</button>
+        <div class="st-pop-sep"></div>
         <button type="button" data-more-act="world-tab"><i class="fa-solid fa-globe"></i>关联世界书</button>
         <button type="button" data-more-act="personas-tab"><i class="fa-regular fa-face-smile"></i>关联用户设定</button>
         <button type="button" data-more-act="rename"><i class="fa-solid fa-pen"></i>重命名角色卡</button>
@@ -1972,7 +2128,16 @@ function renderHead() {
         .filter(Boolean)
         .join(' · ');
 
-    refs.cover.innerHTML = `<img src="${esc(coverUrl(ch))}" alt="">`;
+    refs.cover.innerHTML = `
+        <div class="st-d-cover-wrap${avatarUploading ? ' is-uploading' : ''}">
+            <button type="button" class="st-d-cover-btn" data-avatar-act="view" title="点击查看原图头像">
+                <img src="${esc(coverUrl(ch))}" alt="${esc(f.name)}">
+                <span class="st-d-cover-zoom" aria-hidden="true"><i class="fa-solid fa-magnifying-glass-plus"></i></span>
+            </button>
+            <button type="button" class="st-d-cover-edit" data-avatar-act="replace" title="更换头像"${avatarUploading ? ' disabled' : ''}>
+                <i class="fa-solid ${avatarUploading ? 'fa-spinner fa-spin' : 'fa-camera'}"></i>
+            </button>
+        </div>`;
     refs.title.textContent = f.name;
     refs.sub.textContent = sub || '未开始阅读';
 
@@ -2067,10 +2232,13 @@ export async function open(idx, { tab = 'chats' } = {}) {
     tagSearchQuery = '';
     deleteConfirmOpen = false;
     deleteBusy = false;
+    avatarViewerOpen = false;
+    avatarUploading = false;
     deletingChatFile = null;
     renamingChatFile = null;
     setPopover(null);
     renderDeleteOverlay();
+    renderAvatarOverlay();
 
     root.classList.add('is-open');
     root.setAttribute('aria-hidden', 'false');
@@ -2118,14 +2286,37 @@ export function close() {
     setPopover(null);
     deleteConfirmOpen = false;
     deleteBusy = false;
+    avatarViewerOpen = false;
+    avatarUploading = false;
     deletingChatFile = null;
     renamingChatFile = null;
     hydratingAvatar = null;
     renderDeleteOverlay();
+    renderAvatarOverlay();
     root.classList.remove('is-open');
     root.setAttribute('aria-hidden', 'true');
     syncModalOpenClass();
     currentIdx = null;
+}
+
+export function handleBack() {
+    if (!isOpen()) return false;
+    if (avatarViewerOpen) {
+        avatarViewerOpen = false;
+        renderAvatarOverlay();
+        return true;
+    }
+    if (deleteConfirmOpen && !deleteBusy) {
+        deleteConfirmOpen = false;
+        renderDeleteOverlay();
+        return true;
+    }
+    if (openPopover) {
+        setPopover(null);
+        return true;
+    }
+    close();
+    return true;
 }
 
 export function isOpen() {
@@ -2224,7 +2415,8 @@ export function mount({
             </footer>
 
             <div class="st-del-overlay" hidden></div>
-        </div>`;
+        </div>
+        <div class="st-d-avatar-overlay" hidden></div>`;
 
     document.body.appendChild(root);
 
@@ -2245,6 +2437,7 @@ export function mount({
         openBtn: root.querySelector('[data-act="open-chat"]'),
         saveStatusEl: root.querySelector('.st-d-save-status'),
         delOverlay: root.querySelector('.st-del-overlay'),
+        avatarOverlay: root.querySelector('.st-d-avatar-overlay'),
     };
 
     root.querySelector('.st-d-veil').addEventListener('click', close);
@@ -2270,6 +2463,18 @@ export function mount({
 
     /* 头部快捷按钮与标签操作 */
     root.querySelector('.st-d-head').addEventListener('click', event => {
+        const avatarAct = event.target.closest('[data-avatar-act]')?.dataset.avatarAct;
+        if (avatarAct === 'view') {
+            event.stopPropagation();
+            openAvatarViewer();
+            return;
+        }
+        if (avatarAct === 'replace') {
+            event.stopPropagation();
+            replaceCharAvatar();
+            return;
+        }
+
         const rmTag = event.target.closest('[data-rm-tag-id]');
         if (rmTag) {
             event.stopPropagation();
@@ -2342,7 +2547,11 @@ export function mount({
     refs.morePop.addEventListener('click', event => {
         const act = event.target.closest('[data-more-act]')?.dataset.moreAct;
         if (!act) return;
-        if (act === 'world-tab') {
+        if (act === 'view-avatar') {
+            openAvatarViewer();
+        } else if (act === 'edit-avatar') {
+            replaceCharAvatar();
+        } else if (act === 'world-tab') {
             setPopover(null);
             currentTab = 'world';
             renderBody();
@@ -2395,6 +2604,22 @@ export function mount({
             renderDeleteOverlay();
         } else if (act === 'confirm') {
             void executeDeleteCharacter();
+        }
+    });
+
+    /* 原图头像灯箱交互 */
+    refs.avatarOverlay.addEventListener('click', event => {
+        if (event.target === refs.avatarOverlay) {
+            avatarViewerOpen = false;
+            renderAvatarOverlay();
+            return;
+        }
+        const avAct = event.target.closest('[data-av-act]')?.dataset.avAct;
+        if (avAct === 'close') {
+            avatarViewerOpen = false;
+            renderAvatarOverlay();
+        } else if (avAct === 'replace') {
+            replaceCharAvatar();
         }
     });
 

@@ -1,4 +1,4 @@
-import{S as e,Wt as t,b as n,ht as r,lt as i,n as a,t as o,x as s}from"../index.js";var c=`st-onboarding-modal`,l={open:!1,step:0,overlayEl:null,onDoneCb:null};function u(e,t){if(typeof e?.getPreview==`function`){let n=e.getPreview(t);if(n&&typeof n==`object`)return n}return e?.preview||{bg:`#232630`,card:`#2e3240`,accent:`#4e94ff`,style:`flat`}}function d(){let r=l.overlayEl;if(!r)return;let a=i(),o=n(),c=s(a.skin),d=!!c?.capabilities?.reader,f=l.step,p=``;if(f===0)p=`
+import{Kt as e,S as t,b as n,ht as r,lt as i,n as a,t as o,x as s}from"../index.js";var c=`st-onboarding-modal`,l={open:!1,step:0,overlayEl:null,onDoneCb:null};function u(e,t){if(typeof e?.getPreview==`function`){let n=e.getPreview(t);if(n&&typeof n==`object`)return n}return e?.preview||{bg:`#232630`,card:`#2e3240`,accent:`#4e94ff`,style:`flat`}}function d(){let r=l.overlayEl;if(!r)return;let a=i(),o=n(),c=s(a.skin),d=!!c?.capabilities?.reader,f=l.step,p=``;if(f===0)p=`
             <div class="st-ob-hero">
                 <div class="st-ob-badge"><i class="fa-solid fa-sparkles" aria-hidden="true"></i> 欢迎体验</div>
                 <h2 class="st-ob-title">欢迎使用 BetterTavern UI</h2>
@@ -32,9 +32,9 @@ import{S as e,Wt as t,b as n,ht as r,lt as i,n as a,t as o,x as s}from"../index.
                 <p class="st-ob-lead">点击即刻预览效果，之后可在「设置 · 外观与主题」细调配色与特效</p>
             </div>
             <div class="st-ob-skin-grid" role="group" aria-label="挑选界面外观">
-                ${o.map(n=>{let r=u(n,e(n,a.skinOptions?.[n.id])),i=!!n.locked,o=!i&&n.id===c?.id,s=r.style||`flat`,l=i?` title="${t(n.lockedReason||`该主题尚未完成，敬请期待`)}" aria-disabled="true"`:``;return`
-                            <button type="button" class="st-ob-skin-card${o?` is-active`:``}${i?` is-locked`:``}" data-ob-skin="${t(n.id)}"${l}>
-                                <span class="st-skin-preview is-${t(s)}" style="--pv-bg:${t(r.bg||`#232630`)};--pv-card:${t(r.card||`#ffffff`)};--pv-accent:${t(r.accent||`#4e94ff`)}" aria-hidden="true">
+                ${o.map(n=>{let r=u(n,t(n,a.skinOptions?.[n.id])),i=!!n.locked,o=!i&&n.id===c?.id,s=r.style||`flat`,l=i?` title="${e(n.lockedReason||`该主题尚未完成，敬请期待`)}" aria-disabled="true"`:``;return`
+                            <button type="button" class="st-ob-skin-card${o?` is-active`:``}${i?` is-locked`:``}" data-ob-skin="${e(n.id)}"${l}>
+                                <span class="st-skin-preview is-${e(s)}" style="--pv-bg:${e(r.bg||`#232630`)};--pv-card:${e(r.card||`#ffffff`)};--pv-accent:${e(r.accent||`#4e94ff`)}" aria-hidden="true">
                                     <span class="st-skin-pv-bar"></span>
                                     <span class="st-skin-pv-body">
                                         <span class="st-skin-pv-tile"></span>
@@ -42,7 +42,7 @@ import{S as e,Wt as t,b as n,ht as r,lt as i,n as a,t as o,x as s}from"../index.
                                     </span>
                                 </span>
                                 <span class="st-ob-skin-meta">
-                                    <span class="st-ob-skin-name">${t(n.label)}</span>
+                                    <span class="st-ob-skin-name">${e(n.label)}</span>
                                     ${i?`<i class="fa-solid fa-lock st-ob-skin-lock" aria-hidden="true"></i>`:``}
                                 </span>
                             </button>`}).join(``)}
@@ -53,7 +53,7 @@ import{S as e,Wt as t,b as n,ht as r,lt as i,n as a,t as o,x as s}from"../index.
                                <span>使用单一「BetterTavern UI」托管槽位同步聊天区样式</span>
                            </div>
                            <input type="checkbox" class="st-ob-sync-reader"${a.skinScope===`shell`?``:` checked`}>
-                       </label>`:`<p class="st-ob-note">当前主题「${t(c?.label||``)}」作用于书架与设置工作台，阅读区保留你原有的酒馆风格。</p>`}`;else{let e=a.fxLevel||`dynamic`;p=`
+                       </label>`:`<p class="st-ob-note">当前主题「${e(c?.label||``)}」作用于书架与设置工作台，阅读区保留你原有的酒馆风格。</p>`}`;else{let e=a.fxLevel||`dynamic`;p=`
             <div class="st-ob-step-head">
                 <h2 class="st-ob-title">顺手设定操作习惯</h2>
                 <p class="st-ob-lead">确认两项高频偏好，立刻开启沉浸式阅读之旅</p>

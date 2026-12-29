@@ -257,7 +257,7 @@ body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group > :not(:first-chil
     pointer-events: none;
 }
 
-body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group :is(.st-temp-chat-btn, .st-width-btn, .st-sort-btn, .st-btn-ghost) {
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group :is(.st-width-btn, .st-sort-btn, .st-btn-ghost) {
     height: var(--st-ctl-sm);
     padding: 0 10px;
     border: 0;
@@ -268,7 +268,7 @@ body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group :is(.st-temp-chat-
     transition: background-color 150ms ease, color 150ms ease;
 }
 
-body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group :is(.st-temp-chat-btn, .st-width-btn, .st-sort-btn, .st-btn-ghost):hover:not(:disabled) {
+body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group :is(.st-width-btn, .st-sort-btn, .st-btn-ghost):hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.15);
     color: #ffffff;
 }
@@ -553,10 +553,11 @@ body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-shell {
     -webkit-backdrop-filter: blur(var(--gl-ui-blur-lg)) saturate(var(--gl-ui-sat)) !important;
 }
 
+/* 书架内打开设置工作台时：保持底层实时玻璃雨窗直出，彻底消除双层模糊把粗磨砂洗成细磨砂的问题 */
 body.st-modern[data-sh-skin='glass'].st-shelf-open #st-workspace .st-ws-shell {
-    background: var(--gl-surface-side);
-    backdrop-filter: blur(var(--gl-ui-blur)) saturate(var(--gl-ui-sat)) !important;
-    -webkit-backdrop-filter: blur(var(--gl-ui-blur)) saturate(var(--gl-ui-sat)) !important;
+    background: var(--gl-surface-ws-backdrop);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
 }
 
 /* 阅读页弹窗模式与独立卡片的对角线 1.2px 晶体折光外框（#fff -> 0.34 -> 0.12 -> 0.54 -> 0.82） */
@@ -852,24 +853,30 @@ body.st-modern[data-sh-skin='glass'] #st-read-sel-bar .st-sel-arrow {
 }
 
 body.st-modern[data-sh-skin='glass'] #st-read-drawer .st-rd-panel {
-    background: var(--gl-bloom), var(--sh-bg-drawer);
+    background: var(--gl-bloom), var(--gl-surface-drawer-glass);
     border-left: 1px solid rgba(255, 255, 255, 0.24);
-    box-shadow: var(--sh-shadow-md);
-    backdrop-filter: blur(22px) saturate(135%) !important;
-    -webkit-backdrop-filter: blur(22px) saturate(135%) !important;
+    box-shadow: var(--sh-shadow-md), inset 1px 0 0 rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(24px) saturate(142%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(142%) !important;
 }
 
 body.st-modern.st-read-theme-plugin[data-sh-skin='glass'] #st-read-left .st-rl-panel,
 body.st-modern.st-read-theme-plugin[data-sh-skin='glass'] #st-read-right:not([data-aligned='full']) .st-rr-panel {
     border-radius: 14px;
-    border-color: rgba(255, 255, 255, 0.24);
-    box-shadow: var(--sh-shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    background: var(--gl-bloom), var(--gl-surface-float-glass);
+    border-color: rgba(255, 255, 255, 0.26);
+    box-shadow: var(--sh-shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.30);
+    backdrop-filter: blur(20px) saturate(142%) !important;
+    -webkit-backdrop-filter: blur(20px) saturate(142%) !important;
 }
 
 body.st-modern.st-read-theme-plugin[data-sh-skin='glass'] #st-read-right[data-aligned='full'] .st-rr-panel {
     border-radius: 0;
+    background: var(--gl-bloom), var(--gl-surface-float-glass);
     border-color: rgba(255, 255, 255, 0.22);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.20), inset 0 -1px 0 rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(20px) saturate(142%) !important;
+    -webkit-backdrop-filter: blur(20px) saturate(142%) !important;
 }
 
 body.st-modern.st-read-theme-plugin[data-sh-skin='glass'] #st-read-jumps .st-rbj-btn,
@@ -1089,8 +1096,35 @@ body.st-modern.st-shelf-open.st-skin-popup[data-popup-skin='glass'] .select2-dro
         box-shadow: var(--sh-shadow-md);
     }
 
+    /* L2 手机侧滑抽屉（书架分类抽屉 & 设置页目录抽屉）：统一强磨砂晶玻，彻底化开底层文字不发黑也不重影 */
     body.st-modern[data-sh-skin='glass'] #st-shelf .st-col {
-        background: var(--gl-surface-modal);
+        background: var(--gl-bloom), var(--gl-surface-drawer-glass);
+        border-right: 1px solid rgba(255, 255, 255, 0.24);
+        box-shadow: 12px 0 36px rgba(0, 0, 0, 0.34), inset -1px 0 0 rgba(255, 255, 255, 0.14);
+        backdrop-filter: blur(24px) saturate(142%) !important;
+        -webkit-backdrop-filter: blur(24px) saturate(142%) !important;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-sub {
+        background: var(--gl-bloom), var(--gl-surface-drawer-glass) !important;
+        border-right: 1px solid rgba(255, 255, 255, 0.24);
+        box-shadow: 12px 0 36px rgba(0, 0, 0, 0.34), inset -1px 0 0 rgba(255, 255, 255, 0.14);
+        backdrop-filter: blur(24px) saturate(142%) !important;
+        -webkit-backdrop-filter: blur(24px) saturate(142%) !important;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-workspace .st-ws-head {
+        background: var(--gl-bloom), var(--gl-surface-float-glass);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+        backdrop-filter: blur(18px) saturate(138%) !important;
+        -webkit-backdrop-filter: blur(18px) saturate(138%) !important;
+    }
+
+    /* 手机打开书架分类抽屉时柔和隐去顶部搜索栏，避免与抽屉标题「书架分类」重叠 */
+    body.st-modern[data-sh-skin='glass'] #st-shelf.is-side-open > .st-topbar {
+        opacity: 0.18;
+        pointer-events: none;
+        transition: opacity 180ms ease;
     }
 
     body.st-modern[data-sh-skin='glass'] #st-shelf .st-main-head {
@@ -1100,26 +1134,82 @@ body.st-modern.st-shelf-open.st-skin-popup[data-popup-skin='glass'] .select2-dro
         -webkit-backdrop-filter: none !important;
     }
 
-    body.st-modern[data-sh-skin='glass'] #st-shelf .st-main-heading,
     body.st-modern[data-sh-skin='glass'] #st-shelf .st-mob-tray {
         background: var(--gl-surface-head);
     }
 
-    body.st-modern[data-sh-skin='glass'] #st-shelf[data-mob-toolbar-mode='scroll'] .st-main-heading.has-mob-tray-floating,
-    body.st-modern[data-sh-skin='glass'] #st-shelf[data-mob-toolbar-mode='scroll'] .st-main-heading.has-mob-tray-scrolled,
+    body.st-modern[data-sh-skin='glass'] #st-shelf .st-mob-chips-tab {
+        background: var(--gl-surface-head);
+        border-color: rgba(255, 255, 255, 0.18);
+        color: rgba(255, 255, 255, 0.88);
+    }
+
+    /* 手机滚动浮起态工具栏：用统一柔雾毛玻璃化开下方滚过的卡片，告别突兀黑底 */
     body.st-modern[data-sh-skin='glass'] #st-shelf[data-mob-toolbar-mode='scroll'] .st-mob-tray.is-mob-tray-floating,
     body.st-modern[data-sh-skin='glass'] #st-shelf[data-mob-toolbar-mode='scroll'] .st-mob-tray.is-mob-tray-floating .st-mob-chips-tab {
-        background: var(--gl-surface-modal);
+        background: var(--gl-bloom), var(--gl-surface-float-glass);
+        backdrop-filter: blur(16px) saturate(138%) !important;
+        -webkit-backdrop-filter: blur(16px) saturate(138%) !important;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-shelf[data-mob-toolbar-mode='scroll'] .st-mob-tray.is-mob-tray-collapsed {
+        background: transparent;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+    }
+
+    /* 下滑收起后浮于顶角的两颗轻量玻璃微钮（☰ 与 ☑） */
+    body.st-modern[data-sh-skin='glass'] #st-shelf[data-mob-toolbar-mode='scroll'] .st-mob-tray.is-mob-tray-collapsed :is(.st-mob-menu-btn, .st-mob-char-select-btn) {
+        background: var(--gl-bloom), var(--gl-surface-float-glass);
+        box-shadow: var(--gl-edge-strong), 0 6px 18px rgba(0, 0, 0, 0.28);
+        backdrop-filter: blur(16px) saturate(140%) !important;
+        -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-shelf .st-mob-char-select-btn {
+        border-radius: 999px;
+        border: 0;
+        background: var(--gl-surface-pill);
+        box-shadow: var(--gl-edge), 0 3px 8px rgba(0, 0, 0, 0.12);
+        color: #ffffff;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-shelf .st-mob-char-select-btn.is-active {
+        background: var(--sh-primary);
+        color: var(--sh-primary-fg);
+        text-shadow: none !important;
+        box-shadow: inset 0 1px 0 #ffffff, 0 4px 12px rgba(0, 0, 0, 0.22);
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-shelf .st-mob-update-btn {
+        border-radius: 50%;
+        border: 0;
+        background: var(--gl-surface-pill);
+        box-shadow: var(--gl-edge-strong), 0 3px 10px rgba(0, 0, 0, 0.16);
+        color: #ffffff;
     }
 
     body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group {
         min-width: 0;
         flex: 0 1 auto;
-        max-width: calc(100% - 92px);
+        max-width: none;
         overflow: visible;
     }
 
-    body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group :is(.st-temp-chat-btn, .st-width-btn, .st-sort-btn) {
-        padding: 0 7px;
+    body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group > .st-pop-wrap:nth-child(2) {
+        margin-left: 0;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group > .st-pop-wrap:nth-child(2)::before {
+        display: none;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group .st-width-btn {
+        width: 28px;
+        padding: 0;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-shelf .st-tool-group .st-sort-btn {
+        padding: 0 10px;
     }
 }

@@ -60,6 +60,30 @@ body.st-modern #st-detail .st-d-head-main {
     gap: 16px;
 }
 
+body.st-modern #st-detail .st-d-cover {
+    position: relative;
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-detail .st-d-cover-wrap {
+    position: relative;
+    display: inline-block;
+    line-height: 0;
+}
+
+body.st-modern #st-detail .st-d-cover-btn {
+    position: relative;
+    display: block;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    border-radius: var(--st-r-md);
+    overflow: hidden;
+    cursor: zoom-in;
+    line-height: 0;
+}
+
 body.st-modern #st-detail .st-d-cover img {
     width: 78px;
     height: 108px;
@@ -70,6 +94,142 @@ body.st-modern #st-detail .st-d-cover img {
     background: var(--sh-bg-card);
     border: 1px solid var(--sh-line-strong);
     box-shadow: var(--sh-shadow-sm);
+    box-sizing: border-box;
+    transition: filter 150ms ease, transform 180ms ease;
+}
+
+body.st-modern #st-detail .st-d-cover-zoom {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: rgba(8, 12, 16, 0.36);
+    color: #ffffff;
+    font-size: 16px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    body.st-modern #st-detail .st-d-cover-btn:hover .st-d-cover-zoom {
+        opacity: 1;
+    }
+
+    body.st-modern #st-detail .st-d-cover-btn:hover img {
+        transform: scale(1.03);
+    }
+}
+
+body.st-modern #st-detail .st-d-cover-edit {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    z-index: 2;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    border: 1.5px solid var(--sh-bg-side);
+    border-radius: 50%;
+    background: var(--sh-primary);
+    color: var(--sh-primary-fg);
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+    transition: transform 140ms ease, opacity 140ms ease, background-color 140ms ease;
+}
+
+body.st-modern #st-detail .st-d-cover-edit:hover:not(:disabled) {
+    transform: scale(1.08);
+    background: var(--sh-primary-hover);
+}
+
+body.st-modern #st-detail .st-d-cover-edit:disabled {
+    opacity: 0.72;
+    cursor: wait;
+}
+
+/* 原图头像灯箱 */
+body.st-modern #st-detail .st-d-avatar-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(6, 9, 13, 0.82);
+    box-sizing: border-box;
+}
+
+body.st-modern #st-detail .st-d-avatar-overlay[hidden] {
+    display: none;
+}
+
+body.st-modern #st-detail .st-av-dialog {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    max-width: min(92vw, 760px);
+    max-height: calc(100dvh - 40px);
+}
+
+body.st-modern #st-detail .st-av-stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+    flex: 1 1 auto;
+}
+
+body.st-modern #st-detail .st-av-img {
+    display: block;
+    max-width: min(92vw, 760px);
+    max-height: calc(100dvh - 116px);
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border-radius: var(--st-r-md);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(12, 15, 19, 0.65);
+    box-shadow: 0 22px 64px rgba(0, 0, 0, 0.56);
+}
+
+body.st-modern #st-detail .st-av-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    max-width: 520px;
+    padding: 8px 12px;
+    border-radius: var(--st-r-md);
+    background: var(--sh-bg-modal);
+    border: 1px solid var(--sh-line-strong);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+    box-sizing: border-box;
+}
+
+body.st-modern #st-detail .st-av-title {
+    min-width: 0;
+    flex: 1 1 auto;
+    font-size: var(--st-fs-md);
+    font-weight: 600;
+    color: var(--sh-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-detail .st-av-acts {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
 }
 
 body.st-modern #st-detail .st-d-id {
@@ -1497,10 +1657,31 @@ body.st-modern #st-detail .st-del-acts {
         align-self: center;
     }
 
+    body.st-modern #st-detail .st-d-cover-btn,
+    body.st-modern #st-detail .st-d-cover img {
+        border-radius: var(--st-r-sm);
+    }
+
     body.st-modern #st-detail .st-d-cover img {
         width: 52px;
         height: 76px;
-        border-radius: var(--st-r-sm);
+    }
+
+    body.st-modern #st-detail .st-d-cover-edit {
+        width: 22px;
+        height: 22px;
+        right: -3px;
+        bottom: -3px;
+        font-size: 10px;
+    }
+
+    body.st-modern #st-detail .st-d-avatar-overlay {
+        padding: 12px;
+    }
+
+    body.st-modern #st-detail .st-av-bar {
+        padding: 7px 10px;
+        gap: 8px;
     }
 
     body.st-modern #st-detail .st-d-name {

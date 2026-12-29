@@ -10,7 +10,7 @@
  */
 
 export const GLASS_NATIVE_THEME_NAME = 'BetterTavern - 玻璃';
-export const GLASS_NATIVE_THEME_REV = 3;
+export const GLASS_NATIVE_THEME_REV = 4;
 
 export function buildGlassNativeTheme() {
     const customCss = `/* BetterTavern Built-in Theme: 玻璃 (Glass) [btu-rev:${GLASS_NATIVE_THEME_REV}] */
@@ -32,18 +32,18 @@ export function buildGlassNativeTheme() {
     --gl-rd-groove: rgba(4, 10, 12, 0.34);
 }
 
-/* L3 阅读悬浮工具栏兜底令牌（与书架玻璃体系一致，压在滚动正文上绝不透字） */
+/* L3 阅读悬浮工具栏兜底令牌（与书架玻璃体系一致，通透强磨砂晶玻防透字又不发黑） */
 body.st-modern :is(#st-read-left, #st-read-right, #st-read-hint, #st-read-jumps, #st-read-more) {
-    --rd-surface: rgba(12, 16, 18, 0.84);
-    --rd-blur: blur(18px) saturate(135%);
+    --rd-surface: rgba(16, 22, 24, 0.50);
+    --rd-blur: blur(20px) saturate(142%);
     --rd-hover: rgba(255, 255, 255, 0.14);
     --rd-fg: #ffffff;
-    --rd-fg-muted: rgba(255, 255, 255, 0.78);
+    --rd-fg-muted: rgba(255, 255, 255, 0.82);
     --rd-border: rgba(255, 255, 255, 0.24);
     --rd-accent: #ffffff;
     --rd-accent-bg: rgba(255, 255, 255, 0.22);
     --rd-accent-border: rgba(255, 255, 255, 0.46);
-    --rd-shadow: 0 10px 28px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    --rd-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 /* L0 透明阅读舞台（无缝承接 #st-glass-bg 共用画布或酒馆原生 #bg1） */

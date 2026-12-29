@@ -12,6 +12,7 @@ import { getPrefs, onPrefsChange, setPref, SHELF_MOB_TOOLBAR_MODES } from './pre
 import {
     esc,
     coverUrl,
+    buildMultipartHeaders,
     getCtx,
     isFav,
     isTauriTavern,
@@ -42,6 +43,7 @@ import {
     configureDetailLazy,
     openDetailLazy,
     closeDetailLazy,
+    handleDetailBackLazy,
     isDetailOpenLazy,
     unmountDetailLazy,
     configureTimelineLazy,
@@ -1946,6 +1948,20 @@ function renderActiveTagsBar() {
     measureMobTrayMetrics({ relayoutVirtual: false });
 }
 
+function syncCharSelectBtns() {
+    const btns = state.els?.charSelectBtns;
+    if (!Array.isArray(btns) || btns.length === 0) return;
+    const active = state.charSelectMode;
+    const html = active
+        ? `<i class="fa-solid fa-check-double"></i><span class="st-csel-txt">退出多选</span>`
+        : `<i class="fa-regular fa-square-check"></i><span class="st-csel-txt">多选</span>`;
+    for (const btn of btns) {
+        btn.classList.toggle('is-active', active);
+        btn.innerHTML = html;
+        btn.title = active ? '退出多选模式' : '多选角色卡';
+    }
+}
+
 function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
     const els = state.els;
     if (!els) return;
@@ -2045,12 +2061,7 @@ function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
     }
 
     els.shelf.classList.toggle('is-char-selecting', state.charSelectMode);
-    if (els.charSelectBtn) {
-        els.charSelectBtn.classList.toggle('is-active', state.charSelectMode);
-        els.charSelectBtn.innerHTML = state.charSelectMode
-            ? `<i class="fa-solid fa-check-double"></i><span>退出多选</span>`
-            : `<i class="fa-regular fa-square-check"></i><span>多选</span>`;
-    }
+    syncCharSelectBtns();
 
     renderCharBatchBar(rows, snap);
     if (!resetScroll) {
@@ -2227,6 +2238,88 @@ async function startNewCharacterChat(idx) {
         log('新建对话失败:', error);
     } finally {
         state.enteringRead = false;
+    }
+}
+
+/** 新建空白角色卡（兼容 SillyTavern 与 TauriTavern 原生接口），创建后直接打开详情页编辑 */
+async function createEmptyCharacter() {
+    const ctx = getCtx();
+    if (!ctx) return;
+
+    let rawName;
+    if (typeof ctx.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
+        rawName = await ctx.callGenericPopup('输入新角色卡名称：', ctx.POPUP_TYPE.INPUT, '', {
+            okButton: '创建',
+            cancelButton: '取消',
+        });
+    } else {
+        rawName = window.prompt('输入新角色卡名称：', '');
+    }
+
+    if (rawName === false || rawName === null || rawName === undefined) return;
+    const name = String(rawName).trim();
+    if (!name) {
+        try {
+            globalThis.toastr?.warning?.('请输入角色名称');
+        } catch {
+            /* 忽略 */
+        }
+        return;
+    }
+
+    try {
+        const formData = new FormData();
+        formData.append('ch_name', name);
+        formData.append('description', '');
+        formData.append('personality', '');
+        formData.append('scenario', '');
+        formData.append('first_mes', '');
+        formData.append('mes_example', '');
+        formData.append('creator_notes', '');
+        formData.append('system_prompt', '');
+        formData.append('post_history_instructions', '');
+        formData.append('creator', '');
+        formData.append('character_version', '');
+        formData.append('tags', '');
+        formData.append('talkativeness', '0.5');
+        formData.append('extensions', '{}');
+
+        const res = await fetch('/api/characters/create', {
+            method: 'POST',
+            headers: buildMultipartHeaders(ctx),
+            body: formData,
+            cache: 'no-cache',
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const createdAvatar = (await res.text()).trim();
+        const scriptMod = await import('/script.js');
+        if (typeof scriptMod.getCharacters === 'function') {
+            await scriptMod.getCharacters();
+        } else if (typeof ctx.getCharacters === 'function') {
+            await ctx.getCharacters();
+        }
+
+        render();
+        try {
+            globalThis.toastr?.success?.(`已新建角色卡「${name}」`);
+        } catch {
+            /* 忽略 */
+        }
+
+        const chars = getCharacters();
+        let idx = createdAvatar ? chars.findIndex(c => c?.avatar === createdAvatar) : -1;
+        if (idx < 0) idx = chars.findIndex(c => c?.name === name);
+        if (idx >= 0) {
+            void openDetailLazy(idx, { tab: 'overview' });
+        }
+    } catch (error) {
+        log('新建空角色卡失败:', error);
+        try {
+            globalThis.toastr?.error?.(`新建角色卡失败：${error?.message || error}`);
+        } catch {
+            /* 忽略 */
+        }
     }
 }
 
@@ -2428,12 +2521,7 @@ function syncCharSelectionDom() {
     if (!els) return;
 
     els.shelf.classList.toggle('is-char-selecting', state.charSelectMode);
-    if (els.charSelectBtn) {
-        els.charSelectBtn.classList.toggle('is-active', state.charSelectMode);
-        els.charSelectBtn.innerHTML = state.charSelectMode
-            ? `<i class="fa-solid fa-check-double"></i><span>退出多选</span>`
-            : `<i class="fa-regular fa-square-check"></i><span>多选</span>`;
-    }
+    syncCharSelectBtns();
 
     const cards = els.grid.querySelectorAll('[data-idx]');
     for (const card of cards) {
@@ -4519,6 +4607,14 @@ function triggerImportAction(kind) {
         if (input instanceof HTMLElement) input.click();
         return;
     }
+    if (kind === 'create-empty') {
+        void createEmptyCharacter();
+        return;
+    }
+    if (kind === 'temp-chat') {
+        void startTemporaryChat();
+        return;
+    }
     if (kind === 'bind-embedded-worlds') {
         void openBatchLoreModal({ scope: 'all' });
         return;
@@ -4704,7 +4800,7 @@ export function handleShelfModalBack() {
         return true;
     }
     if (isDetailOpenLazy()) {
-        closeDetailLazy();
+        handleDetailBackLazy();
         return true;
     }
     return false;
@@ -4840,9 +4936,6 @@ function buildDom() {
             <section class="st-main">
                 <header class="st-main-head">
                     <div class="st-main-heading">
-                        <button type="button" class="st-icon-btn st-mob-menu-btn" data-act="toggle-side" title="展开分类与标签">
-                            <i class="fa-solid fa-bars"></i>
-                        </button>
                         <h1 class="st-main-title">角色卡</h1>
                         <span class="st-main-count"></span>
                         <button type="button" class="st-update-pill" data-act="open-update" title="发现新版本，点击查看更新" hidden>
@@ -4850,24 +4943,22 @@ function buildDom() {
                             <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
                             <span class="st-upd-pill-txt">发现新版本</span>
                         </button>
-                        <button type="button" class="st-mob-fold-btn" data-act="toggle-mob-tray" aria-expanded="true" title="收起工具栏">
-                            <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
-                        </button>
                         <button type="button" class="st-char-select-btn" data-act="toggle-char-select" title="多选角色卡">
                             <i class="fa-regular fa-square-check"></i>
-                            <span>多选</span>
+                            <span class="st-csel-txt">多选</span>
                         </button>
                     </div>
 
                     <div class="st-mob-tray">
                         <div class="st-mob-tray-inner">
                             <div class="st-tools">
-                        <div class="st-tool-group" data-group="shelf-view">
-                        <button type="button" class="st-temp-chat-btn" data-act="temp-chat" title="开始临时聊天（不创建角色卡、不保存记录）">
-                            <i class="fa-regular fa-comment-dots"></i>
-                            <span>临时聊天</span>
+                        <button type="button" class="st-icon-btn st-mob-menu-btn" data-act="toggle-side" title="展开分类与标签">
+                            <i class="fa-solid fa-bars"></i>
                         </button>
-
+                        <button type="button" class="st-mob-fold-btn" data-act="toggle-mob-tray" aria-expanded="true" title="收起工具栏">
+                            <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+                        </button>
+                        <div class="st-tool-group" data-group="shelf-view">
                         <div class="st-view-seg" role="group" aria-label="视图模式">
                             <button type="button" data-view="cover" title="封面墙"><i class="fa-regular fa-image"></i></button>
                             <button type="button" data-view="grid" title="详情网格"><i class="fa-solid fa-table-cells-large"></i></button>
@@ -4875,11 +4966,21 @@ function buildDom() {
                         </div>
 
                         <div class="st-pop-wrap">
-                            <button type="button" class="st-width-btn" title="调整卡片宽度">
+                            <button type="button" class="st-width-btn" title="调整视图与卡片宽度">
                                 <i class="fa-solid fa-sliders"></i>
                                 <span class="st-width-btn-val">156px</span>
                             </button>
                             <div class="st-pop-menu st-width-menu">
+                                <div class="st-wpop-view-section">
+                                    <div class="st-wpop-head">
+                                        <span>展示方式</span>
+                                    </div>
+                                    <div class="st-wpop-view-seg" role="group" aria-label="视图模式">
+                                        <button type="button" data-view="cover"><i class="fa-regular fa-image"></i><span>封面墙</span></button>
+                                        <button type="button" data-view="grid"><i class="fa-solid fa-table-cells-large"></i><span>网格</span></button>
+                                        <button type="button" data-view="list"><i class="fa-solid fa-bars-staggered"></i><span>列表</span></button>
+                                    </div>
+                                </div>
                                 <div class="st-wpop-head">
                                     <span>卡片宽度</span>
                                     <button type="button" class="st-wpop-reset" data-wpop-reset="1">恢复默认</button>
@@ -4907,9 +5008,8 @@ function buildDom() {
                         </div>
 
                         <div class="st-pop-wrap">
-                            <button type="button" class="st-sort-btn">
+                            <button type="button" class="st-sort-btn" title="切换排序方式">
                                 <span class="st-sort-label">最近聊天</span>
-                                <i class="fa-solid fa-chevron-down"></i>
                             </button>
                             <div class="st-pop-menu st-sort-menu">
                                 ${SORTS.map(s => `<button type="button" data-sort="${s.id}">${s.label}</button>`).join('')}
@@ -4917,10 +5017,10 @@ function buildDom() {
                         </div>
                         </div>
 
-                        <div class="st-pop-wrap">
+                        <div class="st-pop-wrap st-tools-import-wrap">
                             <div class="st-split-btn">
                                 <button type="button" class="st-split-main" data-import="batch">导入文件</button>
-                                <button type="button" class="st-split-caret" title="更多导入方式" aria-label="更多导入选项">
+                                <button type="button" class="st-split-caret" title="更多操作" aria-label="更多导入与新建选项">
                                     <i class="fa-solid fa-chevron-down"></i>
                                 </button>
                             </div>
@@ -4929,10 +5029,21 @@ function buildDom() {
                                 <button type="button" data-import="file"><i class="fa-solid fa-file-import"></i>直接导入角色卡</button>
                                 <button type="button" data-import="url"><i class="fa-solid fa-link"></i>从外部链接导入</button>
                                 <div class="st-pop-sep"></div>
+                                <button type="button" data-import="create-empty"><i class="fa-solid fa-user-plus"></i>新建角色卡</button>
+                                <button type="button" data-import="temp-chat"><i class="fa-regular fa-comment-dots"></i>临时聊天</button>
+                                <div class="st-pop-sep"></div>
                                 <button type="button" data-import="bind-embedded-worlds"><i class="fa-solid fa-book-bookmark"></i>绑定内嵌世界书</button>
                                 <button type="button" data-import="native-manage"><i class="fa-solid fa-address-card"></i>打开角色管理</button>
                             </div>
                         </div>
+                        <button type="button" class="st-mob-update-btn" data-act="open-update" title="发现新版本，点击查看更新" hidden>
+                            <span class="st-upd-dot" aria-hidden="true"></span>
+                            <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
+                        </button>
+                        <button type="button" class="st-char-select-btn st-mob-char-select-btn" data-act="toggle-char-select" title="多选角色卡">
+                            <i class="fa-regular fa-square-check"></i>
+                            <span class="st-csel-txt">多选</span>
+                        </button>
                             </div>
                             <div class="st-mob-chips-bar">
                                 <button type="button" class="st-mob-chips-toggle" data-act="toggle-mob-chips" aria-expanded="true" title="收起标签栏">
@@ -4976,13 +5087,14 @@ function buildDom() {
         tagBatchBar: shelf.querySelector('.st-col-batch-bar'),
         updatePill: shelf.querySelector('.st-update-pill'),
         updatePillTxt: shelf.querySelector('.st-upd-pill-txt'),
+        mobUpdateBtn: shelf.querySelector('.st-mob-update-btn'),
         mainHead: shelf.querySelector('.st-main-head'),
         mainHeading: shelf.querySelector('.st-main-heading'),
         mobFoldBtn: shelf.querySelector('.st-mob-fold-btn'),
         mobTray: shelf.querySelector('.st-mob-tray'),
         mobTrayInner: shelf.querySelector('.st-mob-tray-inner'),
         mobHeadSpacer: shelf.querySelector('.st-mob-head-spacer'),
-        charSelectBtn: shelf.querySelector('.st-char-select-btn'),
+        charSelectBtns: [...shelf.querySelectorAll('.st-char-select-btn')],
         charBatchBar: shelf.querySelector('.st-char-batch-bar'),
         dragTrashDock: shelf.querySelector('.st-drag-trash-dock'),
         mobChipsBar: shelf.querySelector('.st-mob-chips-bar'),
@@ -4993,7 +5105,7 @@ function buildDom() {
         resizer: shelf.querySelector('.st-col-resizer'),
         title: shelf.querySelector('.st-main-title'),
         count: shelf.querySelector('.st-main-count'),
-        viewBtns: [...shelf.querySelectorAll('.st-view-seg [data-view]')],
+        viewBtns: [...shelf.querySelectorAll('.st-view-seg [data-view], .st-wpop-view-seg [data-view]')],
         widthBtn: shelf.querySelector('.st-width-btn'),
         widthBtnVal: shelf.querySelector('.st-width-btn-val'),
         widthMenu: shelf.querySelector('.st-width-menu'),
@@ -5232,21 +5344,24 @@ function buildDom() {
 
     /* 侧栏分组 + 手机快捷芯片 + 临时聊天 + 多选 + 更新提示 + 标签管理交互 */
     const syncUpdatePill = snap => {
-        if (!els.updatePill) return;
         const show = Boolean(snap?.hasUpdate && !snap?.dismissed);
-        els.updatePill.hidden = !show;
+        if (els.updatePill) els.updatePill.hidden = !show;
+        if (els.mobUpdateBtn) els.mobUpdateBtn.hidden = !show;
         if (!show) return;
         const ver = snap.remoteVersion && snap.remoteVersion !== '新提交' ? `v${snap.remoteVersion.replace(/^v/i, '')}` : '新版本';
+        const tip = `发现 BetterTavern UI ${ver}（当前 v${snap.localVersion}），点击查看更新`;
         if (els.updatePillTxt) {
             els.updatePillTxt.textContent = `有更新 ${ver}`;
         }
-        els.updatePill.title = `发现 BetterTavern UI ${ver}（当前 v${snap.localVersion}），点击查看更新`;
+        if (els.updatePill) els.updatePill.title = tip;
+        if (els.mobUpdateBtn) els.mobUpdateBtn.title = tip;
     };
     syncUpdatePill(getUpdateState());
     state.unsubUpdater?.();
     state.unsubUpdater = onUpdateStateChange(syncUpdatePill);
 
     els.updatePill?.addEventListener('click', () => openUpdateModal());
+    els.mobUpdateBtn?.addEventListener('click', () => openUpdateModal());
     els.mobFoldBtn?.addEventListener('click', () => {
         if (!mobFold.isMobile || mobFold.mode !== 'button') return;
         setMobButtonFolded(!mobFold.buttonFolded, { animate: true, persist: true });
@@ -5257,10 +5372,12 @@ function buildDom() {
     els.mobChipsTab?.addEventListener('click', () => {
         setMobChipsCollapsed(false, { persist: true, relayoutVirtual: true });
     });
-    els.charSelectBtn?.addEventListener('click', () => {
-        if (state.charSelectMode) exitCharSelectMode();
-        else enterCharSelectMode();
-    });
+    for (const btn of els.charSelectBtns) {
+        btn.addEventListener('click', () => {
+            if (state.charSelectMode) exitCharSelectMode();
+            else enterCharSelectMode();
+        });
+    }
     shelf.querySelector('[data-act="toggle-side"]')?.addEventListener('click', () => {
         setMobileSideOpen(!shelf.classList.contains('is-side-open'));
     });
@@ -5285,7 +5402,6 @@ function buildDom() {
         onOpen: () => setMobileSideOpen(true),
         onClose: () => setMobileSideOpen(false),
     });
-    shelf.querySelector('[data-act="temp-chat"]')?.addEventListener('click', () => void startTemporaryChat());
 
     /* 长按角色卡进入多选（桌面 & 手机通用） */
     bindLongPress(els.grid, {
@@ -6027,7 +6143,7 @@ function buildDom() {
             return;
         }
         if (isDetailOpenLazy()) {
-            closeDetailLazy();
+            handleDetailBackLazy();
             return;
         }
         if (state.charSelectMode) {

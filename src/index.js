@@ -94,7 +94,7 @@ import {
 } from './ui/updater.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '0.1227.1';
+const VERSION = '0.1229.1';
 const BUILD_ID = typeof __BTU_BUILD_TAG__ !== 'undefined' ? __BTU_BUILD_TAG__ : `${VERSION}+${Date.now().toString(36)}`;
 const IS_DEV_BUILD = typeof __BTU_DEV__ !== 'undefined' ? __BTU_DEV__ : false;
 const MODULE_URL = import.meta.url;

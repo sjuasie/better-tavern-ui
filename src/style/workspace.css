@@ -3855,12 +3855,40 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
     }
 
     body.st-modern #st-workspace .st-skin-grid {
-        grid-template-columns: repeat(auto-fill, 120px);
+        grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
         gap: 8px;
     }
 
     body.st-modern #st-workspace .st-skin-card {
-        height: 84px;
+        position: relative;
+        height: auto;
+        padding: 6px;
+        gap: 6px;
+    }
+
+    body.st-modern #st-workspace .st-skin-preview {
+        flex: 0 0 auto;
+        height: auto;
+        aspect-ratio: 2.15 / 1;
+    }
+
+    body.st-modern #st-workspace .st-skin-card-name {
+        font-size: var(--st-fs-sm);
+    }
+
+    /* 手机端窄卡把「耗性能」角标浮置于预览框右上角，底部名称栏保持整洁不挤字 */
+    body.st-modern #st-workspace .st-skin-card-badges {
+        position: absolute;
+        top: 9px;
+        right: 9px;
+        z-index: 2;
+        pointer-events: none;
+    }
+
+    body.st-modern #st-workspace .st-skin-card-badges .st-skin-pill {
+        background: rgba(12, 16, 20, 0.74);
+        border-color: rgba(255, 255, 255, 0.24);
+        color: rgba(255, 255, 255, 0.94);
     }
 
     body.st-modern #st-workspace .st-skin-opts-box {
@@ -3893,13 +3921,6 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
     }
 
     body.st-modern #st-workspace .st-phone-ctrl-row {
-        gap: 8px;
-    }
-}
-
-@media (max-width: 520px) {
-    body.st-modern #st-workspace .st-skin-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
     }
 }
