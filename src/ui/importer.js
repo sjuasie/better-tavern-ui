@@ -72,6 +72,8 @@ let queueSeq = 0;
 let activeTab = 'local'; // local | url
 let globalTagMode = 'none'; // none | existing | all
 let autoRenameConflicts = false;
+let batchBackupOld = true;
+let batchSettingsOpen = false;
 let urlSkipAuthorTags = true;
 
 // 按批次/弹窗生命周期锁定的模式标志（仅当 experimentalBatchImporter 为 true 时启用实验极速模式）
@@ -2051,7 +2053,7 @@ function renderCharacterExtraHtml(item, existingTagSet) {
         const verCmp = targetChar ? compareIncomingCardVersion(item.targetName, item.characterVersion, targetChar) : null;
         const isOlder = verCmp?.relation === 'older';
         const isNewer = verCmp?.relation === 'newer';
-        const multiHint = matches.length > 1 ? `（共 ${matches.length} 个版本，已定位最新）` : '';
+        const multiHint = matches.length > 1 ? ` · ${matches.length}版` : '';
 
         let verBadgeHtml = '';
         if (isNewer && verCmp.incomingLabel && verCmp.existingLabel) {
@@ -2059,36 +2061,35 @@ function renderCharacterExtraHtml(item, existingTagSet) {
         } else if (isNewer && verCmp.incomingLabel) {
             verBadgeHtml = `<span class="st-imp-ver-badge is-newer">新版 ${esc(verCmp.incomingLabel)}</span>`;
         } else if (isOlder) {
-            const pair =
-                verCmp.incomingLabel && verCmp.existingLabel
-                    ? `当前 ${verCmp.incomingLabel} 低于已有 ${verCmp.existingLabel}`
-                    : '当前文件版本低于卡库已有版本';
-            verBadgeHtml = `<span class="st-imp-ver-badge is-older">${esc(pair)}</span>`;
+            const label = verCmp.existingLabel ? `低于 ${verCmp.existingLabel}` : '版本较旧';
+            verBadgeHtml = `<span class="st-imp-ver-badge is-older">${esc(label)}</span>`;
         }
 
         modeSwitchHtml = `
             <div class="st-imp-mode-wrap">
                 <div class="st-imp-mode-head">
-                    <i class="fa-solid fa-arrows-rotate"></i>
-                    <span>匹配到已有角色「<strong>${esc(hitName)}</strong>」${multiHint}</span>
+                    <span class="st-imp-mode-match">
+                        <i class="fa-solid fa-arrows-rotate"></i>
+                        <span>已有「<strong>${esc(hitName)}</strong>」${multiHint}</span>
+                    </span>
                     ${verBadgeHtml}
                 </div>
                 <div class="st-imp-mode-cards">
                     <button type="button" class="st-imp-mode-card${isUpdate ? ' is-active' : ''}" data-act="enter-update" data-id="${item.id}"${disabled ? ' disabled' : ''}>
                         <div class="st-imp-mode-t">
                             <span class="st-imp-mode-radio" aria-hidden="true"></span>
-                            <strong>更新已有旧卡</strong>
+                            <strong>更新旧卡</strong>
                             ${isOlder ? '' : '<em class="st-imp-mode-tag">推荐</em>'}
                         </div>
-                        <div class="st-imp-mode-s">继承聊天记录、收藏与标签，可选先备份旧版再升级</div>
+                        <div class="st-imp-mode-s">保留聊天与收藏</div>
                     </button>
                     <button type="button" class="st-imp-mode-card${!isUpdate ? ' is-active' : ''}" data-act="exit-update" data-id="${item.id}"${disabled ? ' disabled' : ''}>
                         <div class="st-imp-mode-t">
                             <span class="st-imp-mode-radio" aria-hidden="true"></span>
-                            <strong>作为新卡另存</strong>
+                            <strong>另存新卡</strong>
                             ${isOlder ? '<em class="st-imp-mode-tag">推荐</em>' : ''}
                         </div>
-                        <div class="st-imp-mode-s">不动旧卡，将当前文件另存为一张新的独立角色卡</div>
+                        <div class="st-imp-mode-s">不动旧卡，新建</div>
                     </button>
                 </div>
             </div>`;
@@ -2103,7 +2104,7 @@ function renderCharacterExtraHtml(item, existingTagSet) {
             targetList.length > 1
                 ? `<div class="st-imp-update-head">
                        <div class="st-imp-update-target">
-                           <span>更新哪张旧卡：</span>
+                           <span>替换目标：</span>
                            <select class="st-imp-target-sel" data-field="update-target" data-id="${item.id}"${disabled ? ' disabled' : ''}>
                                ${targetList
                                    .map(
@@ -2116,36 +2117,20 @@ function renderCharacterExtraHtml(item, existingTagSet) {
                    </div>`
                 : '';
 
-        const backupHint = item.backupOld
-            ? '旧卡与旧世界书会按时间改名留档至「备份」标签，下次导入不再重复检测'
-            : '不备份旧版，点击确认后直接替换原卡（聊天记录、收藏与标签仍会保留）';
-
-        const worldNewHint =
-            item.backupOld && oldWorld
-                ? `旧世界书「${oldWorld}」自动改名备份至「备份」分组，新版世界书沿用原名`
-                : oldWorld
-                  ? `新版世界书自动另存新名，不覆盖原世界书「${oldWorld}」`
-                  : '导入新版内嵌世界书并绑定到更新后的角色卡';
-
-        const worldKeepHint = oldWorld
-            ? `保持绑定原世界书「${oldWorld}」，不改动其内容${item.backupOld ? '（备份卡会另存一份快照）' : ''}`
-            : '保持旧卡当前无世界书绑定状态，不导入内嵌书';
-
         const updateWorldHtml = item.hasCharacterBook
             ? `<div class="st-imp-update-world-box">
                    <div class="st-imp-update-world">
-                       <span class="st-imp-rename-lab">内嵌世界书（${item.bookEntryCount} 条）</span>
+                       <span class="st-imp-rename-lab">世界书（${item.bookEntryCount} 条）</span>
                        <div class="st-seg st-imp-uw-seg">
-                           <button type="button" data-act="set-update-world" data-mode="import-new" data-id="${item.id}" class="${item.updateWorldMode === 'import-new' ? 'is-active' : ''}"${disabled ? ' disabled' : ''}>使用新版世界书</button>
-                           <button type="button" data-act="set-update-world" data-mode="keep" data-id="${item.id}" class="${item.updateWorldMode !== 'import-new' ? 'is-active' : ''}"${disabled ? ' disabled' : ''}>保留旧卡世界书</button>
+                           <button type="button" data-act="set-update-world" data-mode="import-new" data-id="${item.id}" class="${item.updateWorldMode === 'import-new' ? 'is-active' : ''}"${disabled ? ' disabled' : ''}>用新版</button>
+                           <button type="button" data-act="set-update-world" data-mode="keep" data-id="${item.id}" class="${item.updateWorldMode !== 'import-new' ? 'is-active' : ''}"${disabled ? ' disabled' : ''}>留旧书</button>
                        </div>
                    </div>
-                   <div class="st-imp-update-hint">${esc(item.updateWorldMode === 'import-new' ? worldNewHint : worldKeepHint)}</div>
                </div>`
             : `<div class="st-imp-rename-row">
-                   <label class="st-imp-rename-lab">绑定世界书</label>
+                   <label class="st-imp-rename-lab">世界书</label>
                    <input type="text" class="st-imp-world-input" list="${WORLD_DATALIST_ID}" data-id="${item.id}" value="${esc(wName)}" placeholder="${
-                       oldWorld ? `留空保持原绑定「${esc(oldWorld)}」…` : '留空保持原绑定，或选择已有世界书…'
+                       oldWorld ? `保持「${esc(oldWorld)}」` : '留空保持原绑定…'
                    }"${disabled ? ' disabled' : ''}>
                </div>`;
 
@@ -2156,13 +2141,13 @@ function renderCharacterExtraHtml(item, existingTagSet) {
                     <div class="st-imp-update-opt-main">
                         <label class="st-imp-chk">
                             <input type="checkbox" data-field="update-backup" data-id="${item.id}"${item.backupOld ? ' checked' : ''}${disabled ? ' disabled' : ''}>
-                            <span>备份旧版到「备份」标签</span>
+                            <span>备份旧版</span>
                         </label>
-                        <button type="button" class="st-imp-link-btn" data-act="export-old-char" data-id="${item.id}"${disabled ? ' disabled' : ''} title="将旧版角色卡 PNG 导出到本地磁盘">
-                            <i class="fa-solid fa-download"></i> 下载旧卡 PNG
+                        <button type="button" class="st-imp-link-btn" data-act="export-old-char" data-id="${item.id}"${disabled ? ' disabled' : ''} title="将旧版角色卡 PNG 导出到本地">
+                            <i class="fa-solid fa-download"></i> 导出旧卡
                         </button>
                     </div>
-                    <span class="st-imp-update-hint${item.backupOld ? '' : ' is-direct'}">${esc(backupHint)}</span>
+                    ${item.backupOld ? '' : '<span class="st-imp-update-hint is-direct">不备份，确认后直接替换原卡</span>'}
                 </div>
                 ${updateWorldHtml}
             </div>`;
@@ -2171,7 +2156,7 @@ function renderCharacterExtraHtml(item, existingTagSet) {
             <div class="st-imp-subrow">
                 <label class="st-imp-chk">
                     <input type="checkbox" data-field="import-world" data-id="${item.id}"${item.importWorldBook ? ' checked' : ''}${disabled ? ' disabled' : ''}>
-                    <span>导入内嵌世界书（${item.bookEntryCount} 条）并绑定</span>
+                    <span>导入世界书（${item.bookEntryCount} 条）</span>
                 </label>
                 <div class="st-imp-world-edit">
                     <label class="st-imp-rename-lab">世界书名</label>
@@ -2215,7 +2200,7 @@ function renderCharacterExtraHtml(item, existingTagSet) {
                 <div class="st-imp-tags-head">
                     <label class="st-imp-chk">
                         <input type="checkbox" data-field="toggle-all-tags" data-id="${item.id}"${allChecked ? ' checked' : ''}${disabled ? ' disabled' : ''}>
-                        <span>${isUpdate ? '额外附加作者自带标签' : '导入作者自带标签'}（已选 ${checkedCount} / ${tags.length}）</span>
+                        <span>作者标签（${checkedCount}/${tags.length}）</span>
                     </label>
                     ${
                         checkedCount > 0
@@ -2255,8 +2240,8 @@ function buildStateHtml(item, { hasConflict }) {
     }
     if (item.type === 'character' && item.action === 'update') {
         return item.backupOld
-            ? `<span class="st-imp-state is-update"><i class="fa-solid fa-arrows-rotate"></i> 备份并更新</span>`
-            : `<span class="st-imp-state is-warn"><i class="fa-solid fa-arrows-rotate"></i> 直接替换</span>`;
+            ? `<span class="st-imp-state is-update"><i class="fa-solid fa-arrows-rotate"></i> 将备份更新</span>`
+            : `<span class="st-imp-state is-warn"><i class="fa-solid fa-triangle-exclamation"></i> 将直接替换</span>`;
     }
     if (hasConflict) {
         if (item.type === 'character' && item.matchedChars?.length > 0) {
@@ -2341,31 +2326,28 @@ function buildFullItemRowHtml(item, existingTagSet, { allowCollapseBtn = false }
             : `<span class="st-imp-badge is-${meta.tone}"><i class="${meta.icon}"></i> ${meta.label}</span>`;
 
     const conflictBar = buildConflictBarHtml(item);
-    const nameLab =
-        item.type === 'character'
-            ? isUpdate
-                ? '更新后名称'
-                : '新角色卡名'
-            : item.type === 'theme'
-              ? '主题名称'
-              : '导入名称';
+    const displayTitle = String(item.targetName || item.originalName || item.file?.name || '未命名').trim();
+    const nameLab = item.type === 'theme' ? '主题名' : '名称';
+    const metaSub = item.detail || '';
 
     return `
         <div class="st-imp-row${isUpdate ? ' is-updating' : ''}${hasConflict && item.conflict.blocking ? ' is-conflict' : ''}${isError ? ' is-error' : ''}${isSkipped ? ' is-skipped' : ''}" data-row-id="${item.id}">
             <div class="st-imp-row-main">
-                <div class="st-imp-row-top">
-                    ${typeOptions}
-                    <span class="st-imp-file" title="${esc(item.file.name)}">${esc(item.file.name)}</span>
-                    <span class="st-imp-detail">${esc(item.detail)}</span>
-                    ${statusHtml}
-                    ${
-                        allowCollapseBtn && !isError && !item.conflict?.blocking
-                            ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-expand" data-id="${item.id}">收起</button>`
-                            : ''
-                    }
-                    <button type="button" class="st-icon-btn st-imp-rm" data-act="remove" data-id="${item.id}" title="移出队列"${importing ? ' disabled' : ''}>
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
+                <div class="st-imp-row-head">
+                    <div class="st-imp-row-top">
+                        ${typeOptions}
+                        <span class="st-imp-file" title="${esc(item.file.name)}">${esc(displayTitle)}</span>
+                        ${statusHtml}
+                        ${
+                            allowCollapseBtn && !isError && !item.conflict?.blocking
+                                ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-expand" data-id="${item.id}">收起</button>`
+                                : ''
+                        }
+                        <button type="button" class="st-icon-btn st-imp-rm" data-act="remove" data-id="${item.id}" title="移出队列"${importing ? ' disabled' : ''}>
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                    ${metaSub ? `<div class="st-imp-row-sub" title="${esc(item.file.name)}">${esc(metaSub)}</div>` : ''}
                 </div>
                 ${item.type === 'character' ? renderCharacterExtraHtml(item, existingTagSet) : ''}
                 <div class="st-imp-rename-row">
@@ -2373,7 +2355,7 @@ function buildFullItemRowHtml(item, existingTagSet, { allowCollapseBtn = false }
                     <input type="text" class="st-imp-name-input" data-id="${item.id}" value="${esc(item.targetName)}" placeholder="输入名称…"${importing || isSkipped ? ' disabled' : ''}>
                     ${
                         showInlineAutoRename
-                            ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${item.id}"${importing ? ' disabled' : ''} title="为新卡追加编号避免同名">避重改名</button>`
+                            ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${item.id}"${importing ? ' disabled' : ''} title="为新卡追加编号避免同名">自动命名</button>`
                             : ''
                     }
                     ${
@@ -2440,54 +2422,219 @@ function buildCompactRowHtml(item) {
         </div>`;
 }
 
-function buildBatchUpdateBarHtml(pendingItems, busy) {
+function buildBatchControlsHtml(stats, { busy = false, showCompactToggle = false, isCompactNow = false } = {}) {
+    if (queue.length <= 1) return '';
+
+    const pendingItems = queue.filter(i => i.status !== 'ok' && i.action !== 'skip' && i.type !== 'unknown');
     let matchedCount = 0;
     let updatingCount = 0;
     let backupOnCount = 0;
+    let pendingTaggedCount = 0;
+    let nonUpdateConflictCount = 0;
+
     for (let i = 0; i < pendingItems.length; i++) {
         const it = pendingItems[i];
-        if (it.type !== 'character') continue;
-        const hasMatch = (it.matchedChars?.length ?? 0) > 0 || Boolean(it.updateTargetAvatar);
-        if (!hasMatch) continue;
-        matchedCount += 1;
-        if (it.action === 'update') {
-            updatingCount += 1;
-            if (it.backupOld) backupOnCount += 1;
+        const isChar = it.type === 'character';
+        const isUpdate = isChar && it.action === 'update';
+        const hasMatch = isChar && ((it.matchedChars?.length ?? 0) > 0 || Boolean(it.updateTargetAvatar));
+        if (hasMatch) {
+            matchedCount += 1;
+            if (isUpdate) {
+                updatingCount += 1;
+                if (it.backupOld) backupOnCount += 1;
+            }
+        }
+        if (isChar && (it.embeddedTags?.length ?? 0) > 0) {
+            pendingTaggedCount += 1;
+        }
+        if (it.conflict && !isUpdate) {
+            nonUpdateConflictCount += 1;
         }
     }
-    if (matchedCount === 0) return '';
 
-    const canAddUpdate = matchedCount - updatingCount;
-    const allBackupOn = updatingCount > 0 && backupOnCount === updatingCount;
+    const savingNewCount = Math.max(0, matchedCount - updatingCount);
+    const directReplaceCount = Math.max(0, updatingCount - backupOnCount);
+    const backupChecked = updatingCount > 0 ? backupOnCount === updatingCount : batchBackupOld;
 
-    return `<div class="st-imp-update-bar">
-        <div class="st-imp-update-bar-left">
-            <span class="st-imp-gtag-lab"><i class="fa-solid fa-arrows-rotate"></i> 检测到 ${matchedCount} 张可更新旧卡</span>
-            ${
-                updatingCount > 0
-                    ? `<label class="st-imp-chk">
-                           <input type="checkbox" data-field="batch-update-backup"${allBackupOn ? ' checked' : ''}${busy ? ' disabled' : ''}>
-                           <span>更新前备份旧版</span>
-                       </label>`
-                    : ''
-            }
-        </div>
-        <div class="st-imp-update-bar-acts">
-            ${
-                canAddUpdate > 0
-                    ? `<button type="button" class="st-btn st-btn-primary st-btn-xs" data-act="batch-update-all"${busy ? ' disabled' : ''}>
-                           <i class="fa-solid fa-arrows-rotate"></i>
-                           <span>一键备份旧版并更新 (${canAddUpdate})</span>
-                       </button>`
-                    : ''
-            }
-            ${
-                updatingCount > 0
-                    ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="batch-update-cancel"${busy ? ' disabled' : ''}>全部改为新卡</button>`
-                    : ''
-            }
-        </div>
-    </div>`;
+    const hasWorldSetting = stats.pendingWorldBooks >= 2;
+    const hasTagSetting = pendingTaggedCount >= 2;
+    const hasRenameSetting = nonUpdateConflictCount > 0 || autoRenameConflicts || matchedCount > 0;
+    const hasListSetting = stats.ok > 0 || showCompactToggle || queue.length >= 4;
+    const hasAnyBatchSetting =
+        matchedCount > 0 || hasRenameSetting || hasWorldSetting || hasTagSetting || hasListSetting;
+
+    // 折叠态微缩状态摘要（不展开也能一眼看到当前生效策略）
+    const briefParts = [];
+    if (matchedCount > 0) briefParts.push(backupChecked ? '备份' : '不备份');
+    if (hasWorldSetting) briefParts.push(stats.pendingWorldBooksOn > 0 ? '书开' : '书关');
+    if (hasTagSetting) {
+        briefParts.push(globalTagMode === 'all' ? '标全' : globalTagMode === 'existing' ? '标已有' : '标关');
+    }
+    const briefHtml =
+        briefParts.length > 0 ? `<span class="st-imp-bset-brief">${esc(briefParts.join('·'))}</span>` : '';
+
+    // 1. 顶部筛选 + 批量设置折叠入口（单行）
+    const showFilterPills = queue.length >= 3 || stats.ok > 0 || stats.error > 0 || stats.conflict > 0;
+    const conflictPillLabel = matchedCount > 0 && matchedCount === stats.conflict ? '可更新' : '可更新/同名';
+    const topBarHtml =
+        showFilterPills || hasAnyBatchSetting
+            ? `<div class="st-imp-qfilters">
+                   <div class="st-imp-qfilter-pills">
+                       ${
+                           showFilterPills
+                               ? `<button type="button" class="st-imp-qf-btn${queueFilter === 'all' ? ' is-active' : ''}" data-qfilter="all">全部 (${stats.total})</button>
+                                  <button type="button" class="st-imp-qf-btn${queueFilter === 'pending' ? ' is-active' : ''}" data-qfilter="pending">待处理 (${stats.pending})</button>
+                                  ${
+                                      stats.conflict > 0 || queueFilter === 'conflict'
+                                          ? `<button type="button" class="st-imp-qf-btn${queueFilter === 'conflict' ? ' is-active' : ''}" data-qfilter="conflict">${conflictPillLabel} (${stats.conflict})</button>`
+                                          : ''
+                                  }
+                                  ${
+                                      stats.error > 0 || queueFilter === 'error'
+                                          ? `<button type="button" class="st-imp-qf-btn${queueFilter === 'error' ? ' is-active' : ''}${stats.error > 0 ? ' has-err' : ''}" data-qfilter="error">失败 (${stats.error})</button>`
+                                          : ''
+                                  }`
+                               : ''
+                       }
+                   </div>
+                   ${
+                       hasAnyBatchSetting
+                           ? `<button type="button" class="st-imp-bset-toggle${batchSettingsOpen ? ' is-open' : ''}${!backupChecked && updatingCount > 0 ? ' is-warn' : ''}" data-act="toggle-batch-settings" aria-expanded="${batchSettingsOpen ? 'true' : 'false'}">
+                                  <i class="fa-solid fa-sliders"></i>
+                                  <span>批量设置</span>
+                                  ${briefHtml}
+                                  <i class="fa-solid fa-chevron-${batchSettingsOpen ? 'up' : 'down'} st-imp-bset-caret"></i>
+                              </button>`
+                           : ''
+                   }
+               </div>`
+            : '';
+
+    // 2. 命中可更新旧卡时的超紧凑单行预设条（使用次级分段控件，绝不用主色实心大按钮防误触）
+    let quickMatchHtml = '';
+    if (matchedCount > 0) {
+        let statusText = '';
+        if (updatingCount === matchedCount) {
+            statusText =
+                directReplaceCount > 0
+                    ? `${matchedCount} 张旧卡 · 将不备份替换`
+                    : `${matchedCount} 张旧卡 · 将全部备份更新`;
+        } else if (updatingCount === 0) {
+            statusText = `${matchedCount} 张旧卡 · 当前全部另存`;
+        } else {
+            statusText = `${matchedCount} 张旧卡（${updatingCount} 更新 / ${savingNewCount} 另存）`;
+        }
+
+        quickMatchHtml = `
+            <div class="st-imp-qmatch-bar${directReplaceCount > 0 ? ' is-warn' : ''}">
+                <span class="st-imp-qmatch-txt">
+                    <i class="fa-solid ${directReplaceCount > 0 ? 'fa-triangle-exclamation' : 'fa-arrows-rotate'}"></i>
+                    <span>${esc(statusText)}</span>
+                </span>
+                <div class="st-seg st-imp-qmatch-seg" role="group" aria-label="批量预设旧卡处理方式">
+                    <button type="button" data-act="batch-update-all" class="${updatingCount === matchedCount ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部更新</button>
+                    <button type="button" data-act="batch-update-cancel" class="${updatingCount === 0 ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部另存</button>
+                </div>
+            </div>`;
+    }
+
+    // 3. 可折叠「批量设置」面板（每项附 1 行直白说明）
+    let panelHtml = '';
+    if (batchSettingsOpen && hasAnyBatchSetting) {
+        const rows = [];
+
+        if (matchedCount > 0) {
+            rows.push(`
+                <div class="st-imp-bset-row">
+                    <div class="st-imp-bset-info">
+                        <strong>更新前备份旧版</strong>
+                        <span>旧卡和旧世界书按时间改名归档至「备份」，防止误改</span>
+                    </div>
+                    <label class="st-imp-chk st-imp-bset-chk">
+                        <input type="checkbox" data-field="batch-update-backup"${backupChecked ? ' checked' : ''}${busy ? ' disabled' : ''}>
+                        <span>${backupChecked ? '已开启' : '不备份'}</span>
+                    </label>
+                </div>`);
+        }
+
+        if (hasRenameSetting) {
+            rows.push(`
+                <div class="st-imp-bset-row">
+                    <div class="st-imp-bset-info">
+                        <strong>新卡重名自动编号</strong>
+                        <span>另存新卡若重名，自动加 (2)、(3) 区分，不影响更新项</span>
+                    </div>
+                    <label class="st-imp-chk st-imp-bset-chk">
+                        <input type="checkbox" data-field="auto-rename-mode"${autoRenameConflicts ? ' checked' : ''}${busy ? ' disabled' : ''}>
+                        <span>${autoRenameConflicts ? '已开启' : '关闭'}</span>
+                    </label>
+                </div>`);
+        }
+
+        if (hasWorldSetting) {
+            rows.push(`
+                <div class="st-imp-bset-row">
+                    <div class="st-imp-bset-info">
+                        <strong>内嵌世界书（已选 ${stats.pendingWorldBooksOn}/${stats.pendingWorldBooks}）</strong>
+                        <span>仅作用于新导入角色卡，同名自动另存新名，不覆盖原世界书</span>
+                    </div>
+                    <div class="st-seg st-imp-bset-seg">
+                        <button type="button" data-act="batch-world-on" class="${stats.pendingWorldBooksOn === stats.pendingWorldBooks ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部导入</button>
+                        <button type="button" data-act="batch-world-off" class="${stats.pendingWorldBooksOn === 0 ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部不导入</button>
+                    </div>
+                </div>`);
+        }
+
+        if (hasTagSetting) {
+            rows.push(`
+                <div class="st-imp-bset-row">
+                    <div class="st-imp-bset-info">
+                        <strong>作者自带标签</strong>
+                        <span>控制是否将角色卡自带标签写入你的标签库</span>
+                    </div>
+                    <div class="st-seg st-imp-bset-seg">
+                        <button type="button" data-gtag-mode="none" class="${globalTagMode === 'none' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>不导入</button>
+                        <button type="button" data-gtag-mode="existing" class="${globalTagMode === 'existing' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>仅已有</button>
+                        <button type="button" data-gtag-mode="all" class="${globalTagMode === 'all' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部</button>
+                    </div>
+                </div>`);
+        }
+
+        if (hasListSetting) {
+            rows.push(`
+                <div class="st-imp-bset-row">
+                    <div class="st-imp-bset-info">
+                        <strong>列表显示</strong>
+                        <span>筛选已完成项或切换列表紧凑度</span>
+                    </div>
+                    <div class="st-imp-bset-listops">
+                        <label class="st-imp-chk">
+                            <input type="checkbox" data-field="hide-done"${hideDoneInQueue ? ' checked' : ''}>
+                            <span>隐藏已完成</span>
+                        </label>
+                        ${
+                            showCompactToggle
+                                ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-full-view">
+                                       <i class="fa-solid ${isCompactNow ? 'fa-expand' : 'fa-compress'}"></i>
+                                       <span>${isCompactNow ? '完整卡片' : '紧凑列表'}</span>
+                                   </button>`
+                                : ''
+                        }
+                    </div>
+                </div>`);
+        }
+
+        panelHtml = `
+            <div class="st-imp-bset-panel">
+                ${rows.join('')}
+                <div class="st-imp-bset-note">
+                    <i class="fa-solid fa-circle-info"></i>
+                    <span>以上仅预设处理方式，点击底部「确认」后才会执行</span>
+                </div>
+            </div>`;
+    }
+
+    return topBarHtml + quickMatchHtml + panelHtml;
 }
 
 function renderClassicHeroHtml() {
@@ -2574,6 +2721,7 @@ function updateFooterClassic() {
     }
 
     const disabled = importing || pendingItems.length === 0 || blockingItems.length > 0;
+    summaryEl.classList.toggle('is-warn', !importing && updateDirectCount > 0);
     const btnText = importing
         ? '正在处理…'
         : errorItems.length > 0 && pendingItems.length === errorItems.length
@@ -2603,68 +2751,50 @@ function renderModalClassic() {
     listEl.style.paddingTop = '';
     listEl.style.paddingBottom = '';
 
-    if (controlsEl) {
-        controlsEl.hidden = true;
-        controlsEl.innerHTML = '';
-    }
-
     const isUrlTab = activeTab === 'url';
+    modal.classList.toggle('has-queue', !isUrlTab && queue.length > 0);
     listEl.hidden = isUrlTab;
     footEl.hidden = isUrlTab;
     urlPane.hidden = !isUrlTab;
 
     if (isUrlTab) {
+        if (controlsEl) {
+            controlsEl.hidden = true;
+            controlsEl.innerHTML = '';
+        }
         renderUrlLog();
         return;
     }
 
     if (queue.length === 0) {
+        if (controlsEl) {
+            controlsEl.hidden = true;
+            controlsEl.innerHTML = '';
+        }
         listEl.innerHTML = renderClassicHeroHtml();
         updateFooterClassic();
         return;
     }
 
+    const stats = getQueueStatsFast();
+    const barsHtml = buildBatchControlsHtml(stats, { busy: importing, showCompactToggle: false, isCompactNow: false });
+    if (controlsEl) {
+        controlsEl.hidden = !barsHtml;
+        controlsEl.innerHTML = barsHtml;
+    }
+
     const existingTagSet = getExistingTagLowerSet();
-    const isBatchMode = queue.length > 1;
-    const pendingItems = queue.filter(i => i.status !== 'ok' && i.action !== 'skip' && i.type !== 'unknown');
-    const pendingTaggedCount = pendingItems.filter(i => i.type === 'character' && (i.embeddedTags?.length ?? 0) > 0).length;
-    const nonUpdateConflictCount = pendingItems.filter(i => Boolean(i.conflict) && i.action !== 'update').length;
-
-    // 仅在批量导入（≥ 2 个文件）时展示批量工具条，单文件导入完全聚焦于当前卡片，零重复干扰
-    const batchUpdateBar = isBatchMode ? buildBatchUpdateBarHtml(pendingItems, importing) : '';
-
-    const batchRenameBar =
-        isBatchMode && (nonUpdateConflictCount > 0 || autoRenameConflicts)
-            ? `<div class="st-imp-batch-bar">
-                   <label class="st-imp-chk" title="开启后，新导入的同名项将自动按 (2)、(3)… 编号改名（已选更新的旧卡不受影响）">
-                       <input type="checkbox" data-field="auto-rename-mode"${autoRenameConflicts ? ' checked' : ''}${importing ? ' disabled' : ''}>
-                       <span>新导入同名自动改名</span>
-                   </label>
-                   ${
-                       nonUpdateConflictCount > 0
-                           ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="batch-auto-rename"${importing ? ' disabled' : ''}>
-                                  <i class="fa-solid fa-wand-magic-sparkles"></i>
-                                  <span>避重改名 (${nonUpdateConflictCount})</span>
-                              </button>`
-                           : ''
-                   }
-               </div>`
-            : '';
-
-    const globalTagBar =
-        isBatchMode && pendingTaggedCount >= 2
-            ? `<div class="st-imp-gtag-bar">
-                   <span class="st-imp-gtag-lab"><i class="fa-solid fa-tags"></i> 批量作者标签：</span>
-                   <div class="st-seg st-imp-gtag-seg">
-                       <button type="button" data-gtag-mode="none" class="${globalTagMode === 'none' ? 'is-active' : ''}"${importing ? ' disabled' : ''}>不导入（推荐）</button>
-                       <button type="button" data-gtag-mode="existing" class="${globalTagMode === 'existing' ? 'is-active' : ''}"${importing ? ' disabled' : ''}>仅库中已有</button>
-                       <button type="button" data-gtag-mode="all" class="${globalTagMode === 'all' ? 'is-active' : ''}"${importing ? ' disabled' : ''}>全部导入</button>
-                   </div>
-               </div>`
-            : '';
-
-    const rowsHtml = queue.map(item => buildFullItemRowHtml(item, existingTagSet)).join('');
-    listEl.innerHTML = batchUpdateBar + batchRenameBar + globalTagBar + rowsHtml;
+    const visibleItems = getFilteredQueueFast();
+    if (visibleItems.length === 0) {
+        listEl.innerHTML = `
+            <div class="st-imp-empty-filter">
+                <i class="fa-regular fa-circle-check"></i>
+                <span>当前筛选下没有项目</span>
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-qfilter="all">查看全部（${queue.length}）</button>
+            </div>`;
+    } else {
+        listEl.innerHTML = visibleItems.map(item => buildFullItemRowHtml(item, existingTagSet)).join('');
+    }
     updateFooterClassic();
 }
 
@@ -2883,6 +3013,7 @@ function updateFooterFast(stats = null) {
 
     const newImportCount = Math.max(0, s.pending - s.updatingCount);
     const disabled = busy || s.pending === 0 || s.blockingTotal > 0;
+    summaryEl.classList.toggle('is-warn', !busy && s.updateDirectCount > 0);
     const btnText = finishingBatch
         ? '正在刷新…'
         : importing
@@ -2911,94 +3042,27 @@ function renderControlsFast(stats = null) {
     const controlsEl = modal.querySelector('.st-imp-controls');
     if (!controlsEl) return;
 
-    if (activeTab === 'url' || (queue.length === 0 && !scanning)) {
+    const isUrlTab = activeTab === 'url';
+    modal.classList.toggle('has-queue', !isUrlTab && (queue.length > 0 || scanning));
+
+    if (isUrlTab || (queue.length === 0 && !scanning)) {
         controlsEl.hidden = true;
         controlsEl.innerHTML = '';
         return;
     }
 
-    controlsEl.hidden = false;
     const s = stats || getQueueStatsFast();
     const busy = scanning || importing || finishingBatch;
-
-    const isBatchMode = queue.length > 1;
-    const pendingForBars = queue.filter(i => i.status !== 'ok' && i.action !== 'skip' && i.type !== 'unknown');
-    const pendingTaggedCount = pendingForBars.filter(i => i.type === 'character' && (i.embeddedTags?.length ?? 0) > 0).length;
-    const nonUpdateConflictCount = pendingForBars.filter(i => Boolean(i.conflict) && i.action !== 'update').length;
-
-    const batchUpdateBar = isBatchMode ? buildBatchUpdateBarHtml(pendingForBars, busy) : '';
-
-    const batchRenameBar =
-        isBatchMode && (nonUpdateConflictCount > 0 || autoRenameConflicts)
-            ? `<div class="st-imp-batch-bar">
-                   <label class="st-imp-chk" title="开启后，新导入的同名项将自动按 (2)、(3)… 编号改名（已选更新的旧卡不受影响）">
-                       <input type="checkbox" data-field="auto-rename-mode"${autoRenameConflicts ? ' checked' : ''}${busy ? ' disabled' : ''}>
-                       <span>新导入同名自动改名</span>
-                   </label>
-                   ${
-                       nonUpdateConflictCount > 0
-                           ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="batch-auto-rename"${busy ? ' disabled' : ''}>
-                                  <i class="fa-solid fa-wand-magic-sparkles"></i>
-                                  <span>避重改名 (${nonUpdateConflictCount})</span>
-                              </button>`
-                           : ''
-                   }
-               </div>`
-            : '';
-
-    const batchWorldBar =
-        isBatchMode && s.pendingWorldBooks >= 2
-            ? `<div class="st-imp-gtag-bar">
-                   <span class="st-imp-gtag-lab"><i class="fa-solid fa-book-atlas"></i> 批量内嵌世界书（已选 ${s.pendingWorldBooksOn}/${s.pendingWorldBooks}）：</span>
-                   <div class="st-seg st-imp-gtag-seg">
-                       <button type="button" data-act="batch-world-on" class="${s.pendingWorldBooksOn === s.pendingWorldBooks ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部导入并绑定</button>
-                       <button type="button" data-act="batch-world-off" class="${s.pendingWorldBooksOn === 0 ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部不导入</button>
-                   </div>
-               </div>`
-            : '';
-
-    const globalTagBar =
-        isBatchMode && pendingTaggedCount >= 2
-            ? `<div class="st-imp-gtag-bar">
-                   <span class="st-imp-gtag-lab"><i class="fa-solid fa-tags"></i> 批量作者标签：</span>
-                   <div class="st-seg st-imp-gtag-seg">
-                       <button type="button" data-gtag-mode="none" class="${globalTagMode === 'none' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>不导入（推荐）</button>
-                       <button type="button" data-gtag-mode="existing" class="${globalTagMode === 'existing' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>仅库中已有</button>
-                       <button type="button" data-gtag-mode="all" class="${globalTagMode === 'all' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部导入</button>
-                   </div>
-               </div>`
-            : '';
-
     const canCompact = queue.length > COMPACT_THRESHOLD;
     const isCompactNow = canCompact && !forceFullCardsInFast;
-    const showFilterBar = queue.length >= 4 || (isBatchMode && (s.error > 0 || s.ok > 0));
-    const filterBar = showFilterBar
-        ? `<div class="st-imp-qfilters">
-               <div class="st-imp-qfilter-pills">
-                   <button type="button" class="st-imp-qf-btn${queueFilter === 'all' ? ' is-active' : ''}" data-qfilter="all">全部 (${s.total})</button>
-                   <button type="button" class="st-imp-qf-btn${queueFilter === 'pending' ? ' is-active' : ''}" data-qfilter="pending">待处理 (${s.pending})</button>
-                   <button type="button" class="st-imp-qf-btn${queueFilter === 'conflict' ? ' is-active' : ''}" data-qfilter="conflict">同名/更新 (${s.conflict})</button>
-                   <button type="button" class="st-imp-qf-btn${queueFilter === 'error' ? ' is-active' : ''}${s.error > 0 ? ' has-err' : ''}" data-qfilter="error">失败 (${s.error})</button>
-               </div>
-               <div class="st-imp-qfilter-right">
-                   ${
-                       canCompact
-                           ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-full-view" title="切换紧凑列表或完整卡片视图">
-                                  <i class="fa-solid ${isCompactNow ? 'fa-expand' : 'fa-compress'}"></i>
-                                  <span>${isCompactNow ? '完整卡片视图' : '紧凑列表视图'}</span>
-                              </button>`
-                           : ''
-                   }
-                   <label class="st-imp-chk st-imp-hide-done">
-                       <input type="checkbox" data-field="hide-done"${hideDoneInQueue ? ' checked' : ''}>
-                       <span>隐藏已完成</span>
-                   </label>
-               </div>
-           </div>`
-        : '';
 
     const showProgress = scanning || importing || finishingBatch || s.ok > 0 || s.error > 0;
-    const barsHtml = batchUpdateBar + batchRenameBar + batchWorldBar + globalTagBar + filterBar;
+    const barsHtml = buildBatchControlsHtml(s, {
+        busy,
+        showCompactToggle: canCompact,
+        isCompactNow,
+    });
+
     if (!showProgress && !barsHtml) {
         controlsEl.hidden = true;
         controlsEl.innerHTML = '';
@@ -3960,7 +4024,7 @@ export function mountImporter({ onImported } = {}) {
             return;
         }
         const qfBtn = event.target.closest('[data-qfilter]');
-        if (qfBtn && sessionFastMode) {
+        if (qfBtn) {
             queueFilter = qfBtn.dataset.qfilter || 'all';
             renderModal();
             return;
@@ -4009,6 +4073,11 @@ export function mountImporter({ onImported } = {}) {
             void runImportQueue();
             return;
         }
+        if (act === 'toggle-batch-settings') {
+            batchSettingsOpen = !batchSettingsOpen;
+            renderModal({ preserveScroll: sessionFastMode });
+            return;
+        }
         if (act === 'toggle-full-view') {
             forceFullCardsInFast = !forceFullCardsInFast;
             vImp.heightCache.clear();
@@ -4034,6 +4103,7 @@ export function mountImporter({ onImported } = {}) {
                 vImp.heightCache.clear();
                 expandedIds.clear();
                 queueFilter = 'all';
+                batchSettingsOpen = false;
                 forceFullCardsInFast = false;
                 renderModal();
             }
@@ -4054,7 +4124,7 @@ export function mountImporter({ onImported } = {}) {
                         continue;
                     }
                     const cand = (it.matchedChars ?? []).find(c => c?.avatar && !usedAvatars.has(c.avatar));
-                    if (cand && enterUpdateMode(it, { backupOld: true, targetAvatar: cand.avatar })) {
+                    if (cand && enterUpdateMode(it, { backupOld: batchBackupOld, targetAvatar: cand.avatar })) {
                         usedAvatars.add(cand.avatar);
                         vImp.heightCache.delete(it.id);
                         switched += 1;
@@ -4062,20 +4132,29 @@ export function mountImporter({ onImported } = {}) {
                 }
                 renderModal({ preserveScroll: sessionFastMode });
                 if (switched > 0) {
-                    globalThis.toastr?.info?.(`已为 ${switched} 张旧卡开启「备份旧版并更新」，点击确认后生效`);
+                    globalThis.toastr?.info?.(
+                        batchBackupOld
+                            ? `已预设 ${switched} 张旧卡为「备份并更新」，点击底部确认后执行`
+                            : `已预设 ${switched} 张旧卡为「直接替换（不备份）」，点击底部确认后执行`,
+                    );
                 }
             }
             return;
         }
         if (act === 'batch-update-cancel') {
             if (!importing && !scanning) {
+                let changed = 0;
                 for (const it of queue) {
                     if (it.status !== 'ok' && it.type === 'character' && it.action === 'update') {
                         exitUpdateMode(it);
                         vImp.heightCache.delete(it.id);
+                        changed += 1;
                     }
                 }
                 renderModal({ preserveScroll: sessionFastMode });
+                if (changed > 0) {
+                    globalThis.toastr?.info?.(`已预设 ${changed} 项为「另存新卡」（不动旧卡），点击底部确认后执行`);
+                }
             }
             return;
         }
@@ -4213,6 +4292,11 @@ export function mountImporter({ onImported } = {}) {
                 const isBlocking = Boolean(qItem.conflict?.blocking);
                 row.classList.toggle('is-conflict', hasConflict && isBlocking);
 
+                const titleEl = row.querySelector('.st-imp-file');
+                if (titleEl && rid === item.id) {
+                    titleEl.textContent = item.targetName.trim() || item.originalName || item.file?.name || '未命名';
+                }
+
                 const stateEl = row.querySelector('.st-imp-state');
                 if (stateEl && qItem.status === 'pending') {
                     stateEl.outerHTML = buildStateHtml(qItem, { hasConflict });
@@ -4256,13 +4340,14 @@ export function mountImporter({ onImported } = {}) {
 
         const fieldEl = event.target.closest('[data-field]');
         if (fieldEl) {
-            if (fieldEl.dataset.field === 'hide-done' && sessionFastMode) {
+            if (fieldEl.dataset.field === 'hide-done') {
                 hideDoneInQueue = Boolean(fieldEl.checked);
                 renderModal();
                 return;
             }
             if (fieldEl.dataset.field === 'batch-update-backup') {
                 const nextBackup = Boolean(fieldEl.checked);
+                batchBackupOld = nextBackup;
                 for (const it of queue) {
                     if (it.status !== 'ok' && it.type === 'character' && it.action === 'update') {
                         it.backupOld = nextBackup;
