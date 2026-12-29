@@ -1,4 +1,4 @@
-import{S as e,Wt as t,b as n,ht as r,lt as i,n as a,t as o,x as s}from"../index.js";var c=`st-onboarding-modal`,l={open:!1,step:0,overlayEl:null,onDoneCb:null};function u(e,t){if(typeof e?.getPreview==`function`){let n=e.getPreview(t);if(n&&typeof n==`object`)return n}return e?.preview||{bg:`#232630`,card:`#2e3240`,accent:`#4e94ff`,style:`flat`}}function d(){let r=l.overlayEl;if(!r)return;let a=i(),o=n(),c=s(a.skin),d=!!c?.capabilities?.reader,f=l.step,p=``;if(f===0)p=`
+import{S as e,Tt as t,b as n,jt as r,ln as i,n as a,t as o,x as s}from"../index.js";var c=`st-onboarding-modal`,l={open:!1,step:0,overlayEl:null,onDoneCb:null};function u(e,t){if(typeof e?.getPreview==`function`){let n=e.getPreview(t);if(n&&typeof n==`object`)return n}return e?.preview||{bg:`#232630`,card:`#2e3240`,accent:`#4e94ff`,style:`flat`}}function d(){let r=l.overlayEl;if(!r)return;let a=t(),o=n(),c=s(a.skin),d=!!c?.capabilities?.reader,f=l.step,p=``;if(f===0)p=`
             <div class="st-ob-hero">
                 <div class="st-ob-badge"><i class="fa-solid fa-sparkles" aria-hidden="true"></i> 欢迎体验</div>
                 <h2 class="st-ob-title">欢迎使用 BetterTavern UI</h2>
@@ -32,9 +32,9 @@ import{S as e,Wt as t,b as n,ht as r,lt as i,n as a,t as o,x as s}from"../index.
                 <p class="st-ob-lead">点击即刻预览效果，之后可在「设置 · 外观与主题」细调配色与特效</p>
             </div>
             <div class="st-ob-skin-grid" role="group" aria-label="挑选界面外观">
-                ${o.map(n=>{let r=u(n,e(n,a.skinOptions?.[n.id])),i=!!n.locked,o=!i&&n.id===c?.id,s=r.style||`flat`,l=i?` title="${t(n.lockedReason||`该主题尚未完成，敬请期待`)}" aria-disabled="true"`:``;return`
-                            <button type="button" class="st-ob-skin-card${o?` is-active`:``}${i?` is-locked`:``}" data-ob-skin="${t(n.id)}"${l}>
-                                <span class="st-skin-preview is-${t(s)}" style="--pv-bg:${t(r.bg||`#232630`)};--pv-card:${t(r.card||`#ffffff`)};--pv-accent:${t(r.accent||`#4e94ff`)}" aria-hidden="true">
+                ${o.map(t=>{let n=u(t,e(t,a.skinOptions?.[t.id])),r=!!t.locked,o=!r&&t.id===c?.id,s=n.style||`flat`,l=r?` title="${i(t.lockedReason||`该主题尚未完成，敬请期待`)}" aria-disabled="true"`:``;return`
+                            <button type="button" class="st-ob-skin-card${o?` is-active`:``}${r?` is-locked`:``}" data-ob-skin="${i(t.id)}"${l}>
+                                <span class="st-skin-preview is-${i(s)}" style="--pv-bg:${i(n.bg||`#232630`)};--pv-card:${i(n.card||`#ffffff`)};--pv-accent:${i(n.accent||`#4e94ff`)}" aria-hidden="true">
                                     <span class="st-skin-pv-bar"></span>
                                     <span class="st-skin-pv-body">
                                         <span class="st-skin-pv-tile"></span>
@@ -42,8 +42,8 @@ import{S as e,Wt as t,b as n,ht as r,lt as i,n as a,t as o,x as s}from"../index.
                                     </span>
                                 </span>
                                 <span class="st-ob-skin-meta">
-                                    <span class="st-ob-skin-name">${t(n.label)}</span>
-                                    ${i?`<i class="fa-solid fa-lock st-ob-skin-lock" aria-hidden="true"></i>`:``}
+                                    <span class="st-ob-skin-name">${i(t.label)}</span>
+                                    ${r?`<i class="fa-solid fa-lock st-ob-skin-lock" aria-hidden="true"></i>`:``}
                                 </span>
                             </button>`}).join(``)}
             </div>
@@ -53,7 +53,7 @@ import{S as e,Wt as t,b as n,ht as r,lt as i,n as a,t as o,x as s}from"../index.
                                <span>使用单一「BetterTavern UI」托管槽位同步聊天区样式</span>
                            </div>
                            <input type="checkbox" class="st-ob-sync-reader"${a.skinScope===`shell`?``:` checked`}>
-                       </label>`:`<p class="st-ob-note">当前主题「${t(c?.label||``)}」作用于书架与设置工作台，阅读区保留你原有的酒馆风格。</p>`}`;else{let e=a.fxLevel||`dynamic`;p=`
+                       </label>`:`<p class="st-ob-note">当前主题「${i(c?.label||``)}」作用于书架与设置工作台，阅读区保留你原有的酒馆风格。</p>`}`;else{let e=a.fxLevel||`dynamic`;p=`
             <div class="st-ob-step-head">
                 <h2 class="st-ob-title">顺手设定操作习惯</h2>
                 <p class="st-ob-lead">确认两项高频偏好，立刻开启沉浸式阅读之旅</p>
@@ -95,4 +95,4 @@ import{S as e,Wt as t,b as n,ht as r,lt as i,n as a,t as o,x as s}from"../index.
                     ${f<2?`<button type="button" class="st-btn st-btn-primary" data-ob-act="next">下一步 <i class="fa-solid fa-arrow-right"></i></button>`:`<button type="button" class="st-btn st-btn-primary" data-ob-act="finish"><i class="fa-solid fa-check"></i> 开始使用</button>`}
                 </div>
             </footer>
-        </div>`}function f(){r(`onboardingDone`,!0);let e=l.onDoneCb;g(),e?.()}function p(e){let t=e.target;if(!(t instanceof Element))return;if(t===l.overlayEl){f();return}let n=t.closest(`[data-ob-act]`);if(n){let e=n.dataset.obAct;e===`skip`||e===`finish`?f():e===`next`?(l.step=Math.min(2,l.step+1),d()):e===`prev`&&(l.step=Math.max(0,l.step-1),d());return}let c=t.closest(`[data-ob-skin]`);if(c){let e=s(c.dataset.obSkin,{includeLocked:!0});if(e?.locked){globalThis.toastr?.info?.(e.lockedReason||`该主题尚未完成，敬请期待`);return}r(`skin`,c.dataset.obSkin),o({syncNative:!0}),d();return}let u=t.closest(`[data-ob-click]`);if(u){r(`clickAction`,u.dataset.obClick),d();return}let p=t.closest(`[data-ob-fx]`);p&&(r(`fxLevel`,p.dataset.obFx),a(i().skin),d())}function m(e){let t=e.target;t instanceof HTMLInputElement&&t.classList.contains(`st-ob-sync-reader`)&&(r(`skinScope`,t.checked?`all`:`shell`),o({syncNative:!0}))}function h({step:e=0,onDone:t=null}={}){if(l.step=Math.max(0,Math.min(2,Number(e)||0)),l.onDoneCb=typeof t==`function`?t:null,!l.overlayEl||!l.overlayEl.isConnected){document.getElementById(c)?.remove();let e=document.createElement(`div`);e.id=c,e.addEventListener(`click`,p),e.addEventListener(`change`,m),document.body.appendChild(e),l.overlayEl=e}l.open=!0,d()}function g(){l.open=!1,l.onDoneCb=null,l.overlayEl&&(l.overlayEl.remove(),l.overlayEl=null)}function _(){return l.open?(f(),!0):!1}export{g as closeOnboardingModal,_ as handleOnboardingBack,h as openOnboardingModal};
+        </div>`}function f(){r(`onboardingDone`,!0);let e=l.onDoneCb;g(),e?.()}function p(e){let n=e.target;if(!(n instanceof Element))return;if(n===l.overlayEl){f();return}let i=n.closest(`[data-ob-act]`);if(i){let e=i.dataset.obAct;e===`skip`||e===`finish`?f():e===`next`?(l.step=Math.min(2,l.step+1),d()):e===`prev`&&(l.step=Math.max(0,l.step-1),d());return}let c=n.closest(`[data-ob-skin]`);if(c){let e=s(c.dataset.obSkin,{includeLocked:!0});if(e?.locked){globalThis.toastr?.info?.(e.lockedReason||`该主题尚未完成，敬请期待`);return}r(`skin`,c.dataset.obSkin),o({syncNative:!0}),d();return}let u=n.closest(`[data-ob-click]`);if(u){r(`clickAction`,u.dataset.obClick),d();return}let p=n.closest(`[data-ob-fx]`);p&&(r(`fxLevel`,p.dataset.obFx),a(t().skin),d())}function m(e){let t=e.target;t instanceof HTMLInputElement&&t.classList.contains(`st-ob-sync-reader`)&&(r(`skinScope`,t.checked?`all`:`shell`),o({syncNative:!0}))}function h({step:e=0,onDone:t=null}={}){if(l.step=Math.max(0,Math.min(2,Number(e)||0)),l.onDoneCb=typeof t==`function`?t:null,!l.overlayEl||!l.overlayEl.isConnected){document.getElementById(c)?.remove();let e=document.createElement(`div`);e.id=c,e.addEventListener(`click`,p),e.addEventListener(`change`,m),document.body.appendChild(e),l.overlayEl=e}l.open=!0,d()}function g(){l.open=!1,l.onDoneCb=null,l.overlayEl&&(l.overlayEl.remove(),l.overlayEl=null)}function _(){return l.open?(f(),!0):!1}export{g as closeOnboardingModal,_ as handleOnboardingBack,h as openOnboardingModal};

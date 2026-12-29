@@ -432,6 +432,16 @@ export function closeDetailLazy() {
     if (detailMounted) detailMod?.close?.();
 }
 
+export function handleDetailBackLazy() {
+    if (!detailMounted || !detailMod) return false;
+    if (typeof detailMod.handleBack === 'function') return Boolean(detailMod.handleBack());
+    if (detailMod.isOpen?.()) {
+        detailMod.close?.();
+        return true;
+    }
+    return false;
+}
+
 export function isDetailOpenLazy() {
     return Boolean(detailMounted && detailMod?.isOpen?.());
 }

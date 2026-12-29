@@ -521,6 +521,11 @@ body.st-modern #st-import-modal .st-imp-row.is-compact {
     padding: 8px 12px;
 }
 
+body.st-modern #st-import-modal .st-imp-row.is-updating {
+    border-color: var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+}
+
 body.st-modern #st-import-modal .st-imp-row.is-done {
     padding: 9px 14px;
     border-color: rgba(52, 195, 143, 0.36);
@@ -541,6 +546,270 @@ body.st-modern #st-import-modal .st-imp-batch-bar {
     border-radius: var(--st-r-md);
     border: 1px solid var(--sh-sel-line);
     background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-import-modal .st-imp-update-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: var(--st-r-md);
+    border: 1px solid var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-import-modal .st-imp-update-bar-left,
+body.st-modern #st-import-modal .st-imp-update-bar-acts {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg2);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-head > i {
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-head strong {
+    color: var(--sh-fg);
+    font-weight: 600;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 9px 11px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-side);
+    color: var(--sh-fg);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-card:hover:not(:disabled) {
+    border-color: var(--sh-accent);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-card.is-active {
+    border-color: var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-t {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--st-fs-md);
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-radio {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 1.5px solid var(--sh-fg3);
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    position: relative;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-card.is-active .st-imp-mode-radio {
+    border-color: var(--sh-accent);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-card.is-active .st-imp-mode-radio::after {
+    content: '';
+    position: absolute;
+    inset: 2.5px;
+    border-radius: 50%;
+    background: var(--sh-accent);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-tag {
+    font-style: normal;
+    font-size: var(--st-fs-sm);
+    padding: 0 6px;
+    height: 18px;
+    line-height: 18px;
+    border-radius: 999px;
+    background: var(--sh-accent);
+    color: #fff;
+    font-weight: 500;
+}
+
+body.st-modern #st-import-modal .st-imp-ver-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: var(--st-fs-sm);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-ver-badge.is-newer {
+    background: rgba(52, 195, 143, 0.16);
+    color: #34c38f;
+    border: 1px solid rgba(52, 195, 143, 0.36);
+}
+
+body.st-modern #st-import-modal .st-imp-ver-badge.is-older {
+    background: rgba(245, 166, 35, 0.16);
+    color: #f5a623;
+    border: 1px solid rgba(245, 166, 35, 0.38);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-s {
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg2);
+    line-height: 1.45;
+}
+
+body.st-modern #st-import-modal .st-imp-update-opt-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    width: 100%;
+}
+
+body.st-modern #st-import-modal .st-imp-update-world-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--sh-line);
+}
+
+body.st-modern #st-import-modal .st-imp-update-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px 11px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-sel-line);
+    background: var(--sh-bg-card);
+}
+
+body.st-modern #st-import-modal .st-imp-update-box.is-direct {
+    border-color: rgba(245, 166, 35, 0.55);
+}
+
+body.st-modern #st-import-modal .st-imp-update-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+body.st-modern #st-import-modal .st-imp-update-target {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg2);
+}
+
+body.st-modern #st-import-modal .st-imp-update-target > i {
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-import-modal .st-imp-update-target-name {
+    font-weight: 600;
+    color: var(--sh-fg);
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-target-sel {
+    height: var(--st-ctl-sm);
+    max-width: 280px;
+    padding: 0 8px;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-side);
+    color: var(--sh-fg);
+    font-family: inherit;
+    font-size: var(--st-fs-sm);
+    cursor: pointer;
+}
+
+body.st-modern #st-import-modal .st-imp-update-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-import-modal .st-imp-update-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+}
+
+body.st-modern #st-import-modal .st-imp-update-hint {
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg3);
+    line-height: 1.45;
+}
+
+body.st-modern #st-import-modal .st-imp-update-hint.is-direct {
+    color: #d98218;
+    font-weight: 500;
+}
+
+body.st-modern #st-import-modal .st-imp-update-world {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+}
+
+body.st-modern #st-import-modal .st-imp-uw-seg button {
+    padding: 0 9px;
+    font-size: var(--st-fs-sm);
 }
 
 body.st-modern #st-import-modal .st-imp-gtag-bar {
@@ -640,6 +909,10 @@ body.st-modern #st-import-modal .st-imp-world-note {
     color: #d98218;
     font-weight: 500;
     white-space: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-world-note.is-safe {
+    color: var(--sh-accent-fg);
 }
 
 body.st-modern #st-import-modal .st-imp-tags-box {
@@ -799,7 +1072,8 @@ body.st-modern #st-import-modal .st-imp-state.is-warn {
     color: #f5a623;
 }
 
-body.st-modern #st-import-modal .st-imp-state.is-notice {
+body.st-modern #st-import-modal .st-imp-state.is-notice,
+body.st-modern #st-import-modal .st-imp-state.is-update {
     color: var(--sh-accent-fg);
 }
 
@@ -989,6 +1263,10 @@ body.st-modern #st-import-modal .st-btn:disabled {
 
     body.st-modern #st-import-modal .st-imp-row-top {
         flex-wrap: wrap;
+    }
+
+    body.st-modern #st-import-modal .st-imp-mode-cards {
+        grid-template-columns: 1fr;
     }
 
     body.st-modern #st-import-modal .st-imp-detail {

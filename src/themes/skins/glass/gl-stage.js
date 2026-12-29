@@ -116,6 +116,7 @@ const BG_FRAGMENT_SRC = `#version 300 es
 precision highp float;
 
 uniform vec2 u_res;
+uniform float u_pxScale;
 uniform sampler2D u_garden;
 uniform sampler2D u_leaves;
 uniform sampler2D u_relief;
@@ -141,8 +142,8 @@ vec3 sampleDualGarden(vec2 uv, vec2 offset, vec2 wind, float mist, float rainCle
     vec2 backUv = uv + wind * 0.38 + offset * 1.6;
     vec2 frontUv = uv + wind + offset;
     float clearMul = 1.0 - rainClear * 0.90;
-    float farLod = mix(0.65 * (1.0 - rainClear * 0.6), (3.7 + mist) * clearMul, u_frosted);
-    float nearLod = mix(0.08, (3.26 + mist) * clearMul, u_frosted);
+    float farLod = mix(0.65 * (1.0 - rainClear * 0.6), (2.8 + mist * 0.6) * clearMul, u_frosted);
+    float nearLod = mix(0.0, (2.25 + mist * 0.6) * clearMul, u_frosted);
     float spread = mix(0.105, 0.055, rainClear);
     vec3 farColor = textureLod(u_garden, clamp(backUv, vec2(0.002), vec2(0.998)), farLod).rgb;
     vec4 nearColor = textureLod(u_leaves, clamp(frontUv, vec2(0.002), vec2(0.998)), nearLod);
@@ -158,12 +159,12 @@ vec2 coverUv(vec2 uv, float viewAspect, float artAspect) {
     } else {
         scale.x = viewAspect / max(0.01, artAspect);
     }
-    return (uv - 0.5) * scale * 0.95 + 0.5;
+    return (uv - 0.5) * scale + 0.5;
 }
 
 vec3 sampleSingleImage(vec2 uv, vec2 offset, float mist, float rainClear) {
     float clearMul = 1.0 - rainClear * 0.90;
-    float lod = mix(0.12, (3.25 + mist) * clearMul, u_frosted);
+    float lod = mix(0.0, (2.2 + mist * 0.6) * clearMul, u_frosted);
     float spread = mix(0.09, 0.045, rainClear);
     vec2 baseUv = uv + offset;
     float r = textureLod(u_garden, clamp(baseUv + offset * spread, vec2(0.002), vec2(0.998)), lod).r;
@@ -175,7 +176,8 @@ vec3 sampleSingleImage(vec2 uv, vec2 offset, float mist, float rainClear) {
 void main() {
     vec2 uv = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y) / u_res;
     float aspect = u_res.x / max(1.0, u_res.y);
-    float px = 1.0 / min(u_res.y, u_res.x * 1.15);
+    float refDim = max(u_res.y, 760.0 * max(u_pxScale, 0.5));
+    float px = 1.0 / max(1.0, refDim);
     vec2 extent = u_res * px;
     vec2 p = (uv - 0.5) * extent;
     float phase = u_sceneTime * (TAU / 3600.0);
@@ -263,10 +265,10 @@ void main() {
     // 柔和物理雨滴晶莹高光（无大面积移动眩光反光）
     if (rainDropMask > 0.01) {
         vec3 H = normalize(vec3(-0.32, 0.38, 0.86));
-        vec3 waterN = normalize(vec3(clamp(rainGrad * 8.5, -0.85, 0.85), 1.0));
-        float dropSpec = pow(max(dot(waterN, H), 0.0), 76.0) * 0.62;
+        vec3 waterN = normalize(vec3(clamp(-rainGrad * 8.5, -0.85, 0.85), 1.0));
+        float dropSpec = pow(max(dot(waterN, H), 0.0), 72.0) * 0.60;
         float dropRim = smoothstep(0.008, 0.055, length(rainGrad)) *
-            (0.04 + 0.11 * clamp(-rainGrad.y * 14.0, 0.0, 1.0));
+            (0.04 + 0.11 * clamp(rainGrad.y * 14.0, 0.0, 1.0));
         col += vec3(0.97, 0.99, 1.0) * (dropSpec + dropRim) * rainDropMask;
     }
 
@@ -281,6 +283,7 @@ const TOP_RAIN_FRAGMENT_SRC = `#version 300 es
 precision highp float;
 
 uniform vec2 u_res;
+uniform float u_pxScale;
 uniform float u_rainTime;
 uniform float u_amount;
 uniform float u_size;
@@ -297,7 +300,8 @@ void main() {
     }
 
     vec2 uv = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y) / u_res;
-    float px = 1.0 / min(u_res.y, u_res.x * 1.15);
+    float refDim = max(u_res.y, 760.0 * max(u_pxScale, 0.5));
+    float px = 1.0 / max(1.0, refDim);
     vec2 extent = u_res * px;
     vec2 p = (uv - 0.5) * extent;
     vec2 tilt = vec2(-0.006, 0.009);
@@ -312,7 +316,7 @@ void main() {
     float trailMask = clamp(c.y * u_trail, 0.0, 1.0);
 
     // 极微弱的湿润拖尾水痕（仅在滑落轨迹边缘隐约反光，绝不遮挡文字）
-    float trailAlpha = trailMask * 0.065;
+    float trailAlpha = trailMask * 0.055;
 
     if (dropMask <= 0.005 && trailAlpha <= 0.002) {
         outColor = vec4(0.0);
@@ -325,29 +329,31 @@ void main() {
     vec2 rainGrad = vec2(cx - dropMask, cy - dropMask);
     float gradLen = length(rainGrad);
 
-    // 轻微右下投影，让透明水珠在亮色与暗色角色封面上皆具立体凸起感
-    float shDrop = DropsField(rUv + vec2(-0.0024, 0.0032), rt, 1.9, 1.0, 1.0).x;
-    float castShadow = clamp(shDrop - dropMask, 0.0, 1.0) * 0.34;
+    // 紧贴水珠的轻柔右下投影，让透明水珠在明暗背景上皆具立体凸起感而不发脏
+    float shDrop = DropsField(rUv + vec2(-0.0015, 0.0020), rt, 1.9, 1.0, 1.0).x;
+    float castShadow = clamp(shDrop - dropMask, 0.0, 1.0) * 0.16;
 
+    // 凸起水珠外法线：rUv.x 向右、rUv.y 向上，故外法线为 (-rainGrad, 1)
     vec3 H = normalize(vec3(-0.34, 0.42, 0.84));
-    vec3 waterN = normalize(vec3(clamp(rainGrad * 8.5, -0.88, 0.88), 1.0));
+    vec3 waterN = normalize(vec3(clamp(-rainGrad * 8.5, -0.88, 0.88), 1.0));
 
     // 1. 顶部晶莹镜面高光点 + 柔光罩
-    float specPin = pow(max(dot(waterN, H), 0.0), 78.0) * 0.92;
+    float specPin = pow(max(dot(waterN, H), 0.0), 72.0) * 0.92;
     float specSoft = pow(max(dot(waterN, normalize(vec3(-0.24, 0.34, 0.90))), 0.0), 16.0) * 0.16;
 
-    // 2. 下半缘焦散透光亮弧（真实水珠透镜聚焦效应）
-    float caustic = smoothstep(0.010, 0.068, gradLen) * clamp(-rainGrad.y * 16.0, 0.0, 1.0) * 0.48;
+    // 2. 下半缘焦散透光亮弧（下缘 rainGrad.y > 0，真实水珠透镜聚焦效应）
+    float caustic = smoothstep(0.012, 0.068, gradLen) * clamp(rainGrad.y * 15.0, 0.0, 1.0) * 0.46;
 
-    // 3. 上沿折射暗弯月面描边
-    float darkMeniscus = smoothstep(0.012, 0.070, gradLen) * (0.26 + 0.34 * clamp(rainGrad.y * 13.0, 0.0, 1.0));
+    // 3. 上沿轻柔折射暗弯月面描边（上缘 rainGrad.y < 0，与高光/焦散分离防发灰）
+    float darkMeniscus = smoothstep(0.014, 0.075, gradLen) * (0.10 + 0.24 * clamp(-rainGrad.y * 12.0, 0.0, 1.0));
 
-    float bright = (specPin + specSoft + caustic) * dropMask + trailAlpha * 0.55;
-    float dark = (darkMeniscus * 0.52 * dropMask) + castShadow;
+    float bright = clamp((specPin + specSoft + caustic) * dropMask + trailAlpha * 0.55, 0.0, 1.0);
+    float rawDark = (darkMeniscus * 0.38 * dropMask) + castShadow;
+    float dark = rawDark * (1.0 - bright);
 
     // 预乘 Alpha 输出（黑边提供立体轮廓，白亮提供晶莹折光，水珠中心保持高度清透）
-    float alpha = clamp(dark + bright + dropMask * 0.045 + trailAlpha * 0.45, 0.0, 0.92);
-    vec3 premulRgb = vec3(0.97, 0.99, 1.0) * clamp(bright + dropMask * 0.035 + trailAlpha * 0.35, 0.0, 1.0);
+    float alpha = clamp(dark + bright + dropMask * 0.035 + trailAlpha * 0.40, 0.0, 0.90);
+    vec3 premulRgb = vec3(0.97, 0.99, 1.0) * clamp(bright + dropMask * 0.03 + trailAlpha * 0.35, 0.0, 1.0);
     outColor = vec4(premulRgb, alpha);
 }`;
 
@@ -580,6 +586,7 @@ export function mountGlassStage(container, initialState) {
         locBg = {};
         for (const k of [
             'res',
+            'pxScale',
             'garden',
             'leaves',
             'relief',
@@ -620,7 +627,7 @@ export function mountGlassStage(container, initialState) {
         progTop = createProgram(glTop, VERTEX_SRC, TOP_RAIN_FRAGMENT_SRC);
         glTop.useProgram(progTop);
         locTop = {};
-        for (const k of ['res', 'rainTime', 'amount', 'size', 'trail']) {
+        for (const k of ['res', 'pxScale', 'rainTime', 'amount', 'size', 'trail']) {
             locTop[k] = glTop.getUniformLocation(progTop, `u_${k}`);
         }
     }
@@ -635,25 +642,32 @@ export function mountGlassStage(container, initialState) {
     }
 
     function resizeCanvases() {
-        const vw = Math.max(1, window.innerWidth || 1280);
-        const vh = Math.max(1, window.innerHeight || 720);
-        const maxLong = isMobileViewport() ? 1280 : 1920;
-        const scale = Math.min(1, maxLong / Math.max(vw, vh));
+        const vw = Math.max(1, bgCanvas.clientWidth || window.innerWidth || 1280);
+        const vh = Math.max(1, bgCanvas.clientHeight || window.innerHeight || 720);
+        const mobile = isMobileViewport();
+        const dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
+        const maxLong = mobile ? 1600 : 2560;
+        const scale = Math.min(dpr, maxLong / Math.max(vw, vh));
         const w = Math.max(2, Math.round(vw * scale));
         const h = Math.max(2, Math.round(vh * scale));
+        const pxScale = h / vh;
 
-        if (glBg && locBg) {
+        if (glBg && progBg && locBg) {
             if (bgCanvas.width !== w) bgCanvas.width = w;
             if (bgCanvas.height !== h) bgCanvas.height = h;
+            glBg.useProgram(progBg);
             glBg.viewport(0, 0, w, h);
             glBg.uniform2f(locBg.res, w, h);
+            glBg.uniform1f(locBg.pxScale, pxScale);
         }
 
-        if (glTop && locTop) {
+        if (glTop && progTop && locTop) {
             if (topCanvas.width !== w) topCanvas.width = w;
             if (topCanvas.height !== h) topCanvas.height = h;
+            glTop.useProgram(progTop);
             glTop.viewport(0, 0, w, h);
             glTop.uniform2f(locTop.res, w, h);
+            glTop.uniform1f(locTop.pxScale, pxScale);
         }
     }
 

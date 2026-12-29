@@ -40,6 +40,51 @@ import {
 const OWN_LOCAL_STORAGE_PREFIXES = ['better-tavern-ui:', 'st-modern-ui:'];
 const CONFIRM_MODAL_ID = 'st-settings-confirm-modal';
 const openSkinAdvGroups = new Set();
+const readerLayoutUiStateMap = new WeakMap();
+
+function getSettingsScrollContainer(node) {
+    if (!node || typeof node.closest !== 'function') return null;
+    return node.closest('.st-ws-stage') || node;
+}
+
+function preserveSettingsScroll(host, anchorEl, anchorSelector, fn) {
+    const scrollEl = getSettingsScrollContainer(host);
+    if (!scrollEl || !scrollEl.isConnected) {
+        fn();
+        return;
+    }
+    const prevScrollTop = scrollEl.scrollTop;
+    let anchorOffset = null;
+    if (anchorEl && anchorEl.isConnected && scrollEl.contains(anchorEl) && anchorEl.getClientRects().length > 0) {
+        anchorOffset = anchorEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+    }
+
+    fn();
+
+    let restoredByAnchor = false;
+    if (anchorOffset !== null && anchorSelector) {
+        const nextAnchor = host.querySelector(anchorSelector);
+        if (nextAnchor && nextAnchor.isConnected && nextAnchor.getClientRects().length > 0) {
+            const nextOffset = nextAnchor.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+            const targetTop = scrollEl.scrollTop + (nextOffset - anchorOffset);
+            const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+            scrollEl.scrollTop = Math.max(0, Math.min(targetTop, maxScroll));
+            restoredByAnchor = true;
+        }
+    }
+    if (!restoredByAnchor) {
+        const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+        scrollEl.scrollTop = Math.max(0, Math.min(prevScrollTop, maxScroll));
+    }
+}
+
+function setActiveSegButton(activeBtn, groupSelector) {
+    const seg = activeBtn?.closest('.st-seg');
+    const buttons = seg ? seg.querySelectorAll('button') : activeBtn?.ownerDocument?.querySelectorAll(groupSelector) || [];
+    for (const btn of buttons) {
+        btn.classList.toggle('is-active', btn === activeBtn);
+    }
+}
 
 function flattenSkinControls(controls, out = []) {
     if (!Array.isArray(controls)) return out;
@@ -691,10 +736,17 @@ function buildTabOffsetSectionHtml(p) {
         </div>`;
 }
 
-function initReaderLayoutCard(card, isMobDevice) {
+function initReaderLayoutCard(card, isMobDevice, uiState = null) {
     if (!card) return;
-    let activeDev = isMobDevice ? 'mob' : 'pc'; // pc | mob
-    let simMode = 'expanded'; // expanded | collapsed (mobile preview)
+    let activeDev = uiState?.activeDev === 'pc' || uiState?.activeDev === 'mob' ? uiState.activeDev : isMobDevice ? 'mob' : 'pc'; // pc | mob
+    let simMode = uiState?.simMode === 'collapsed' || uiState?.simMode === 'expanded' ? uiState.simMode : 'expanded'; // expanded | collapsed (mobile preview)
+    const syncUiState = () => {
+        if (uiState) {
+            uiState.activeDev = activeDev;
+            uiState.simMode = simMode;
+        }
+    };
+    syncUiState();
 
     const liveDrawerCount = document.querySelectorAll('#top-settings-holder > .drawer').length;
     const setCount = Math.max(8, liveDrawerCount > 0 ? liveDrawerCount + 1 : 10);
@@ -1094,46 +1146,48 @@ function initReaderLayoutCard(card, isMobDevice) {
         }
     };
 
-    const syncControlsDom = () => {
-        const p = getPrefs();
-        if (selToolbarInput) selToolbarInput.checked = p.readSelectionToolbar !== false;
-        if (pcSingleWrap) pcSingleWrap.innerHTML = buildSingleModeControlsHtml('pc', p);
-        if (mobSingleWrap) mobSingleWrap.innerHTML = buildSingleModeControlsHtml('mob', p);
-        if (foldEnabledInput) foldEnabledInput.checked = p.readSetFoldEnabled !== false;
-        if (orderListEl) orderListEl.innerHTML = buildReadOrderListHtml(p);
+    const syncControlsDom = (anchorEl = null, anchorSelector = '') => {
+        preserveSettingsScroll(card, anchorEl, anchorSelector, () => {
+            const p = getPrefs();
+            if (selToolbarInput) selToolbarInput.checked = p.readSelectionToolbar !== false;
+            if (pcSingleWrap) pcSingleWrap.innerHTML = buildSingleModeControlsHtml('pc', p);
+            if (mobSingleWrap) mobSingleWrap.innerHTML = buildSingleModeControlsHtml('mob', p);
+            if (foldEnabledInput) foldEnabledInput.checked = p.readSetFoldEnabled !== false;
+            if (orderListEl) orderListEl.innerHTML = buildReadOrderListHtml(p);
 
-        if (pcNavBody) {
-            pcNavBody.innerHTML = buildPlaceSegHtml(
-                'pc',
-                'nav',
-                normalizeBarPlacement(p.pcReadNavDir, p.pcReadNavV, p.pcReadNavH, 'right'),
-            );
-        }
-        if (pcSetBody) {
-            pcSetBody.innerHTML = buildPlaceSegHtml(
-                'pc',
-                'set',
-                normalizeBarPlacement(p.pcReadSetDir, p.pcReadSetV, p.pcReadSetH, 'right'),
-            );
-        }
+            if (pcNavBody) {
+                pcNavBody.innerHTML = buildPlaceSegHtml(
+                    'pc',
+                    'nav',
+                    normalizeBarPlacement(p.pcReadNavDir, p.pcReadNavV, p.pcReadNavH, 'right'),
+                );
+            }
+            if (pcSetBody) {
+                pcSetBody.innerHTML = buildPlaceSegHtml(
+                    'pc',
+                    'set',
+                    normalizeBarPlacement(p.pcReadSetDir, p.pcReadSetV, p.pcReadSetH, 'right'),
+                );
+            }
 
-        if (dblTapInput) dblTapInput.checked = Boolean(p.mobReadDoubleTap);
-        if (earBody) earBody.innerHTML = buildTabOffsetSectionHtml(p);
-        if (mobNavBody) {
-            mobNavBody.innerHTML = buildPlaceSegHtml(
-                'mob',
-                'nav',
-                normalizeBarPlacement(p.mobReadNavDir, p.mobReadNavV, p.mobReadNavH, 'right'),
-            );
-        }
-        if (mobSetBody) {
-            mobSetBody.innerHTML = buildPlaceSegHtml(
-                'mob',
-                'set',
-                normalizeBarPlacement(p.mobReadSetDir, p.mobReadSetV, p.mobReadSetH, 'right'),
-            );
-        }
-        updateSimulatorsOnly();
+            if (dblTapInput) dblTapInput.checked = Boolean(p.mobReadDoubleTap);
+            if (earBody) earBody.innerHTML = buildTabOffsetSectionHtml(p);
+            if (mobNavBody) {
+                mobNavBody.innerHTML = buildPlaceSegHtml(
+                    'mob',
+                    'nav',
+                    normalizeBarPlacement(p.mobReadNavDir, p.mobReadNavV, p.mobReadNavH, 'right'),
+                );
+            }
+            if (mobSetBody) {
+                mobSetBody.innerHTML = buildPlaceSegHtml(
+                    'mob',
+                    'set',
+                    normalizeBarPlacement(p.mobReadSetDir, p.mobReadSetV, p.mobReadSetH, 'right'),
+                );
+            }
+            updateSimulatorsOnly();
+        });
     };
 
     syncControlsDom();
@@ -1149,7 +1203,7 @@ function initReaderLayoutCard(card, isMobDevice) {
 
     foldEnabledInput?.addEventListener('change', () => {
         setPref('readSetFoldEnabled', foldEnabledInput.checked);
-        syncControlsDom();
+        syncControlsDom(foldEnabledInput, '.st-set-rl-fold-enabled');
     });
 
     card.addEventListener('change', event => {
@@ -1239,7 +1293,7 @@ function initReaderLayoutCard(card, isMobDevice) {
             const dev = modeBtn.dataset.rlModeDev === 'pc' ? 'pc' : 'mob';
             const mode = modeBtn.dataset.rlMode === 'single' ? 'single' : 'dual';
             setPref(dev === 'pc' ? 'pcReadLayoutMode' : 'mobReadLayoutMode', mode);
-            syncControlsDom();
+            syncControlsDom(modeBtn, `[data-rl-mode-dev="${dev}"][data-rl-mode="${mode}"]`);
             return;
         }
 
@@ -1248,22 +1302,24 @@ function initReaderLayoutCard(card, isMobDevice) {
             const dev = singlePosBtn.dataset.rlSingleDev === 'pc' ? 'pc' : 'mob';
             const pos = singlePosBtn.dataset.rlSinglePos;
             setPref(dev === 'pc' ? 'pcReadSinglePos' : 'mobReadSinglePos', pos);
-            syncControlsDom();
+            syncControlsDom(singlePosBtn, `[data-rl-single-dev="${dev}"][data-rl-single-pos="${pos}"]`);
             return;
         }
 
         const blankTapBtn = target.closest('[data-rl-blank-tap]');
         if (blankTapBtn) {
-            setPref('readBlankTapMode', blankTapBtn.dataset.rlBlankTap);
-            syncControlsDom();
+            const tapVal = blankTapBtn.dataset.rlBlankTap;
+            setPref('readBlankTapMode', tapVal);
+            syncControlsDom(blankTapBtn, `.st-rl-pane-${activeDev} [data-rl-blank-tap="${tapVal}"]`);
             return;
         }
 
         const idleBtn = target.closest('[data-rl-idle-sec]');
         if (idleBtn) {
             const dev = idleBtn.dataset.rlIdleDev === 'pc' ? 'pc' : 'mob';
-            setPref(dev === 'pc' ? 'pcReadIdleHideSec' : 'mobReadIdleHideSec', Number(idleBtn.dataset.rlIdleSec));
-            syncControlsDom();
+            const sec = Number(idleBtn.dataset.rlIdleSec);
+            setPref(dev === 'pc' ? 'pcReadIdleHideSec' : 'mobReadIdleHideSec', sec);
+            syncControlsDom(idleBtn, `[data-rl-idle-dev="${dev}"][data-rl-idle-sec="${sec}"]`);
             return;
         }
 
@@ -1271,7 +1327,7 @@ function initReaderLayoutCard(card, isMobDevice) {
             setPref('readSetOrder', [...DEFAULT_READ_SET_ORDER]);
             setPref('readSetFolded', [...DEFAULT_READ_SET_FOLDED]);
             setPref('readSetFoldEnabled', DEFAULTS.readSetFoldEnabled);
-            syncControlsDom();
+            syncControlsDom(target.closest('.st-rl-order-reset'), '.st-rl-order-reset');
             return;
         }
 
@@ -1286,7 +1342,7 @@ function initReaderLayoutCard(card, isMobDevice) {
                 const [moved] = list.splice(idx, 1);
                 list.splice(targetIdx, 0, moved);
                 setPref('readSetOrder', list);
-                syncControlsDom();
+                syncControlsDom(moveBtn, `.st-rl-order-item[data-order-id="${id}"]`);
             }
             return;
         }
@@ -1298,32 +1354,36 @@ function initReaderLayoutCard(card, isMobDevice) {
             if (folded.has(id)) folded.delete(id);
             else folded.add(id);
             setPref('readSetFolded', [...folded]);
-            syncControlsDom();
+            syncControlsDom(foldBtn, `[data-order-fold="${id}"]`);
             return;
         }
 
         const devTab = target.closest('[data-rl-tab]');
         if (devTab) {
             activeDev = devTab.dataset.rlTab === 'mob' ? 'mob' : 'pc';
-            updateSimulatorsOnly();
+            syncUiState();
+            preserveSettingsScroll(card, devTab, `[data-rl-tab="${activeDev}"]`, () => updateSimulatorsOnly());
             return;
         }
 
         const simBtn = target.closest('[data-sim-mode]');
         if (simBtn) {
             simMode = simBtn.dataset.simMode === 'collapsed' ? 'collapsed' : 'expanded';
-            updateSimulatorsOnly();
+            syncUiState();
+            preserveSettingsScroll(card, simBtn, `[data-sim-mode="${simMode}"]`, () => updateSimulatorsOnly());
             return;
         }
 
         if (target.closest('.st-phone-ear')) {
             simMode = 'expanded';
+            syncUiState();
             updateSimulatorsOnly();
             return;
         }
 
         if (target.closest('.st-phone-nav-chip.is-collapse')) {
             simMode = 'collapsed';
+            syncUiState();
             updateSimulatorsOnly();
             return;
         }
@@ -1333,15 +1393,17 @@ function initReaderLayoutCard(card, isMobDevice) {
             for (const key of keys) {
                 setPref(key, DEFAULTS[key]);
             }
-            syncControlsDom();
+            syncControlsDom(target.closest('.st-phone-reset-btn'), '.st-phone-reset-btn');
             return;
         }
 
         const sideBtn = target.closest('[data-mob-tab-side]');
         if (sideBtn) {
-            setPref('mobReadTabSide', sideBtn.dataset.mobTabSide);
+            const sideVal = sideBtn.dataset.mobTabSide;
+            setPref('mobReadTabSide', sideVal);
             simMode = 'collapsed';
-            syncControlsDom();
+            syncUiState();
+            syncControlsDom(sideBtn, `[data-mob-tab-side="${sideVal}"]`);
             return;
         }
 
@@ -1350,7 +1412,8 @@ function initReaderLayoutCard(card, isMobDevice) {
             const val = Number(presetBtn.dataset.mobTabPreset);
             setPref('mobReadTabOffset', val);
             simMode = 'collapsed';
-            syncControlsDom();
+            syncUiState();
+            syncControlsDom(presetBtn, `[data-mob-tab-preset="${val}"]`);
             return;
         }
 
@@ -1378,8 +1441,12 @@ function initReaderLayoutCard(card, isMobDevice) {
             } else if (barBtn.dataset.rlH) {
                 setPref(kH, barBtn.dataset.rlH);
             }
-            if (dev === 'mob') simMode = 'expanded';
-            syncControlsDom();
+            if (dev === 'mob') {
+                simMode = 'expanded';
+                syncUiState();
+            }
+            const secSel = `.st-phone-sec[data-sec="${dev === 'pc' ? (isNav ? 'pc-nav' : 'pc-set') : isNav ? 'mob-nav' : 'mob-set'}"]`;
+            syncControlsDom(barBtn.closest('.st-phone-sec') || barBtn, secSel);
         }
     });
 
@@ -1438,15 +1505,14 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
     const isDual = Boolean(activeSkin?.capabilities?.reader);
     const scope = p.skinScope === 'shell' ? 'shell' : 'all';
     const fxLevel = p.fxLevel === 'static' || p.fxLevel === 'off' ? p.fxLevel : 'dynamic';
-    const wsLayoutMode = p.wsLayoutMode === 'paged' ? 'paged' : 'scroll';
-    const mobHubLayout = p.mobHubLayout === 'list' ? 'list' : 'grid';
     const shelfMobToolbarMode =
         p.shelfMobToolbarMode === 'button' || p.shelfMobToolbarMode === 'fixed' ? p.shelfMobToolbarMode : 'scroll';
     const skinDesc = activeSkin?.description || '跟随酒馆当前主题与自定义样式';
     const skinTitle = activeSkin?.label || '当前主题';
     const skinOptsTitle = activeSkin?.optionsTitle || `${skinTitle}选项`;
 
-    host.innerHTML = `
+    const tempRoot = document.createElement('div');
+    tempRoot.innerHTML = `
         <div class="st-set-page">
             <section class="st-set-card">
                 <header class="st-set-card-head">
@@ -1734,12 +1800,40 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
             <section class="st-set-card st-set-upd-card"></section>
         </div>`;
 
-    const layoutCard = host.querySelector('.st-set-reader-layout-card');
-    initReaderLayoutCard(layoutCard, isMob);
+    let rlUiState = readerLayoutUiStateMap.get(host);
+    if (!rlUiState) {
+        rlUiState = { activeDev: isMob ? 'mob' : 'pc', simMode: 'expanded' };
+        readerLayoutUiStateMap.set(host, rlUiState);
+    }
 
-    const updCard = host.querySelector('.st-set-upd-card');
-    const renderUpdateCard = snap => {
-        if (!updCard || !updCard.isConnected) return;
+    const layoutCard = tempRoot.querySelector('.st-set-reader-layout-card');
+    initReaderLayoutCard(layoutCard, isMob, rlUiState);
+
+    const updCard = tempRoot.querySelector('.st-set-upd-card');
+    const bindUpdateCardPrefs = cardEl => {
+        if (!cardEl) return;
+        for (const btn of cardEl.querySelectorAll('[data-ws-layout]')) {
+            btn.addEventListener('click', () => {
+                setPref('wsLayoutMode', btn.dataset.wsLayout);
+                setActiveSegButton(btn, '[data-ws-layout]');
+            });
+        }
+        for (const btn of cardEl.querySelectorAll('[data-mob-hub]')) {
+            btn.addEventListener('click', () => {
+                setPref('mobHubLayout', btn.dataset.mobHub);
+                setActiveSegButton(btn, '[data-mob-hub]');
+            });
+        }
+        cardEl.querySelector('.st-set-ws-favorites')?.addEventListener('change', e => setPref('showWorkspaceFavorites', e.target.checked));
+        cardEl.querySelector('.st-set-mob-fav-auto-sub')?.addEventListener('change', e => setPref('mobWsFavAutoOpenSub', e.target.checked));
+        cardEl.querySelector('.st-set-mob-ws-auto-sub')?.addEventListener('change', e => setPref('mobWsSettingsAutoOpenSub', e.target.checked));
+    };
+    const renderUpdateCard = (snap, { initial = false } = {}) => {
+        if (!updCard || (!initial && !updCard.isConnected)) return;
+        const doRender = () => {
+        const curPrefs = getPrefs();
+        const curWsLayoutMode = curPrefs.wsLayoutMode === 'paged' ? 'paged' : 'scroll';
+        const curMobHubLayout = curPrefs.mobHubLayout === 'list' ? 'list' : 'grid';
         const upd = snap || getUpdateState();
         const curVerLabel = `v${String(upd.localVersion || '0.5.1').replace(/^v/i, '')}`;
         const updStatusText =
@@ -1774,8 +1868,8 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <span class="st-set-row-s">选择整页滚动浏览，或每次仅显示一个分组</span>
                     </div>
                     <div class="st-seg">
-                        <button type="button" data-ws-layout="scroll"${wsLayoutMode === 'scroll' ? ' class="is-active"' : ''}>平铺滚动</button>
-                        <button type="button" data-ws-layout="paged"${wsLayoutMode === 'paged' ? ' class="is-active"' : ''}>分页浏览</button>
+                        <button type="button" data-ws-layout="scroll"${curWsLayoutMode === 'scroll' ? ' class="is-active"' : ''}>平铺滚动</button>
+                        <button type="button" data-ws-layout="paged"${curWsLayoutMode === 'paged' ? ' class="is-active"' : ''}>分页浏览</button>
                     </div>
                 </div>
 
@@ -1784,7 +1878,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <span class="st-set-row-t">显示设置收藏栏</span>
                         <span class="st-set-row-s">在导航栏与设置页顶部显示「收藏」入口，集中访问常用设置与快捷工具</span>
                     </div>
-                    <input type="checkbox" class="st-set-ws-favorites"${p.showWorkspaceFavorites !== false ? ' checked' : ''}>
+                    <input type="checkbox" class="st-set-ws-favorites"${curPrefs.showWorkspaceFavorites !== false ? ' checked' : ''}>
                 </label>
 
                 <label class="st-set-row st-set-check-row">
@@ -1792,7 +1886,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <span class="st-set-row-t">手机端打开收藏页默认展开目录</span>
                         <span class="st-set-row-s">在手机端进入设置收藏页时自动展开左侧目录栏</span>
                     </div>
-                    <input type="checkbox" class="st-set-mob-fav-auto-sub"${p.mobWsFavAutoOpenSub !== false ? ' checked' : ''}>
+                    <input type="checkbox" class="st-set-mob-fav-auto-sub"${curPrefs.mobWsFavAutoOpenSub !== false ? ' checked' : ''}>
                 </label>
 
                 <label class="st-set-row st-set-check-row">
@@ -1800,7 +1894,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <span class="st-set-row-t">手机端打开设置页默认展开目录</span>
                         <span class="st-set-row-s">在手机端进入其他设置页时自动展开左侧大纲目录栏</span>
                     </div>
-                    <input type="checkbox" class="st-set-mob-ws-auto-sub"${p.mobWsSettingsAutoOpenSub ? ' checked' : ''}>
+                    <input type="checkbox" class="st-set-mob-ws-auto-sub"${curPrefs.mobWsSettingsAutoOpenSub ? ' checked' : ''}>
                 </label>
 
                 <div class="st-set-row">
@@ -1809,8 +1903,8 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <span class="st-set-row-s">选择底栏「酒馆」按钮展开后的排布方式</span>
                     </div>
                     <div class="st-seg">
-                        <button type="button" data-mob-hub="grid"${mobHubLayout === 'grid' ? ' class="is-active"' : ''}>网格图标</button>
-                        <button type="button" data-mob-hub="list"${mobHubLayout === 'list' ? ' class="is-active"' : ''}>纵向列表</button>
+                        <button type="button" data-mob-hub="grid"${curMobHubLayout === 'grid' ? ' class="is-active"' : ''}>网格图标</button>
+                        <button type="button" data-mob-hub="list"${curMobHubLayout === 'list' ? ' class="is-active"' : ''}>纵向列表</button>
                     </div>
                 </div>
             </div>
@@ -1866,6 +1960,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                     <button type="button" class="st-btn st-btn-ghost st-set-reset">恢复默认</button>
                 </div>
             </div>`;
+        bindUpdateCardPrefs(updCard);
         updCard.querySelector('.st-set-rerun-guide')?.addEventListener('click', () => {
             void openOnboardingLazy({ step: 0, onDone: () => rerender() });
         });
@@ -1922,13 +2017,22 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 },
             });
         });
+        };
+        if (initial) {
+            doRender();
+        } else {
+            preserveSettingsScroll(host, null, '', doRender);
+        }
     };
 
-    renderUpdateCard(getUpdateState());
+    renderUpdateCard(getUpdateState(), { initial: true });
+    host.replaceChildren(...tempRoot.childNodes);
 
-    const rerender = () => {
-        renderSettingsPage(host, { onSkinChange, onRerender, onClearLocalCache, onOpenModule });
-        onRerender?.();
+    const rerender = (anchorEl = null, anchorSelector = '') => {
+        preserveSettingsScroll(host, anchorEl, anchorSelector, () => {
+            renderSettingsPage(host, { onSkinChange, onRerender, onClearLocalCache, onOpenModule });
+            onRerender?.({ preserveScroll: true });
+        });
     };
     if (typeof host._btuUnsubUpdater === 'function') {
         host._btuUnsubUpdater();
@@ -1942,14 +2046,14 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
         }
         renderUpdateCard(snap);
     });
-    const commitSkin = ({ prevNativeTheme = '' } = {}) => {
+    const commitSkin = ({ prevNativeTheme = '', anchorEl = null, anchorSelector = '' } = {}) => {
         applySkin({
             syncNative: true,
             prevNativeTheme,
             onThemeReady: () => onSkinChange?.(),
         });
         onSkinChange?.();
-        rerender();
+        rerender(anchorEl, anchorSelector);
     };
 
     for (const btn of host.querySelectorAll('[data-fx-level]')) {
@@ -1957,29 +2061,32 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
             setPref('fxLevel', btn.dataset.fxLevel);
             refreshSkinTokens(activeSkin.id);
             onSkinChange?.();
-            rerender();
+            setActiveSegButton(btn, '[data-fx-level]');
         });
     }
 
     for (const btn of host.querySelectorAll('[data-skin-variant-opt]')) {
         btn.addEventListener('click', () => {
-            patchSkinOptions(activeSkin.id, { variant: btn.dataset.skinVariantOpt });
+            const val = btn.dataset.skinVariantOpt;
+            const sel = `[data-skin-variant-opt="${val}"]`;
+            patchSkinOptions(activeSkin.id, { variant: val });
             if (activeSkin.capabilities?.reader && p.skinScope !== 'shell') {
-                commitSkin();
+                commitSkin({ anchorEl: btn, anchorSelector: sel });
             } else {
                 refreshSkinTokens(activeSkin.id);
                 onSkinChange?.();
-                rerender();
+                rerender(btn, sel);
             }
         });
     }
 
     for (const btn of host.querySelectorAll('[data-skin-fx-opt]')) {
         btn.addEventListener('click', () => {
-            patchSkinOptions(activeSkin.id, { fx: btn.dataset.skinFxOpt });
+            const val = btn.dataset.skinFxOpt;
+            patchSkinOptions(activeSkin.id, { fx: val });
             refreshSkinTokens(activeSkin.id);
             onSkinChange?.();
-            rerender();
+            rerender(btn, `[data-skin-fx-opt="${val}"]`);
         });
     }
 
@@ -1994,19 +2101,21 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
 
     for (const btn of host.querySelectorAll('[data-skin]')) {
         btn.addEventListener('click', () => {
-            const targetSkin = getSkinById(btn.dataset.skin, { includeLocked: true });
+            const skinId = btn.dataset.skin;
+            const targetSkin = getSkinById(skinId, { includeLocked: true });
             if (targetSkin?.locked) {
                 globalThis.toastr?.info?.(targetSkin.lockedReason || '该主题尚未完成，敬请期待');
                 return;
             }
-            setPref('skin', btn.dataset.skin);
-            commitSkin();
+            setPref('skin', skinId);
+            commitSkin({ anchorEl: btn, anchorSelector: `[data-skin="${skinId}"]` });
         });
     }
     for (const btn of host.querySelectorAll('[data-skin-scope]')) {
         btn.addEventListener('click', () => {
-            setPref('skinScope', btn.dataset.skinScope);
-            commitSkin();
+            const nextScope = btn.dataset.skinScope;
+            setPref('skinScope', nextScope);
+            commitSkin({ anchorEl: btn, anchorSelector: `[data-skin-scope="${nextScope}"]` });
         });
     }
 
@@ -2047,7 +2156,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 patchSkinOptions(activeSkin.id, patch);
                 refreshSkinTokens(activeSkin.id);
                 onSkinChange?.();
-                rerender();
+                rerender(btn, `[data-skin-swatch-key="${key}"][data-skin-swatch-id="${itemId}"]`);
             });
         }
 
@@ -2055,12 +2164,13 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
             btn.addEventListener('click', () => {
                 const key = btn.dataset.skinSegKey;
                 const val = btn.dataset.skinSegVal;
+                const sel = `[data-skin-seg-key="${key}"][data-skin-seg-val="${val}"]`;
                 const ctrl = ctrlByKey.get(key);
                 const opt = ctrl?.options?.find(o => o.value === val);
                 const extra = typeof ctrl?.onChangePatch === 'function' ? ctrl.onChangePatch(val, activeSkinOpts) : null;
                 patchSkinOptions(activeSkin.id, { [key]: val, ...(extra || null) });
                 if (ctrl?.syncNative && activeSkin.capabilities?.reader) {
-                    commitSkin();
+                    commitSkin({ anchorEl: btn, anchorSelector: sel });
                 } else {
                     refreshSkinTokens(activeSkin.id);
                     onSkinChange?.();
@@ -2068,7 +2178,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         onOpenModule(opt.openModule);
                         return;
                     }
-                    rerender();
+                    rerender(btn, sel);
                 }
             });
         }
@@ -2101,7 +2211,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 patchSkinOptions(activeSkin.id, buildPatch(val));
                 refreshSkinTokens(activeSkin.id);
                 onSkinChange?.();
-                rerender();
+                rerender(input, `.st-skin-color-input[data-skin-color-key="${key}"]`);
             });
         }
 
@@ -2132,51 +2242,40 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
             });
         }
 
-        host.querySelector('.st-skin-opts-reset')?.addEventListener('click', () => {
+        host.querySelector('.st-skin-opts-reset')?.addEventListener('click', ev => {
+            const resetBtn = ev.currentTarget;
             resetSkinOptions(activeSkin.id);
             if (activeSkin.capabilities?.reader) {
-                commitSkin();
+                commitSkin({ anchorEl: resetBtn?.closest('.st-skin-opts-box') || resetBtn, anchorSelector: '.st-skin-opts-box' });
             } else {
                 refreshSkinTokens(activeSkin.id);
                 onSkinChange?.();
-                rerender();
+                rerender(resetBtn?.closest('.st-skin-opts-box') || resetBtn, '.st-skin-opts-box');
             }
         });
     }
     for (const btn of host.querySelectorAll('[data-view]')) {
         btn.addEventListener('click', () => {
             setPref('view', btn.dataset.view);
-            rerender();
+            setActiveSegButton(btn, '[data-view]');
         });
     }
     for (const btn of host.querySelectorAll('[data-click]')) {
         btn.addEventListener('click', () => {
             setPref('clickAction', btn.dataset.click);
-            rerender();
+            setActiveSegButton(btn, '[data-click]');
         });
     }
     for (const btn of host.querySelectorAll('[data-mob-toolbar]')) {
         btn.addEventListener('click', () => {
             setPref('shelfMobToolbarMode', btn.dataset.mobToolbar);
-            rerender();
+            setActiveSegButton(btn, '[data-mob-toolbar]');
         });
     }
     for (const btn of host.querySelectorAll('[data-wiview]')) {
         btn.addEventListener('click', () => {
             setPref('wiBookView', btn.dataset.wiview);
-            rerender();
-        });
-    }
-    for (const btn of host.querySelectorAll('[data-ws-layout]')) {
-        btn.addEventListener('click', () => {
-            setPref('wsLayoutMode', btn.dataset.wsLayout);
-            rerender();
-        });
-    }
-    for (const btn of host.querySelectorAll('[data-mob-hub]')) {
-        btn.addEventListener('click', () => {
-            setPref('mobHubLayout', btn.dataset.mobHub);
-            rerender();
+            setActiveSegButton(btn, '[data-wiview]');
         });
     }
 
@@ -2196,9 +2295,6 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
         setPref('cardWidthMobile', v);
     });
 
-    host.querySelector('.st-set-ws-favorites')?.addEventListener('change', e => setPref('showWorkspaceFavorites', e.target.checked));
-    host.querySelector('.st-set-mob-fav-auto-sub')?.addEventListener('change', e => setPref('mobWsFavAutoOpenSub', e.target.checked));
-    host.querySelector('.st-set-mob-ws-auto-sub')?.addEventListener('change', e => setPref('mobWsSettingsAutoOpenSub', e.target.checked));
     host.querySelector('.st-set-sync-theme-chrome')?.addEventListener('change', e => setPref('syncThemeChrome', e.target.checked));
     host.querySelector('.st-set-badge')?.addEventListener('change', e => setPref('showBadge', e.target.checked));
     host.querySelector('.st-set-time')?.addEventListener('change', e => setPref('showTime', e.target.checked));
@@ -2209,7 +2305,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
     host.querySelector('.st-set-exp-batch-importer')?.addEventListener('change', e => setPref('experimentalBatchImporter', e.target.checked));
     host.querySelector('.st-set-exp-fast-blur')?.addEventListener('change', e => {
         setPref('experimentalFastBlur', e.target.checked);
-        rerender();
+        rerender(e.currentTarget, '.st-set-exp-fast-blur');
     });
 
     const fbIn = host.querySelector('.st-set-fast-blur-strength');

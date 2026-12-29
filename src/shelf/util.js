@@ -60,17 +60,63 @@ export function isTauriTavern() {
     );
 }
 
+const avatarVersions = new Map();
+
+export function bumpAvatarVersion(avatar) {
+    const key = String(avatar ?? '').trim();
+    if (!key) return 0;
+    const ver = Date.now();
+    avatarVersions.set(key, ver);
+    return ver;
+}
+
+export function getAvatarVersion(avatar) {
+    const key = String(avatar ?? '').trim();
+    return key ? avatarVersions.get(key) || 0 : 0;
+}
+
+export function buildMultipartHeaders(ctx = getCtx()) {
+    if (typeof ctx?.getRequestHeaders === 'function') {
+        const raw = ctx.getRequestHeaders({ omitContentType: true });
+        if (raw && typeof raw === 'object') {
+            const out = { ...raw };
+            delete out['Content-Type'];
+            delete out['content-type'];
+            return out;
+        }
+    }
+    return {};
+}
+
 export function coverUrl(character) {
     if (!character?.avatar) return '';
+    let url = '';
     try {
         const ctx = getCtx();
         if (typeof ctx?.getThumbnailUrl === 'function') {
-            return ctx.getThumbnailUrl('avatar', character.avatar);
+            url = ctx.getThumbnailUrl('avatar', character.avatar);
         }
     } catch {
         /* 落到兜底 URL */
     }
-    return `/thumbnail?type=avatar&file=${encodeURIComponent(character.avatar)}`;
+    if (!url) {
+        url = `/thumbnail?type=avatar&file=${encodeURIComponent(character.avatar)}`;
+    }
+    const ver = getAvatarVersion(character.avatar);
+    if (ver) {
+        url += `${url.includes('?') ? '&' : '?'}v=${ver}`;
+    }
+    return url;
+}
+
+export function fullAvatarUrl(character) {
+    if (!character?.avatar) return '';
+    let url = `/characters/${encodeURIComponent(character.avatar)}`;
+    const ver = getAvatarVersion(character.avatar);
+    if (ver) {
+        url += `?t=${ver}`;
+    }
+    return url;
 }
 
 export const zhCollator = new Intl.Collator('zh');

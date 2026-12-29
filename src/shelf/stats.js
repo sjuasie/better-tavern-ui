@@ -379,6 +379,32 @@ export function renameChatInStats(avatar, oldFileName, newFileName) {
     notify();
 }
 
+/**
+ * 在重命名角色卡后，同步迁移该角色的本地统计缓存与上次阅读记录。
+ */
+export function renameCharInStats(oldAvatar, newAvatar, newName = '') {
+    if (!oldAvatar || !newAvatar) return;
+    const db = loadStore();
+    if (oldAvatar !== newAvatar && Object.prototype.hasOwnProperty.call(db, oldAvatar)) {
+        db[newAvatar] = {
+            ...db[oldAvatar],
+            updatedAt: Date.now(),
+        };
+        delete db[oldAvatar];
+        saveStore();
+    }
+
+    const last = getLastSession();
+    if (last?.avatar === oldAvatar) {
+        saveLastSession({
+            avatar: newAvatar,
+            name: newName || last.name,
+            chat: last.chat || '',
+        });
+    }
+    notify();
+}
+
 /* ------------------------------------------------------------------ */
 /* 读取统计与格式化                                                     */
 /* ------------------------------------------------------------------ */

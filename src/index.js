@@ -24,6 +24,7 @@ import {
 } from './shelf/shelf.js';
 import { applyThemePalette, scheduleThemePalette, resetThemePaletteCache } from './themes/palette.js';
 import { isTauriTavern } from './shelf/util.js';
+import { isCharacterReplaceInProgress } from './shelf/char-update.js';
 import { getPrefs, setPref, onPrefsChange, hydratePrefsFromSyncStore } from './shelf/prefs.js';
 import { notifySyncStoreChanged } from './shelf/sync-store.js';
 import { startPlayTracker, stopPlayTracker, scheduleSnapshotActiveChat } from './shelf/stats.js';
@@ -94,7 +95,7 @@ import {
 } from './ui/updater.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 const BUILD_ID = typeof __BTU_BUILD_TAG__ !== 'undefined' ? __BTU_BUILD_TAG__ : `${VERSION}+${Date.now().toString(36)}`;
 const IS_DEV_BUILD = typeof __BTU_DEV__ !== 'undefined' ? __BTU_DEV__ : false;
 const MODULE_URL = import.meta.url;
@@ -197,7 +198,7 @@ function uninstallBackNavigation() {
 
 /** 兜底防滞留原生第 0 页：若聊天被外部关闭导致 .welcomePanel 露出，立即无缝切回本插件书架 */
 function redirectStrandedWelcomePage() {
-    if (!state.booted || isShelfOpen() || isEnteringRead()) return;
+    if (!state.booted || isShelfOpen() || isEnteringRead() || isCharacterReplaceInProgress()) return;
     const chatEl = document.getElementById('chat');
     if (!chatEl || !chatEl.querySelector(':scope > .welcomePanel')) return;
     const ctx = getCtx();

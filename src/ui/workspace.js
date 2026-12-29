@@ -863,6 +863,7 @@ function releaseHostedPanel() {
     if (state.els) {
         state.els.stage.innerHTML = '';
         state.els.stage.classList.remove('is-worldinfo', 'is-custom', 'is-tt-assistant');
+        if (state.els.mobTabs) delete state.els.mobTabs.dataset.btuTabSig;
     }
     state.subItems = [];
     state.activeSubId = null;
@@ -1264,6 +1265,19 @@ function buildAnchorsByMode(moduleId, panel, mode, scopeVisible = true) {
 /* 锚点定位 + ScrollSpy 高亮联动                                        */
 /* ------------------------------------------------------------------ */
 
+function scrollListItemIntoViewLocal(list, itemEl) {
+    if (!isHtmlElement(list) || !isHtmlElement(itemEl)) return;
+    if (isMobileWorkspaceViewport() && !state.root?.classList.contains('is-sub-drawer-open')) return;
+    const listRect = list.getBoundingClientRect();
+    const itemRect = itemEl.getBoundingClientRect();
+    if (listRect.height <= 0 || itemRect.height <= 0) return;
+    if (itemRect.top < listRect.top) {
+        list.scrollTop = Math.max(0, list.scrollTop - (listRect.top - itemRect.top) - 6);
+    } else if (itemRect.bottom > listRect.bottom) {
+        list.scrollTop += itemRect.bottom - listRect.bottom + 6;
+    }
+}
+
 function syncActiveSubHighlight(subId, { scrollSidebar = false, scrollMobTabs = false } = {}) {
     if (!subId) return;
     const changed = state.activeSubId !== subId;
@@ -1279,7 +1293,7 @@ function syncActiveSubHighlight(subId, { scrollSidebar = false, scrollMobTabs = 
             if (on) activeRow = row;
         }
         if (scrollSidebar && changed && activeRow) {
-            activeRow.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
+            scrollListItemIntoViewLocal(list, activeRow);
         }
     }
 
@@ -1519,7 +1533,10 @@ function reapplyCurrentModuleOutline({ preserveScroll = true } = {}) {
         renderSubSidebar();
         applyPagedView(state.activeSubId);
         syncExpandAllButton();
-        if (preserveScroll && stage && !wasPaged) stage.scrollTop = prevScrollTop;
+        if (preserveScroll && stage) {
+            const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+            stage.scrollTop = Math.max(0, Math.min(prevScrollTop, maxScroll));
+        }
         return;
     }
 
@@ -1541,7 +1558,10 @@ function reapplyCurrentModuleOutline({ preserveScroll = true } = {}) {
         renderSubSidebar();
         applyPagedView(state.activeSubId);
         syncExpandAllButton();
-        if (preserveScroll && stage && !wasPaged) stage.scrollTop = prevScrollTop;
+        if (preserveScroll && stage) {
+            const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+            stage.scrollTop = Math.max(0, Math.min(prevScrollTop, maxScroll));
+        }
     }
 }
 
@@ -1551,18 +1571,20 @@ function refreshHostedAnchors() {
 
     if (state.activeModule === FAVORITES_MODULE_ID) {
         if (state.activeFavKey) {
-            activateFavoriteItem(state.activeFavKey, { preserveHosted: true });
+            activateFavoriteItem(state.activeFavKey, { preserveHosted: true, preserveScroll: true });
         }
         return;
     }
 
+    const stage = state.els?.stage;
+    const prevScrollTop = stage ? stage.scrollTop : 0;
     const panel = hosted.node;
     const mode = hosted.mode;
     const prevActiveId = state.activeSubId;
     const prevActiveEl = state.subItems.find(x => x.id === prevActiveId)?.el ?? null;
 
     // 重扫前先临时解除分页隐藏类，确保 getClientRects() 精准识别全部原生可见块
-    const wasPaged = Boolean(state.els?.stage?.classList.contains('is-paged-mode'));
+    const wasPaged = Boolean(stage?.classList.contains('is-paged-mode'));
     if (wasPaged) clearPagedView();
 
     if (mode === 'extensions') {
@@ -1581,12 +1603,19 @@ function refreshHostedAnchors() {
         state.activeSubId = state.subItems.find(x => !x.hidden && !x.groupHidden)?.id ?? state.subItems[0]?.id ?? null;
     }
 
-    syncCurrentStageLayout();
+    if (changed || wasPaged) {
+        syncCurrentStageLayout();
+    }
     if (changed) {
         renderSubSidebar();
     }
     if (wasPaged || changed) {
         applyPagedView(state.activeSubId);
+    }
+    if (stage && (wasPaged || changed)) {
+        state.scrollSpyLockUntil = Math.max(state.scrollSpyLockUntil, Date.now() + 200);
+        const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+        stage.scrollTop = Math.max(0, Math.min(prevScrollTop, maxScroll));
     }
     syncExpandAllButton();
     if (changed) {
@@ -1807,6 +1836,7 @@ function renderFavoritesSidebar() {
     syncOrganizeControls();
 
     if (els.mobTabsWrap && els.mobTabs) {
+        delete els.mobTabs.dataset.btuTabSig;
         els.mobTabsWrap.hidden = !hasFavs;
         if (hasFavs) {
             els.mobTabs.innerHTML = favs
@@ -1896,20 +1926,30 @@ function renderSubSidebar() {
         const mobItems = visibleItems.length > 0 ? visibleItems : state.subItems;
         els.mobTabsWrap.hidden = !hasSub;
         if (hasSub) {
-            els.mobTabs.innerHTML = mobItems
-                .map(
-                    item => `
+            const nextSig = mobItems.map(item => `${item.id}\u0001${item.kind}\u0001${item.label}`).join('\u0002');
+            if (els.mobTabs.dataset.btuTabSig === nextSig) {
+                for (const tab of els.mobTabs.querySelectorAll('.st-ws-mob-tab')) {
+                    tab.classList.toggle('is-active', tab.dataset.subId === state.activeSubId);
+                }
+            } else {
+                const prevMobScrollLeft = els.mobTabs.scrollLeft;
+                els.mobTabs.dataset.btuTabSig = nextSig;
+                els.mobTabs.innerHTML = mobItems
+                    .map(
+                        item => `
                 <button type="button" class="st-ws-mob-tab${item.kind === 'anchor-sub' ? ' is-sub' : ''}${item.id === state.activeSubId ? ' is-active' : ''}" data-sub-id="${esc(item.id)}" role="tab" title="${esc(item.label)}">
                     <span>${esc(item.label)}</span>
                 </button>`,
-                )
-                .join('');
-            const activeTab = els.mobTabs.querySelector('.st-ws-mob-tab.is-active');
-            if (isHtmlElement(activeTab)) {
-                const targetLeft = activeTab.offsetLeft - (els.mobTabs.clientWidth - activeTab.offsetWidth) / 2;
-                els.mobTabs.scrollLeft = Math.max(0, targetLeft);
+                    )
+                    .join('');
+                const activeTab = els.mobTabs.querySelector('.st-ws-mob-tab.is-active');
+                if (isHtmlElement(activeTab)) {
+                    const targetLeft = activeTab.offsetLeft - (els.mobTabs.clientWidth - activeTab.offsetWidth) / 2;
+                    els.mobTabs.scrollLeft = prevMobScrollLeft > 0 ? prevMobScrollLeft : Math.max(0, targetLeft);
+                }
             }
         } else {
+            delete els.mobTabs.dataset.btuTabSig;
             els.mobTabs.innerHTML = '';
         }
     }
@@ -2820,9 +2860,10 @@ function mountNativePanelForFavorite(drawerId) {
     return panel;
 }
 
-function isolateSingleFavoriteBlock(panel, mode, match, anchors) {
+function isolateSingleFavoriteBlock(panel, mode, match, anchors, { preserveScroll = false } = {}) {
     const stage = state.els?.stage;
     if (!stage || !panel || !match) return;
+    const prevScrollTop = stage.scrollTop;
     clearPagedView();
     stage.classList.add('is-paged-mode');
 
@@ -2867,7 +2908,10 @@ function isolateSingleFavoriteBlock(panel, mode, match, anchors) {
         }
     }
 
-    if (scrollToSub && isHtmlElement(focusEl) && focusEl !== panel) {
+    if (preserveScroll) {
+        const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+        stage.scrollTop = Math.max(0, Math.min(prevScrollTop, maxScroll));
+    } else if (scrollToSub && isHtmlElement(focusEl) && focusEl !== panel) {
         const stageRect = stage.getBoundingClientRect();
         const targetRect = getRenderedRect(focusEl);
         stage.scrollTop = Math.max(0, stage.scrollTop + (targetRect.top - stageRect.top) - 18);
@@ -2876,7 +2920,7 @@ function isolateSingleFavoriteBlock(panel, mode, match, anchors) {
     }
 }
 
-function activateFavoriteItem(favKey, { preserveHosted = false } = {}) {
+function activateFavoriteItem(favKey, { preserveHosted = false, preserveScroll = false } = {}) {
     const favs = getFavorites();
     if (favs.length === 0) {
         state.activeFavKey = null;
@@ -2921,9 +2965,9 @@ function activateFavoriteItem(favKey, { preserveHosted = false } = {}) {
         host.className = 'st-ws-fav-custom-host';
         stage.appendChild(host);
         const isWholeCustomPage = fav.kind === 'module';
-        const isolateCustom = () => {
+        const isolateCustom = ({ preserveScroll: keepScroll = false } = {}) => {
             if (isWholeCustomPage) {
-                stage.scrollTop = 0;
+                if (!keepScroll) stage.scrollTop = 0;
                 return;
             }
             const anchors = applyOutlineCustomization('st-ui-settings', buildCustomSettingsAnchors(host));
@@ -2940,12 +2984,14 @@ function activateFavoriteItem(favKey, { preserveHosted = false } = {}) {
             for (const card of host.querySelectorAll('.st-set-card')) {
                 card.classList.toggle('st-ws-paged-hidden', card !== keepCard);
             }
-            if (match.kind === 'anchor-sub' && isHtmlElement(match.el)) {
-                const sRect = stage.getBoundingClientRect();
-                const tRect = getRenderedRect(match.el);
-                stage.scrollTop = Math.max(0, stage.scrollTop + (tRect.top - sRect.top) - 18);
-            } else {
-                stage.scrollTop = 0;
+            if (!keepScroll) {
+                if (match.kind === 'anchor-sub' && isHtmlElement(match.el)) {
+                    const sRect = stage.getBoundingClientRect();
+                    const tRect = getRenderedRect(match.el);
+                    stage.scrollTop = Math.max(0, stage.scrollTop + (tRect.top - sRect.top) - 18);
+                } else {
+                    stage.scrollTop = 0;
+                }
             }
         };
         renderSettingsPage(host, {
@@ -2997,7 +3043,7 @@ function activateFavoriteItem(favKey, { preserveHosted = false } = {}) {
     }
 
     syncFavoriteLabel(fav.moduleId, fav.itemKey, match.label);
-    isolateSingleFavoriteBlock(panel, mode, match, anchors);
+    isolateSingleFavoriteBlock(panel, mode, match, anchors, { preserveScroll });
     syncExpandAllButton();
 }
 
@@ -3568,7 +3614,10 @@ export function openWorkspace(moduleId, opts = {}) {
         setSubDrawerOpen(false);
         state.els.head.hidden = false;
         state.els.stage.classList.add('is-custom');
-        const refreshSettingsAnchors = () => {
+        const refreshSettingsAnchors = ({ preserveScroll = false } = {}) => {
+            if (preserveScroll) {
+                state.scrollSpyLockUntil = Math.max(state.scrollSpyLockUntil, Date.now() + 200);
+            }
             const prevId = state.activeSubId;
             state.subItems = applyOutlineCustomization('st-ui-settings', buildCustomSettingsAnchors(state.els.stage));
             syncCurrentStageLayout();

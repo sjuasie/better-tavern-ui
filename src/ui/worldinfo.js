@@ -20,6 +20,7 @@ import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
 import { bindSwipeDrawer } from './swipe-drawer.js';
 import {
     WI_GROUP_COLORS,
+    isBackupWorldInfoGroup,
     getWorldInfoGroups,
     getWorldInfoGroupById,
     getGroupsForBook,
@@ -1702,6 +1703,10 @@ async function promptCreateGroup({ attachBooks = [] } = {}) {
 async function promptRenameGroup(groupId) {
     const group = getWorldInfoGroupById(groupId);
     if (!group) return;
+    if (isBackupWorldInfoGroup(group)) {
+        toast('info', '自动备份分组不可重命名');
+        return;
+    }
     const next = await askPrompt(`重命名分组「${group.name}」：`, group.name, '保存');
     if (!next || next === group.name) return;
     const res = renameWorldInfoGroup(groupId, next);
@@ -1716,8 +1721,12 @@ async function promptRenameGroup(groupId) {
 async function deleteGroupsWithConfirm(groupIds) {
     const ids = [...new Set((groupIds ?? []).filter(Boolean))];
     if (ids.length === 0) return;
-    const groups = getWorldInfoGroups().filter(g => ids.includes(g.id));
-    if (groups.length === 0) return;
+    const allMatched = getWorldInfoGroups().filter(g => ids.includes(g.id));
+    const groups = allMatched.filter(g => !isBackupWorldInfoGroup(g));
+    if (groups.length === 0) {
+        if (allMatched.length > 0) toast('info', '自动备份分组不可删除');
+        return;
+    }
 
     const msg =
         groups.length === 1
@@ -3808,6 +3817,7 @@ function renderGroupContextBanner() {
     }
 
     const stats = getGroupActiveStats(group);
+    const isProtected = isBackupWorldInfoGroup(group);
     banner.hidden = false;
     banner.innerHTML = `
         <div class="st-wi-gb-main">
@@ -3826,15 +3836,23 @@ function renderGroupContextBanner() {
                 <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="group-close-all" data-group-id="${esc(group.id)}"${stats.activeCount === 0 ? ' disabled' : ''}>
                     <i class="fa-solid fa-toggle-off"></i> 本组全关
                 </button>
-                <button type="button" class="st-icon-btn" data-act="rename-group" data-group-id="${esc(group.id)}" title="重命名此分组">
-                    <i class="fa-solid fa-pen"></i>
-                </button>
+                ${
+                    isProtected
+                        ? ''
+                        : `<button type="button" class="st-icon-btn" data-act="rename-group" data-group-id="${esc(group.id)}" title="重命名此分组">
+                               <i class="fa-solid fa-pen"></i>
+                           </button>`
+                }
                 <button type="button" class="st-icon-btn${state.hubGroupColorOpen ? ' is-active' : ''}" data-act="toggle-hub-group-color" title="更改分组颜色">
                     <i class="fa-solid fa-palette"></i>
                 </button>
-                <button type="button" class="st-icon-btn st-wi-del-btn" data-act="delete-group" data-group-id="${esc(group.id)}" title="删除此分组（不删世界书）">
-                    <i class="fa-regular fa-trash-can"></i>
-                </button>
+                ${
+                    isProtected
+                        ? `<span class="st-icon-btn" title="自动备份分组不可删除" aria-label="自动备份分组不可删除"><i class="fa-solid fa-lock"></i></span>`
+                        : `<button type="button" class="st-icon-btn st-wi-del-btn" data-act="delete-group" data-group-id="${esc(group.id)}" title="删除此分组（不删世界书）">
+                               <i class="fa-regular fa-trash-can"></i>
+                           </button>`
+                }
             </div>
         </div>
         ${

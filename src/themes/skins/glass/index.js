@@ -60,14 +60,18 @@ function buildGlassPalette(options) {
     const artwork = getGlassArtwork(options.artwork);
 
     // 100% 纯中性无色光学玻璃（绝不对玻璃本体染绿/染蓝/染棕）
-    const uiBlur = isClear ? '4px' : '18px';
+    const uiBlur = isClear ? '0px' : '18px';
     const uiBlurLg = isClear ? '10px' : '26px';
-    const uiSat = isClear ? '122%' : '138%';
+    const uiSat = isClear ? '118%' : '138%';
 
     const solidBg = '#121518';
     const railBg = isClear ? 'rgba(10, 14, 16, 0.22)' : 'rgba(14, 18, 20, 0.44)';
     const sideBg = isClear ? 'rgba(10, 14, 16, 0.20)' : 'rgba(14, 18, 20, 0.42)';
     const headBg = isClear ? 'rgba(10, 14, 16, 0.16)' : 'rgba(14, 18, 20, 0.36)';
+    const wsBackdropBg = isClear ? 'rgba(10, 14, 16, 0.14)' : 'rgba(12, 16, 18, 0.18)';
+    const floatGlassBg = 'linear-gradient(160deg, rgba(20, 26, 28, 0.42), rgba(12, 16, 18, 0.52))';
+    const drawerGlassBg =
+        'linear-gradient(158deg, rgba(22, 28, 30, 0.48), rgba(12, 16, 18, 0.60) 60%, rgba(16, 22, 24, 0.54))';
     const cardBg = isClear ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.10)';
     const cardHoverBg = isClear ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.16)';
     const inputBg = isClear ? 'rgba(6, 10, 12, 0.26)' : 'rgba(6, 10, 12, 0.34)';
@@ -100,10 +104,10 @@ function buildGlassPalette(options) {
         '--sh-bg-card-hover': cardHoverBg,
         '--sh-bg-input': inputBg,
 
-        /* Tier 2 · 覆盖正文的阅读悬浮条与全书抽屉（高不透明度纯中性暗玻 + 磨砂） */
-        '--sh-bg-bar-float': 'rgba(12, 16, 18, 0.84)',
-        '--sh-bg-drawer': 'rgba(12, 15, 18, 0.91)',
-        '--sh-bar-blur': 'blur(18px) saturate(135%)',
+        /* Tier 2 · 覆盖正文的阅读悬浮条与全书抽屉（统一通透磨砂晶玻，防透字又不发黑） */
+        '--sh-bg-bar-float': 'rgba(16, 22, 24, 0.50)',
+        '--sh-bg-drawer': 'rgba(16, 21, 24, 0.58)',
+        '--sh-bar-blur': 'blur(20px) saturate(142%)',
 
         /* Tier 3 · 强聚焦弹窗、划词栏、笔记气泡与酒馆原生弹窗（压在荧光高亮上 100% 清晰） */
         '--sh-bg-popover': 'rgba(14, 17, 20, 0.93)',
@@ -158,6 +162,9 @@ function buildGlassPalette(options) {
         '--gl-surface-rail': railBg,
         '--gl-surface-side': sideBg,
         '--gl-surface-head': headBg,
+        '--gl-surface-ws-backdrop': wsBackdropBg,
+        '--gl-surface-float-glass': floatGlassBg,
+        '--gl-surface-drawer-glass': drawerGlassBg,
         '--gl-surface-ws-shell': wsShellBg,
         '--gl-surface-ws-read': wsReadBg,
         '--gl-surface-tile': 'linear-gradient(145deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05))',
@@ -194,8 +201,8 @@ function buildGlassPalette(options) {
         tone: 'dark',
         bootBg: solidBg,
         preview: {
-            bg: artwork.preview?.bg || '#6b7d72',
-            card: artwork.preview?.card || 'rgba(255, 255, 255, 0.20)',
+            bg: artwork.preview?.bg || '#34522f',
+            card: artwork.preview?.card || 'rgba(255, 255, 255, 0.18)',
             accent: artwork.preview?.accent || '#ffffff',
             style: 'glass',
         },
@@ -232,8 +239,8 @@ export default {
     description: '光学玻璃与雨窗氛围，支持书架与阅读页全站联动，视觉效果较消耗性能',
     optionsTitle: '玻璃',
     preview: {
-        bg: '#6b7d72',
-        card: 'rgba(255, 255, 255, 0.20)',
+        bg: '#34522f',
+        card: 'rgba(255, 255, 255, 0.18)',
         accent: '#ffffff',
         style: 'glass',
     },
