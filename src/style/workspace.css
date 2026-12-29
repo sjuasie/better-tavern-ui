@@ -345,6 +345,7 @@ body.st-modern #st-workspace .st-ws-sub-list {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    overflow-anchor: none;
     padding: 10px 8px 20px;
     display: flex;
     flex-direction: column;
@@ -1165,6 +1166,7 @@ body.st-modern #st-workspace .st-ws-stage {
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    overflow-anchor: none;
     scrollbar-gutter: stable;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
@@ -2373,10 +2375,12 @@ body.st-modern #st-workspace .st-skin-swatch {
     transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
 }
 
-body.st-modern #st-workspace .st-skin-swatch:hover {
-    border-color: var(--sh-accent);
-    background: var(--sh-hover);
-    transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+    body.st-modern #st-workspace .st-skin-swatch:hover {
+        border-color: var(--sh-accent);
+        background: var(--sh-hover);
+        transform: translateY(-1px);
+    }
 }
 
 body.st-modern #st-workspace .st-skin-swatch.is-active {
