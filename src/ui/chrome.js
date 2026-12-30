@@ -97,6 +97,8 @@ const OWN_OVERLAY_IDS = new Set([
     'st-wi-apply-order-modal',
     'st-wi-del-modal',
     'st-settings-confirm-modal',
+    'st-settings-sheet-modal',
+    'st-settings-pop',
     'st-fast-blur-layer',
     'st-glass-bg',
     'st-glass-rain-top',
@@ -1733,6 +1735,7 @@ async function openTauriTavernSettingsFromRail() {
 }
 
 function closeRailPopupMenu() {
+    const hadMenu = Boolean(activeRailMenu);
     activeRailMenu = null;
     railMenuItems = [];
     if (railPopupMenu) {
@@ -1742,17 +1745,108 @@ function closeRailPopupMenu() {
     }
     railTtBtn?.classList.remove('is-active');
     railExtMenuBtn?.classList.remove('is-active');
+    if (hadMenu) syncRailHighlight();
+}
+
+const mobRailScroll = {
+    hidden: false,
+    lastEl: null,
+    lastScrollTop: 0,
+    dir: 0,
+    accum: 0,
+    suppressUntil: 0,
+};
+
+export function setMobileRailHidden(hidden, { suppressMs = 0 } = {}) {
+    if (suppressMs > 0) {
+        mobRailScroll.suppressUntil = Math.max(mobRailScroll.suppressUntil, performance.now() + suppressMs);
+    }
+    const canHide =
+        window.innerWidth <= 768 &&
+        document.body.classList.contains('st-shelf-open') &&
+        !rail?.classList.contains('is-mob-hub-open') &&
+        !activeRailMenu;
+    const next = Boolean(hidden) && canHide;
+    mobRailScroll.hidden = next;
+    rail?.classList.toggle('is-mob-rail-hidden', next);
+}
+
+export function resetMobileRailScroll(scrollEl = null, { suppressMs = 180 } = {}) {
+    mobRailScroll.lastEl = scrollEl;
+    mobRailScroll.lastScrollTop = Math.max(0, scrollEl?.scrollTop || 0);
+    mobRailScroll.dir = 0;
+    mobRailScroll.accum = 0;
+    setMobileRailHidden(false, { suppressMs });
+}
+
+export function notifyMobileRailScroll(scrollEl) {
+    if (!scrollEl || window.innerWidth > 768 || !document.body.classList.contains('st-shelf-open')) return;
+    if (rail?.classList.contains('is-mob-hub-open') || activeRailMenu) {
+        if (mobRailScroll.hidden) setMobileRailHidden(false);
+        return;
+    }
+
+    const st = Math.max(0, scrollEl.scrollTop || 0);
+    const maxScroll = Math.max(0, (scrollEl.scrollHeight || 0) - (scrollEl.clientHeight || 0));
+
+    if (scrollEl !== mobRailScroll.lastEl) {
+        mobRailScroll.lastEl = scrollEl;
+        mobRailScroll.lastScrollTop = st;
+        mobRailScroll.dir = 0;
+        mobRailScroll.accum = 0;
+        return;
+    }
+
+    if (performance.now() < mobRailScroll.suppressUntil) {
+        mobRailScroll.lastScrollTop = st;
+        mobRailScroll.dir = 0;
+        mobRailScroll.accum = 0;
+        return;
+    }
+
+    const delta = st - mobRailScroll.lastScrollTop;
+    mobRailScroll.lastScrollTop = st;
+    if (Math.abs(delta) < 0.5) return;
+
+    if (st <= 12 || (maxScroll > 60 && maxScroll - st <= 18)) {
+        mobRailScroll.dir = 0;
+        mobRailScroll.accum = 0;
+        if (mobRailScroll.hidden) setMobileRailHidden(false);
+        return;
+    }
+
+    const dir = delta > 0 ? 1 : -1;
+    if (dir !== mobRailScroll.dir) {
+        mobRailScroll.dir = dir;
+        mobRailScroll.accum = 0;
+    }
+    mobRailScroll.accum += Math.abs(delta);
+
+    if (dir > 0) {
+        if (!mobRailScroll.hidden && st >= 28 && mobRailScroll.accum >= 22) {
+            mobRailScroll.accum = 0;
+            setMobileRailHidden(true);
+        }
+    } else {
+        const nearBottom = maxScroll - st <= 6;
+        if (!nearBottom && mobRailScroll.hidden && mobRailScroll.accum >= 14) {
+            mobRailScroll.accum = 0;
+            setMobileRailHidden(false);
+        }
+    }
 }
 
 function setMobileHubOpen(open) {
     if (!rail) return;
     const next = Boolean(open);
+    const changed = rail.classList.contains('is-mob-hub-open') !== next;
     if (next) {
         closeRailPopupMenu();
+        setMobileRailHidden(false);
         syncDrawerShortLabels();
     }
     rail.classList.toggle('is-mob-hub-open', next);
-    railMobHubBtn?.classList.toggle('is-active', next);
+    if (changed) syncRailHighlight();
     if (next) scheduleSyncThemeChrome();
 }
 
@@ -1783,10 +1877,15 @@ function renderRailPopupMenu(kind) {
             }
         </div>`;
 
-    // 定位：先读取触发按钮几何与视口，再统一写入容器位置（避免读写交错）
+    // 定位：在开放态读取触发按钮几何与真实菜单尺寸，再严格钳制进视口
+    positionRailPopupMenu(kind);
+}
+
+function positionRailPopupMenu(kind) {
+    if (!railPopupMenu) return;
     const anchorBtn = kind === 'tt' ? railTtBtn : railExtMenuBtn;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = window.innerWidth || 390;
+    const vh = window.innerHeight || 780;
     const isMob = vw <= 768;
     const anchorRect = anchorBtn ? anchorBtn.getBoundingClientRect() : null;
 
@@ -1794,22 +1893,39 @@ function renderRailPopupMenu(kind) {
     railPopupMenu.style.removeProperty('bottom');
     railPopupMenu.style.removeProperty('left');
     railPopupMenu.style.removeProperty('right');
+    railPopupMenu.style.removeProperty('max-height');
+
+    const maxW = Math.min(260, vw - 16);
+    const mobBottomPx = isMob
+        ? Math.max(74, Math.round(vh - (rail ? rail.getBoundingClientRect().top : vh - 66) + 8))
+        : 14;
+    const maxHCap = isMob
+        ? Math.min(Math.round(vh * 0.64), 420, Math.max(140, vh - mobBottomPx - 12))
+        : Math.min(Math.round(vh * 0.64), 420, Math.max(140, vh - 24));
+    railPopupMenu.style.maxHeight = `${maxHCap}px`;
+
+    const rect = railPopupMenu.getBoundingClientRect();
+    const menuW = Math.max(184, Math.min(maxW, Math.ceil(rect.width || 216)));
+    const menuH = Math.min(maxHCap, Math.ceil(rect.height || 220));
 
     if (isMob) {
-        railPopupMenu.style.bottom = '66px';
-        if (anchorRect) {
-            const menuW = 216;
+        railPopupMenu.style.bottom = `${mobBottomPx}px`;
+        if (anchorRect && (anchorRect.width > 0 || anchorRect.height > 0)) {
             const idealLeft = anchorRect.left + anchorRect.width / 2 - menuW / 2;
             const clampedLeft = Math.max(8, Math.min(vw - menuW - 8, Math.round(idealLeft)));
             railPopupMenu.style.left = `${clampedLeft}px`;
         } else {
-            railPopupMenu.style.right = '10px';
+            railPopupMenu.style.right = '8px';
         }
     } else {
-        railPopupMenu.style.left = 'calc(var(--st-rail-w, 64px) + 8px)';
-        if (anchorRect) {
-            const bottomDist = Math.max(12, Math.round(vh - anchorRect.bottom));
-            railPopupMenu.style.bottom = `${bottomDist}px`;
+        const railW = parseFloat(getComputedStyle(document.body).getPropertyValue('--st-rail-w')) || 64;
+        const leftPx = Math.max(8, Math.min(vw - menuW - 8, Math.round(railW + 8)));
+        railPopupMenu.style.left = `${leftPx}px`;
+        if (anchorRect && (anchorRect.width > 0 || anchorRect.height > 0)) {
+            const maxBottom = Math.max(12, vh - menuH - 12);
+            const idealBottom = Math.round(vh - anchorRect.bottom);
+            const clampedBottom = Math.max(12, Math.min(maxBottom, idealBottom));
+            railPopupMenu.style.bottom = `${clampedBottom}px`;
         } else {
             railPopupMenu.style.bottom = '14px';
         }
@@ -1822,12 +1938,12 @@ function toggleRailPopupMenu(kind) {
         return;
     }
     setMobileHubOpen(false);
+    setMobileRailHidden(false);
     activeRailMenu = kind;
-    railTtBtn?.classList.toggle('is-active', kind === 'tt');
-    railExtMenuBtn?.classList.toggle('is-active', kind === 'community');
-    renderRailPopupMenu(kind);
+    syncRailHighlight();
     railPopupMenu?.classList.add('is-open');
     railPopupMenu?.setAttribute('aria-hidden', 'false');
+    renderRailPopupMenu(kind);
 }
 
 function syncDrawerShortLabels() {
@@ -2012,13 +2128,23 @@ function positionReadMorePopover() {
     readMorePopover.style.removeProperty('bottom');
     readMorePopover.style.removeProperty('left');
     readMorePopover.style.removeProperty('right');
+    readMorePopover.style.removeProperty('max-height');
 
-    const popW = isMob ? Math.min(vw - 16, 380) : 348;
+    const popW = isMob ? Math.min(vw - 16, 380) : Math.min(348, vw - 16);
+    const baseMaxH = Math.min(Math.round(vh * 0.72), 520, Math.max(160, vh - 20));
     readMorePopover.style.width = `${popW}px`;
+    readMorePopover.style.maxHeight = `${baseMaxH}px`;
+
+    const measuredH = Math.min(baseMaxH, Math.ceil(readMorePopover.getBoundingClientRect().height || 260));
 
     if (singleMode) {
-        const topPx = Math.round((panelRect?.bottom || btnRect.bottom) + 6);
-        readMorePopover.style.top = `${Math.min(vh - 200, Math.max(8, topPx))}px`;
+        const topPx = Math.max(8, Math.round((panelRect?.bottom || btnRect.bottom) + 6));
+        const availBelow = Math.max(140, vh - topPx - 10);
+        const finalMaxH = Math.min(baseMaxH, availBelow);
+        const usedH = Math.min(measuredH, finalMaxH);
+        const clampedTop = Math.max(8, Math.min(vh - usedH - 10, topPx));
+        readMorePopover.style.top = `${clampedTop}px`;
+        readMorePopover.style.maxHeight = `${finalMaxH}px`;
         let leftPx;
         if (isMob) {
             leftPx = Math.max(8, Math.round((vw - popW) / 2));
@@ -2031,7 +2157,7 @@ function positionReadMorePopover() {
         return;
     }
 
-    // 分体双栏：就近锚定在触发按钮旁，自动防裁切
+    // 分体双栏：就近锚定在触发按钮旁，水平与垂直双向防越界
     const preferLeft = btnRect.left > vw / 2;
     let leftPx = preferLeft ? Math.round(btnRect.left - popW - 8) : Math.round(btnRect.right + 8);
     if (leftPx < 8 || leftPx + popW > vw - 8) {
@@ -2039,12 +2165,9 @@ function positionReadMorePopover() {
     }
     readMorePopover.style.left = `${leftPx}px`;
 
-    if (btnRect.top > vh * 0.52) {
-        const bottomPx = Math.max(12, Math.round(vh - btnRect.bottom));
-        readMorePopover.style.bottom = `${Math.min(vh - 160, bottomPx)}px`;
-    } else {
-        readMorePopover.style.top = `${Math.max(10, Math.min(vh - 200, Math.round(btnRect.top)))}px`;
-    }
+    const idealTop = btnRect.top > vh * 0.52 ? Math.round(btnRect.bottom - measuredH) : Math.round(btnRect.top);
+    const clampedTop = Math.max(10, Math.min(vh - measuredH - 12, idealTop));
+    readMorePopover.style.top = `${clampedTop}px`;
 }
 
 function renderReadMorePopover() {
@@ -2158,7 +2281,7 @@ function renderReadMorePopover() {
         <div class="st-rmore-foot">
             <button type="button" class="st-rmore-config" data-rmore-act="open-layout-settings">
                 <i class="fa-solid fa-sliders" aria-hidden="true"></i>
-                <span>调整排序与隐藏项</span>
+                <span>自定义顺序与显示</span>
             </button>
         </div>`;
 
@@ -2175,9 +2298,9 @@ function toggleReadMorePopover() {
     clearSingleIdleHideTimer();
     readMoreBtn?.classList.add('is-active');
     readRight?.classList.add('is-more-open');
-    renderReadMorePopover();
     readMorePopover?.classList.add('is-open');
     readMorePopover?.setAttribute('aria-hidden', 'false');
+    renderReadMorePopover();
 }
 
 /* ------------------------------------------------------------------ */
@@ -2201,17 +2324,19 @@ function syncRailFavVisibility(count = getFavoritesCount()) {
 
 export function syncRailHighlight(activeModule = getActiveWorkspaceModule()) {
     const onShelf = document.body.classList.contains('st-shelf-open');
+    const hubOpen = Boolean(rail?.classList.contains('is-mob-hub-open'));
+    const hasOverlay = Boolean(activeRailMenu || hubOpen);
     if (railShelfBtn) {
-        railShelfBtn.classList.toggle('is-active', onShelf && !activeModule);
+        railShelfBtn.classList.toggle('is-active', onShelf && !activeModule && !hasOverlay);
     }
     if (railFavBtn) {
-        railFavBtn.classList.toggle('is-active', activeModule === FAVORITES_MODULE_ID);
+        railFavBtn.classList.toggle('is-active', activeModule === FAVORITES_MODULE_ID && !hasOverlay);
     }
     if (readFavBtn) {
         readFavBtn.classList.toggle('is-active', activeModule === FAVORITES_MODULE_ID);
     }
     if (railSettingsBtn) {
-        railSettingsBtn.classList.toggle('is-active', activeModule === 'st-ui-settings');
+        railSettingsBtn.classList.toggle('is-active', activeModule === 'st-ui-settings' && !hasOverlay);
     }
     if (readSettingsBtn) {
         readSettingsBtn.classList.toggle('is-active', activeModule === 'st-ui-settings');
@@ -2219,7 +2344,11 @@ export function syncRailHighlight(activeModule = getActiveWorkspaceModule()) {
     if (railMobHubBtn) {
         const isCoreMod = Boolean(activeModule && activeModule !== 'st-ui-settings');
         railMobHubBtn.classList.toggle('has-active-mod', isCoreMod);
+        railMobHubBtn.classList.toggle('is-active', hubOpen || (isCoreMod && !activeRailMenu));
     }
+    railTtBtn?.classList.toggle('is-active', activeRailMenu === 'tt');
+    railExtMenuBtn?.classList.toggle('is-active', activeRailMenu === 'community');
+    setMobileRailHidden(false);
 
     const holder = document.getElementById('top-settings-holder');
     if (!holder) return;
@@ -3304,10 +3433,10 @@ function maybeShowReadHint() {
     if (textEl) {
         textEl.textContent =
             mode === 'single'
-                ? '轻点正文空白处或上下滑动可隐藏与展开阅读栏'
+                ? '点击空白处或上下滑动，可隐藏和展开阅读栏'
                 : mode === 'mob'
                   ? '点击贴边按钮展开工具栏，点击空白处或「收起」隐藏'
-                  : '阅读导航与酒馆设置栏可自由调整位置与排布';
+                  : '可在设置中调整阅读工具栏的位置与布局';
     }
     activeHintMode = mode === 'single' ? 'mob' : mode;
     readHint.classList.add('is-show');
@@ -3321,7 +3450,7 @@ function isDoubleTapEligibleTarget(target) {
     if (!target.closest('#sheld')) return false;
     if (
         target.closest(
-            '#form_sheld, #st-read-left, #st-read-right, #st-read-jumps, #st-read-more, #st-workspace, #st-detail, #st-timeline-modal, #st-read-hint, #st-read-sel-bar, #st-read-note-pop, #st-read-drawer, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-batch-lore-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, #st-settings-confirm-modal, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
+            '#form_sheld, #st-read-left, #st-read-right, #st-read-jumps, #st-read-more, #st-workspace, #st-detail, #st-timeline-modal, #st-read-hint, #st-read-sel-bar, #st-read-note-pop, #st-read-drawer, #st-import-modal, #st-update-modal, #st-tag-manager, #st-batch-tag-modal, #st-batch-del-modal, #st-batch-lore-modal, #st-wi-group-modal, #st-wi-transfer-modal, #st-wi-apply-order-modal, #st-wi-del-modal, #st-settings-confirm-modal, #st-settings-sheet-modal, #st-settings-pop, dialog[open], .popup, .actionButtonsModal, .drawer-content.openDrawer, [data-btu-float-managed="1"]',
         )
     ) {
         return false;
@@ -3640,12 +3769,31 @@ export function syncReadingAnchors(arg) {
     });
 }
 
+function handleMobRailWorkspaceScroll(event) {
+    if (window.innerWidth > 768) return;
+    if (!document.body.classList.contains('st-shelf-open') || !document.body.classList.contains('st-ws-open')) return;
+    const t = event.target;
+    if (!(t instanceof HTMLElement)) return;
+    if (
+        !t.classList.contains('st-ws-stage') &&
+        !t.classList.contains('st-wi-hub-scroll') &&
+        !t.classList.contains('st-wi-entry-list') &&
+        !t.classList.contains('st-wi-ed-scroll')
+    ) {
+        return;
+    }
+    notifyMobileRailScroll(t);
+}
+
 function handleWindowResize() {
     syncReadingAnchors();
     if (readMoreOpen) positionReadMorePopover();
     if (activeRailMenu) renderRailPopupMenu(activeRailMenu);
-    if (window.innerWidth > 768 && rail?.classList.contains('is-mob-hub-open')) {
-        setMobileHubOpen(false);
+    if (window.innerWidth > 768) {
+        setMobileRailHidden(false);
+        if (rail?.classList.contains('is-mob-hub-open')) {
+            setMobileHubOpen(false);
+        }
     }
 }
 
@@ -4192,10 +4340,12 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
         if (sendForm) formResizeObserver.observe(sendForm);
     }
     window.addEventListener('resize', handleWindowResize, { passive: true });
+    document.addEventListener('scroll', handleMobRailWorkspaceScroll, { passive: true, capture: true });
 }
 
 export function setChromeMode(mode) {
     setMobileHubOpen(false);
+    resetMobileRailScroll(null, { suppressMs: 200 });
     closeRailPopupMenu();
     closeReadMorePopover();
     closeThirdPartyNativeDrawers();
@@ -4261,6 +4411,7 @@ export function unmountChrome() {
         inputMenuSyncRaf = 0;
     }
     window.removeEventListener('resize', handleWindowResize);
+    document.removeEventListener('scroll', handleMobRailWorkspaceScroll, true);
     document.removeEventListener('pointerdown', handleChatAreaTap);
     document.removeEventListener('pointerdown', handleReadDoubleTapDown);
     document.removeEventListener('pointerup', handleReadDoubleTapUp);

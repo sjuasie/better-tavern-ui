@@ -236,7 +236,7 @@ export default {
     iconSet: 'rounded',
     keepFxBehindWorkspace: true,
     keepFxInReader: true,
-    description: '光学玻璃与雨窗氛围，支持书架与阅读页全站联动，视觉效果较消耗性能',
+    description: '通透磨砂玻璃与雨窗氛围，书架与聊天页同步生效（较耗性能）',
     optionsTitle: '玻璃',
     preview: {
         bg: '#34522f',
@@ -266,7 +266,7 @@ export default {
             type: 'segment',
             key: 'material',
             label: '玻璃质感',
-            desc: '同时切换背景玻璃与全部前景界面的磨砂与通透程度',
+            desc: '切换界面的磨砂或透明效果',
             options: [
                 { value: 'frosted', label: '磨砂' },
                 { value: 'clear', label: '透明' },
@@ -276,7 +276,7 @@ export default {
             type: 'segment',
             key: 'rain',
             label: '窗面雨滴',
-            desc: '调节落在玻璃表层的雨滴密度与滑落速度',
+            desc: '调整窗面雨滴的疏密程度',
             options: [
                 { value: 'off', label: '关闭' },
                 { value: 'drizzle', label: '细雨' },
@@ -289,13 +289,13 @@ export default {
             type: 'toggle',
             key: 'wired',
             label: '夹丝网格',
-            desc: '在玻璃底板上叠加细密透明金属丝网',
+            desc: '在玻璃背景上叠加细密的网格纹理',
         },
         {
             type: 'segment',
             key: 'artwork',
             label: '背景画面',
-            desc: '选择玻璃背后的背景画面，书架与阅读页同步生效',
+            desc: '选择玻璃背后的风景画面',
             options: GLASS_ARTWORKS.map(a => ({
                 value: a.id,
                 label: a.label,

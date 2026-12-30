@@ -799,9 +799,9 @@ function renderDrawerBody() {
                     .map(m => {
                         const status = isMarkAnchorValid(m);
                         const warnBadge = status.swipeMismatch
-                            ? `<span class="st-rd-badge is-warn">候选 #${Number(m.swipeId ?? 0) + 1}</span>`
+                            ? `<span class="st-rd-badge is-warn">第 ${Number(m.swipeId ?? 0) + 1} 条回复</span>`
                             : !status.valid
-                              ? `<span class="st-rd-badge is-muted">原文已微调</span>`
+                              ? `<span class="st-rd-badge is-muted">原文已修改</span>`
                               : '';
                         return `
                             <div class="st-rd-item" data-mark-id="${esc(m.id)}">
@@ -828,7 +828,7 @@ function renderDrawerBody() {
     if (drawerTab === 'search') {
         const q = drawerQuery.trim();
         if (!q) {
-            body.innerHTML = `<div class="st-rd-empty">输入关键词即可检索当前全部楼层（含千楼历史）与已绑定世界书</div>`;
+            body.innerHTML = `<div class="st-rd-empty">输入关键词搜索全部聊天记录与关联世界书</div>`;
             return;
         }
         const chatSection = `

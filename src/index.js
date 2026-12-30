@@ -95,7 +95,7 @@ import {
 } from './ui/updater.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '0.9.2';
+const VERSION = '0.10.0';
 const BUILD_ID = typeof __BTU_BUILD_TAG__ !== 'undefined' ? __BTU_BUILD_TAG__ : `${VERSION}+${Date.now().toString(36)}`;
 const IS_DEV_BUILD = typeof __BTU_DEV__ !== 'undefined' ? __BTU_DEV__ : false;
 const MODULE_URL = import.meta.url;
@@ -398,7 +398,7 @@ function mountExtensionCard() {
                 <span class="st-modern-card-title">BetterTavern UI</span>
                 <span class="st-modern-card-ver">v${VERSION}</span>
             </div>
-            <p class="st-modern-card-desc">现代书架与沉浸式阅读界面：提供角色卡书架、存档与统计、批量导入、统一设置页与世界书编辑器。</p>
+            <p class="st-modern-card-desc">现代角色卡书架与沉浸式阅读界面，内置世界书管理与批量导入。</p>
             <div class="st-modern-card-actions">
                 <div class="menu_button st-modern-open">回到书架</div>
                 <div class="menu_button st-modern-import">批量导入</div>

@@ -953,7 +953,7 @@ function evaluateConflicts() {
                             blocking: true,
                             existingChar: targetChar,
                             matchedChars,
-                            reason: `队列中有多项同时指向旧卡「${targetChar.name || clean}」，请取消其中一项或改为新卡导入`,
+                            reason: `列表中有多个文件指向同一张旧卡「${targetChar.name || clean}」，请取消多余项或改为另存新卡`,
                         };
                     } else {
                         item.conflict = {
@@ -962,7 +962,7 @@ function evaluateConflicts() {
                             existingChar: targetChar,
                             matchedChars,
                             reason: item.backupOld
-                                ? `将备份旧卡「${targetChar.name || clean}」后原位更新（保留聊天与收藏）`
+                                ? `将先备份旧卡「${targetChar.name || clean}」再更新（保留聊天与收藏）`
                                 : `将直接替换旧卡「${targetChar.name || clean}」（不备份，保留聊天与收藏）`,
                         };
                     }
@@ -998,7 +998,7 @@ function evaluateConflicts() {
                     blocking: false,
                     existingChar: hit,
                     matchedChars,
-                    reason: `匹配到已有角色「${hit.name || clean}」${verHint}${multiHint}，可一键备份并更新旧卡`,
+                    reason: `已有同名角色「${hit.name || clean}」${verHint}${multiHint}，可选择更新旧卡或另存新卡`,
                 };
             } else {
                 item.conflict = null;
@@ -1028,7 +1028,7 @@ function evaluateConflicts() {
                 reason: isTheme
                     ? `已存在同名 UI 主题「${clean}」，无法重复导入，请改名或跳过`
                     : item.type === 'worldinfo'
-                      ? `书库已有同名世界书「${clean}」，为保护原数据将自动另存新名`
+                      ? `已有同名世界书「${clean}」，导入时将自动另存新名`
                       : `库中已有同名${TYPE_META[item.type].label}「${clean}」，直接导入将覆盖原项`,
                 existingChar: null,
             };
@@ -2466,9 +2466,9 @@ function buildBatchControlsHtml(stats, { busy = false, showCompactToggle = false
     // 折叠态微缩状态摘要（不展开也能一眼看到当前生效策略）
     const briefParts = [];
     if (matchedCount > 0) briefParts.push(backupChecked ? '备份' : '不备份');
-    if (hasWorldSetting) briefParts.push(stats.pendingWorldBooksOn > 0 ? '书开' : '书关');
+    if (hasWorldSetting) briefParts.push(stats.pendingWorldBooksOn > 0 ? '含世界书' : '不含世界书');
     if (hasTagSetting) {
-        briefParts.push(globalTagMode === 'all' ? '标全' : globalTagMode === 'existing' ? '标已有' : '标关');
+        briefParts.push(globalTagMode === 'all' ? '全部标签' : globalTagMode === 'existing' ? '已有标签' : '不导标签');
     }
     const briefHtml =
         briefParts.length > 0 ? `<span class="st-imp-bset-brief">${esc(briefParts.join('·'))}</span>` : '';
@@ -2548,7 +2548,7 @@ function buildBatchControlsHtml(stats, { busy = false, showCompactToggle = false
                 <div class="st-imp-bset-row">
                     <div class="st-imp-bset-info">
                         <strong>更新前备份旧版</strong>
-                        <span>旧卡和旧世界书按时间改名归档至「备份」，防止误改</span>
+                        <span>自动将旧卡和旧世界书备份至「备份」分类</span>
                     </div>
                     <label class="st-imp-chk st-imp-bset-chk">
                         <input type="checkbox" data-field="batch-update-backup"${backupChecked ? ' checked' : ''}${busy ? ' disabled' : ''}>
@@ -2562,7 +2562,7 @@ function buildBatchControlsHtml(stats, { busy = false, showCompactToggle = false
                 <div class="st-imp-bset-row">
                     <div class="st-imp-bset-info">
                         <strong>新卡重名自动编号</strong>
-                        <span>另存新卡若重名，自动加 (2)、(3) 区分，不影响更新项</span>
+                        <span>新卡重名时自动追加编号，不影响旧卡更新</span>
                     </div>
                     <label class="st-imp-chk st-imp-bset-chk">
                         <input type="checkbox" data-field="auto-rename-mode"${autoRenameConflicts ? ' checked' : ''}${busy ? ' disabled' : ''}>
@@ -2576,7 +2576,7 @@ function buildBatchControlsHtml(stats, { busy = false, showCompactToggle = false
                 <div class="st-imp-bset-row">
                     <div class="st-imp-bset-info">
                         <strong>内嵌世界书（已选 ${stats.pendingWorldBooksOn}/${stats.pendingWorldBooks}）</strong>
-                        <span>仅作用于新导入角色卡，同名自动另存新名，不覆盖原世界书</span>
+                        <span>新导入角色卡时一并导入内置世界书，重名自动另存</span>
                     </div>
                     <div class="st-seg st-imp-bset-seg">
                         <button type="button" data-act="batch-world-on" class="${stats.pendingWorldBooksOn === stats.pendingWorldBooks ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部导入</button>
@@ -2590,7 +2590,7 @@ function buildBatchControlsHtml(stats, { busy = false, showCompactToggle = false
                 <div class="st-imp-bset-row">
                     <div class="st-imp-bset-info">
                         <strong>作者自带标签</strong>
-                        <span>控制是否将角色卡自带标签写入你的标签库</span>
+                        <span>选择是否导入角色卡自带的标签</span>
                     </div>
                     <div class="st-seg st-imp-bset-seg">
                         <button type="button" data-gtag-mode="none" class="${globalTagMode === 'none' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>不导入</button>
@@ -2605,7 +2605,7 @@ function buildBatchControlsHtml(stats, { busy = false, showCompactToggle = false
                 <div class="st-imp-bset-row">
                     <div class="st-imp-bset-info">
                         <strong>列表显示</strong>
-                        <span>筛选已完成项或切换列表紧凑度</span>
+                        <span>隐藏已完成项或切换列表样式</span>
                     </div>
                     <div class="st-imp-bset-listops">
                         <label class="st-imp-chk">
@@ -2629,7 +2629,7 @@ function buildBatchControlsHtml(stats, { busy = false, showCompactToggle = false
                 ${rows.join('')}
                 <div class="st-imp-bset-note">
                     <i class="fa-solid fa-circle-info"></i>
-                    <span>以上仅预设处理方式，点击底部「确认」后才会执行</span>
+                    <span>修改后需点击底部确认按钮才会开始导入</span>
                 </div>
             </div>`;
     }
@@ -4134,8 +4134,8 @@ export function mountImporter({ onImported } = {}) {
                 if (switched > 0) {
                     globalThis.toastr?.info?.(
                         batchBackupOld
-                            ? `已预设 ${switched} 张旧卡为「备份并更新」，点击底部确认后执行`
-                            : `已预设 ${switched} 张旧卡为「直接替换（不备份）」，点击底部确认后执行`,
+                            ? `已将 ${switched} 张旧卡设为「备份并更新」，点击确认后生效`
+                            : `已将 ${switched} 张旧卡设为「直接替换（不备份）」，点击确认后生效`,
                     );
                 }
             }
@@ -4153,7 +4153,7 @@ export function mountImporter({ onImported } = {}) {
                 }
                 renderModal({ preserveScroll: sessionFastMode });
                 if (changed > 0) {
-                    globalThis.toastr?.info?.(`已预设 ${changed} 项为「另存新卡」（不动旧卡），点击底部确认后执行`);
+                    globalThis.toastr?.info?.(`已将 ${changed} 项设为「另存新卡」，点击确认后生效`);
                 }
             }
             return;

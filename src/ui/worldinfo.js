@@ -3200,7 +3200,7 @@ function buildApplyOrderModalDom() {
                 </div>
                 <label class="st-wi-chk st-wiao-asc-row">
                     <input type="checkbox" class="st-wiao-asc">
-                    <span>升序排列（勾选后首条获得最小 Order 值，依次递增）</span>
+                    <span>升序排列（首条最小，依次递增）</span>
                 </label>
                 <div class="st-wiao-warn" hidden></div>
                 <div class="st-wiao-preview-box">
@@ -3209,7 +3209,7 @@ function buildApplyOrderModalDom() {
                 </div>
             </div>
             <footer class="st-wigm-foot">
-                <span class="st-wigm-hint">确认后才会修改条目的 Order 值</span>
+                <span class="st-wigm-hint">确认后才会应用修改</span>
                 <div class="st-wigm-foot-ops">
                     <button type="button" class="st-btn st-btn-ghost" data-wiao="close">取消</button>
                     <button type="button" class="st-btn st-btn-primary" data-wiao="apply">确认写入 Order</button>
@@ -4005,7 +4005,7 @@ function renderHubMain() {
             state.books.length === 0
                 ? '点击右上角「新建」或「导入」添加世界书。'
                 : isAllHiddenByBound
-                  ? '你已开启「隐藏角色绑定」，关闭该筛选即可查看这些角色绑定世界书。'
+                  ? '已开启「隐藏角色绑定」，关闭后即可查看全部世界书。'
                   : isGroupEmpty
                     ? '点击下方按钮从书库选择世界书加入此分组。'
                     : '换个搜索词，或在左侧切换其他分组查看。';
@@ -4931,7 +4931,7 @@ function renderEditor() {
                 </div>
 
                 <details class="st-wi-adv">
-                    <summary><i class="fa-solid fa-sliders"></i> 高级触发参数（分组 / 黏性 / 冷却 / 延迟 / 递归等）</summary>
+                    <summary><i class="fa-solid fa-sliders"></i> 高级触发设置</summary>
                     <div class="st-wi-adv-body">
                         <div class="st-wi-props-grid">
                             <label class="st-wi-field">

@@ -1,7 +1,8 @@
 /**
- * 界面设置页 —— 直接渲染在统一现代多级工作台（#st-workspace）中
- *   - 外观卡片与单皮肤专属选项完全由 themes/registry.js 驱动，与具体皮肤解耦
- *   - 电脑端 / 手机端封面墙单卡宽度与阅读页工具栏布局独立设置
+ * 界面设置页 —— 现代精简设置架构（零高度跳动 + 防触屏误触 + 二级小弹窗/手机半屏浮层）
+ *   - 主页面仅保留紧凑单行控件与摘要入口，长设置块收进居中圆角小弹窗（手机端底部半屏浮层）
+ *   - 说明文字通过轻量化 ⓘ 锚定气泡按需查看，不撑高页面
+ *   - 滑块带触屏手势方向锁、开关改用右侧独立拨动开关，彻底杜绝上下滑动误触
  */
 
 import {
@@ -13,7 +14,7 @@ import {
     patchSkinOptions,
     resetSkinOptions,
 } from '../shelf/prefs.js';
-import { esc } from '../shelf/util.js';
+import { esc, positionAnchoredPopover, resetAnchoredPopover } from '../shelf/util.js';
 import { clearLocalStats } from '../shelf/stats.js';
 import { getUpdateState, onUpdateStateChange, checkForUpdate, openUpdateModal } from './updater.js';
 import { getAllSkins, getSkinById, resolveSkinOptions } from '../themes/registry.js';
@@ -34,17 +35,83 @@ import {
 } from './reader-layout.js';
 
 /* ------------------------------------------------------------------ */
-/* 浏览器本地缓存统计与清理（仅限本插件专属命名空间，绝不触碰酒馆与其他扩展） */
+/* 常量与本地缓存工具（仅限本插件专属命名空间，绝不触碰酒馆与其他扩展） */
 /* ------------------------------------------------------------------ */
 
 const OWN_LOCAL_STORAGE_PREFIXES = ['better-tavern-ui:', 'st-modern-ui:'];
 const CONFIRM_MODAL_ID = 'st-settings-confirm-modal';
+const SHEET_MODAL_ID = 'st-settings-sheet-modal';
+const POPOVER_ID = 'st-settings-pop';
+
+const INFO_ICON_SVG =
+    '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6"/><circle cx="8" cy="4.9" r="0.55" fill="currentColor" stroke="none"/></svg>';
+
+const TAB_SIDE_LABELS = {
+    left: '左侧',
+    right: '右侧',
+    top: '顶部',
+    bottom: '底部',
+};
+
+const IDLE_HIDE_OPTIONS = [
+    { value: '0', label: '关闭' },
+    { value: '3', label: '3 秒' },
+    { value: '5', label: '5 秒' },
+    { value: '10', label: '10 秒' },
+    { value: '15', label: '15 秒' },
+];
+
+const MOB_LAYOUT_PREF_KEYS = [
+    'mobReadLayoutMode',
+    'mobReadSinglePos',
+    'mobReadAutoHide',
+    'mobReadScrollUpReveal',
+    'mobReadIdleHideSec',
+    'readBlankTapMode',
+    'readExitTwoStep',
+    'mobReadTabSide',
+    'mobReadTabOffset',
+    'mobReadNavDir',
+    'mobReadNavV',
+    'mobReadNavH',
+    'mobReadSetDir',
+    'mobReadSetV',
+    'mobReadSetH',
+    'mobReadDoubleTap',
+];
+
+const PC_LAYOUT_PREF_KEYS = [
+    'pcReadLayoutMode',
+    'pcReadSinglePos',
+    'pcReadAutoHide',
+    'pcReadScrollUpReveal',
+    'pcReadIdleHideSec',
+    'readBlankTapMode',
+    'readExitTwoStep',
+    'pcReadNavDir',
+    'pcReadNavV',
+    'pcReadNavH',
+    'pcReadSetDir',
+    'pcReadSetV',
+    'pcReadSetH',
+];
+
 const openSkinAdvGroups = new Set();
-const readerLayoutUiStateMap = new WeakMap();
+const readerSimState = { mobSimMode: 'expanded' };
+
+let activePageSession = null;
+
+function isHoverFineDevice() {
+    try {
+        return Boolean(window.matchMedia?.('(hover: hover) and (pointer: fine)')?.matches);
+    } catch {
+        return false;
+    }
+}
 
 function getSettingsScrollContainer(node) {
     if (!node || typeof node.closest !== 'function') return null;
-    return node.closest('.st-ws-stage') || node;
+    return node.closest('.st-ws-stage') || node.closest('.st-sh-body') || node;
 }
 
 function preserveSettingsScroll(host, anchorEl, anchorSelector, fn) {
@@ -171,6 +238,547 @@ export function clearPluginLocalStorage({ storage = globalThis.localStorage, cle
 }
 
 /* ------------------------------------------------------------------ */
+/* 现代控件构建器（ⓘ 图标、Switch 开关、选择按钮、导航摘要行）             */
+/* ------------------------------------------------------------------ */
+
+function infoBtnHtml(tip) {
+    const text = String(tip || '').trim();
+    if (!text) return '';
+    return `<button type="button" class="st-set-info-btn" data-info-tip="${esc(text)}" aria-label="查看说明">${INFO_ICON_SVG}</button>`;
+}
+
+function rowTitleHtml(title, { tip = '', badge = '' } = {}) {
+    return `<span class="st-set-row-t">${esc(title)}${badge ? `<span class="st-set-badge-now">${esc(badge)}</span>` : ''}${infoBtnHtml(tip)}</span>`;
+}
+
+function switchHtml({ cls = '', attrs = '', checked = false, label = '' } = {}) {
+    return `
+        <label class="st-switch"${label ? ` aria-label="${esc(label)}"` : ''}>
+            <input type="checkbox"${cls ? ` class="${cls}"` : ''}${attrs ? ` ${attrs}` : ''}${checked ? ' checked' : ''}>
+            <span class="st-switch-track" aria-hidden="true"></span>
+        </label>`;
+}
+
+function selectBtnHtml({ label = '', cls = '', attrs = '', ariaLabel = '' } = {}) {
+    return `
+        <button type="button" class="st-set-select-btn${cls ? ` ${cls}` : ''}"${attrs ? ` ${attrs}` : ''}${ariaLabel ? ` aria-label="${esc(ariaLabel)}"` : ''}>
+            <span class="st-set-select-label">${esc(label)}</span>
+            <i class="fa-solid fa-chevron-down st-set-select-chev" aria-hidden="true"></i>
+        </button>`;
+}
+
+function navRowHtml({ sheetId, title, summary = '', tip = '', badge = '' }) {
+    return `
+        <div class="st-set-row st-set-nav-row" role="button" tabindex="0" data-set-sheet="${esc(sheetId)}">
+            <div class="st-set-row-info">
+                ${rowTitleHtml(title, { tip, badge })}
+            </div>
+            <div class="st-set-nav-right">
+                <span class="st-set-nav-val" data-sheet-summary="${esc(sheetId)}">${esc(summary)}</span>
+                <i class="fa-solid fa-chevron-right st-set-nav-chev" aria-hidden="true"></i>
+            </div>
+        </div>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* 防触屏误触滑块（手势方向锁 + 轨道进度高亮 + 松手提交）                  */
+/* ------------------------------------------------------------------ */
+
+function syncRangeFill(input) {
+    if (!(input instanceof HTMLInputElement)) return;
+    const min = Number(input.min || 0);
+    const max = Number(input.max || 100);
+    const val = Number(input.value || 0);
+    const pctNum = max > min ? ((val - min) / (max - min)) * 100 : 0;
+    input.style.setProperty('--range-pct', `${Math.max(0, Math.min(100, pctNum)).toFixed(2)}%`);
+}
+
+function calcRangeValueFromClientX(input, clientX) {
+    const rect = input.getBoundingClientRect();
+    const min = Number(input.min || 0);
+    const max = Number(input.max || 100);
+    const step = Number(input.step) || 1;
+    if (rect.width <= 0 || max <= min) return Number(input.value || min);
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const raw = min + ratio * (max - min);
+    const snapped = min + Math.round((raw - min) / step) * step;
+    const clamped = Math.max(min, Math.min(max, snapped));
+    const dec = String(step).includes('.') ? String(step).split('.')[1].length : 0;
+    return dec > 0 ? Number(clamped.toFixed(dec)) : Math.round(clamped);
+}
+
+function bindTouchSafeRange(input, { valEl = null, unit = '', format = null, onPreview = null, onCommit = null } = {}) {
+    if (!(input instanceof HTMLInputElement)) return;
+    const fmt = v => (typeof format === 'function' ? format(v) : `${v}${unit}`);
+    const applyVisual = v => {
+        input.value = String(v);
+        syncRangeFill(input);
+        if (valEl) valEl.textContent = fmt(v);
+    };
+
+    syncRangeFill(input);
+    if (valEl) valEl.textContent = fmt(Number(input.value));
+
+    let gesture = null;
+
+    input.addEventListener('pointerdown', e => {
+        if (e.pointerType !== 'touch') {
+            gesture = null;
+            return;
+        }
+        gesture = {
+            id: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            startVal: Number(input.value),
+            tappedVal: null,
+            mode: 'pending', // pending | drag | scroll
+        };
+    });
+
+    input.addEventListener('pointermove', e => {
+        if (!gesture || e.pointerId !== gesture.id) return;
+        const dx = Math.abs(e.clientX - gesture.startX);
+        const dy = Math.abs(e.clientY - gesture.startY);
+        if (gesture.mode === 'pending') {
+            if (dy > 8 && dy > dx * 1.05) {
+                gesture.mode = 'scroll';
+                applyVisual(gesture.startVal);
+                onPreview?.(gesture.startVal);
+                return;
+            }
+            if (dx > 7 && dx >= dy) {
+                gesture.mode = 'drag';
+                try {
+                    input.setPointerCapture?.(e.pointerId);
+                } catch {
+                    /* 忽略 */
+                }
+            }
+        }
+        if (gesture.mode === 'drag') {
+            const v = calcRangeValueFromClientX(input, e.clientX);
+            if (v !== Number(input.value)) {
+                applyVisual(v);
+                onPreview?.(v);
+            }
+        }
+    });
+
+    const endTouchGesture = (e, cancelled = false) => {
+        if (!gesture || e.pointerId !== gesture.id) return;
+        const g = gesture;
+        gesture = null;
+        if (cancelled || g.mode === 'scroll') {
+            applyVisual(g.startVal);
+            onPreview?.(g.startVal);
+            return;
+        }
+        if (g.mode === 'drag') {
+            const v = Number(input.value);
+            syncRangeFill(input);
+            onCommit?.(v);
+            return;
+        }
+        // stationary clean tap
+        const tapped = g.tappedVal !== null ? g.tappedVal : calcRangeValueFromClientX(input, e.clientX);
+        applyVisual(tapped);
+        onPreview?.(tapped);
+        if (tapped !== g.startVal) {
+            onCommit?.(tapped);
+        }
+    };
+
+    input.addEventListener('pointerup', e => endTouchGesture(e, false));
+    input.addEventListener('pointercancel', e => endTouchGesture(e, true));
+
+    input.addEventListener('input', () => {
+        if (gesture) {
+            if (gesture.mode === 'pending') {
+                gesture.tappedVal = Number(input.value);
+                applyVisual(gesture.startVal);
+                return;
+            }
+            if (gesture.mode === 'scroll') {
+                applyVisual(gesture.startVal);
+                return;
+            }
+        }
+        const v = Number(input.value);
+        syncRangeFill(input);
+        if (valEl) valEl.textContent = fmt(v);
+        onPreview?.(v);
+    });
+
+    input.addEventListener('change', () => {
+        if (gesture && gesture.mode !== 'drag') return;
+        const v = Number(input.value);
+        syncRangeFill(input);
+        if (valEl) valEl.textContent = fmt(v);
+        onCommit?.(v);
+    });
+}
+
+/* ------------------------------------------------------------------ */
+/* 统一锚定气泡（#st-settings-pop：ⓘ 说明 / 下拉多选 / 紧凑滑块）         */
+/* ------------------------------------------------------------------ */
+
+let popEl = null;
+let popState = null; // { kind, anchorEl, hoverTimer, leaveTimer }
+let popGlobalBound = false;
+
+function clearPopTimers() {
+    if (!popState) return;
+    if (popState.hoverTimer) {
+        clearTimeout(popState.hoverTimer);
+        popState.hoverTimer = null;
+    }
+    if (popState.leaveTimer) {
+        clearTimeout(popState.leaveTimer);
+        popState.leaveTimer = null;
+    }
+}
+
+function ensureSettingsPop() {
+    if (popEl && document.body?.contains(popEl)) return popEl;
+    popEl = document.createElement('div');
+    popEl.id = POPOVER_ID;
+    popEl.className = 'st-shell-root';
+    popEl.setAttribute('aria-hidden', 'true');
+    popEl.addEventListener('pointerenter', () => {
+        if (popState?.kind === 'info' && popState.leaveTimer) {
+            clearTimeout(popState.leaveTimer);
+            popState.leaveTimer = null;
+        }
+    });
+    popEl.addEventListener('pointerleave', () => {
+        if (popState?.kind === 'info' && popState.openedByHover) {
+            scheduleInfoPopClose();
+        }
+    });
+    document.body.appendChild(popEl);
+
+    if (!popGlobalBound) {
+        popGlobalBound = true;
+        document.addEventListener(
+            'pointerdown',
+            ev => {
+                if (!popState || !popEl?.classList.contains('is-open')) return;
+                const t = ev.target instanceof Element ? ev.target : null;
+                if (!t) return;
+                if (popEl.contains(t)) return;
+                if (popState.anchorEl && popState.anchorEl.contains(t)) return;
+                closeSettingsPop();
+            },
+            true,
+        );
+        document.addEventListener(
+            'scroll',
+            ev => {
+                if (!popState || !popEl?.classList.contains('is-open')) return;
+                const t = ev.target instanceof Element ? ev.target : null;
+                if (t && popEl.contains(t)) return;
+                closeSettingsPop();
+            },
+            true,
+        );
+        window.addEventListener('resize', () => {
+            if (!popState || !popEl?.classList.contains('is-open')) return;
+            if (!popState.anchorEl?.isConnected) {
+                closeSettingsPop();
+                return;
+            }
+            positionAnchoredPopover(popEl, popState.anchorEl, {
+                preferBelow: popState.kind !== 'info',
+                gap: 6,
+                pad: 10,
+                mobileBottomPad: 16,
+            });
+        });
+    }
+    return popEl;
+}
+
+function scheduleInfoPopClose() {
+    if (!popState || popState.kind !== 'info') return;
+    if (popState.leaveTimer) clearTimeout(popState.leaveTimer);
+    popState.leaveTimer = setTimeout(() => {
+        closeSettingsPop();
+    }, 150);
+}
+
+export function closeSettingsPop() {
+    clearPopTimers();
+    if (popState?.anchorEl?.isConnected) {
+        popState.anchorEl.classList.remove('is-pop-open');
+        popState.anchorEl.setAttribute('aria-expanded', 'false');
+    }
+    popState = null;
+    if (!popEl) return;
+    popEl.classList.remove('is-open', 'is-kind-info', 'is-kind-select', 'is-kind-slider');
+    popEl.setAttribute('aria-hidden', 'true');
+    popEl.innerHTML = '';
+    resetAnchoredPopover(popEl);
+}
+
+function openSettingsPopBase(kind, anchorEl, html, { openedByHover = false, preferBelow = true } = {}) {
+    if (!(anchorEl instanceof HTMLElement)) return null;
+    closeSettingsPop();
+    const el = ensureSettingsPop();
+    el.className = `st-shell-root is-kind-${kind}`;
+    el.innerHTML = html;
+    el.setAttribute('aria-hidden', 'false');
+    el.classList.add('is-open');
+    anchorEl.classList.add('is-pop-open');
+    anchorEl.setAttribute('aria-expanded', 'true');
+    popState = { kind, anchorEl, openedByHover, hoverTimer: null, leaveTimer: null };
+    positionAnchoredPopover(el, anchorEl, {
+        preferBelow,
+        gap: 6,
+        pad: 10,
+        mobileBottomPad: 16,
+    });
+    return el;
+}
+
+function openInfoTipPop(anchorEl, text, { openedByHover = false } = {}) {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    openSettingsPopBase(
+        'info',
+        anchorEl,
+        `<div class="st-sp-info" role="tooltip">${esc(clean)}</div>`,
+        { openedByHover, preferBelow: false },
+    );
+}
+
+function openSelectMenuPop(anchorEl, options, currentVal, onSelect) {
+    const listHtml = options
+        .map(opt => {
+            const active = String(opt.value) === String(currentVal);
+            return `
+                <button type="button" class="st-sp-opt${active ? ' is-active' : ''}" data-sp-val="${esc(opt.value)}" role="option" aria-selected="${active ? 'true' : 'false'}">
+                    <span class="st-sp-opt-label">${esc(opt.label)}</span>
+                    <i class="fa-solid fa-check st-sp-opt-chk" aria-hidden="true"></i>
+                </button>`;
+        })
+        .join('');
+    const el = openSettingsPopBase('select', anchorEl, `<div class="st-sp-menu" role="listbox">${listHtml}</div>`, {
+        preferBelow: true,
+    });
+    if (!el) return;
+    el.addEventListener('click', ev => {
+        const btn = ev.target instanceof Element ? ev.target.closest('[data-sp-val]') : null;
+        if (!btn) return;
+        const val = btn.dataset.spVal;
+        closeSettingsPop();
+        onSelect?.(val);
+    });
+}
+
+function openSliderPop(anchorEl, { title, min, max, step = 1, value, unit = '', onPreview, onCommit }) {
+    const el = openSettingsPopBase(
+        'slider',
+        anchorEl,
+        `
+        <div class="st-sp-slider">
+            <div class="st-sp-slider-head">
+                <span class="st-sp-slider-t">${esc(title)}</span>
+                <span class="st-set-range-val st-sp-slider-val">${esc(value)}${esc(unit)}</span>
+            </div>
+            <input type="range" class="st-sp-slider-input" min="${min}" max="${max}" step="${step}" value="${value}">
+        </div>`,
+        { preferBelow: true },
+    );
+    if (!el) return;
+    const range = el.querySelector('.st-sp-slider-input');
+    const valEl = el.querySelector('.st-sp-slider-val');
+    bindTouchSafeRange(range, {
+        valEl,
+        unit,
+        onPreview,
+        onCommit,
+    });
+}
+
+let infoHoverTimer = null;
+function bindInfoButtons(root) {
+    if (!root) return;
+    root.addEventListener('click', ev => {
+        const btn = ev.target instanceof Element ? ev.target.closest('.st-set-info-btn') : null;
+        if (!btn) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (infoHoverTimer) {
+            clearTimeout(infoHoverTimer);
+            infoHoverTimer = null;
+        }
+        if (popState?.kind === 'info' && popState.anchorEl === btn && !popState.openedByHover) {
+            closeSettingsPop();
+            return;
+        }
+        openInfoTipPop(btn, btn.dataset.infoTip, { openedByHover: false });
+    });
+
+    if (isHoverFineDevice()) {
+        root.addEventListener(
+            'pointerenter',
+            ev => {
+                const btn = ev.target instanceof Element ? ev.target.closest('.st-set-info-btn') : null;
+                if (!btn || ev.pointerType !== 'mouse') return;
+                if (infoHoverTimer) clearTimeout(infoHoverTimer);
+                if (popState?.kind === 'info' && popState.anchorEl === btn) {
+                    clearPopTimers();
+                    return;
+                }
+                infoHoverTimer = setTimeout(() => {
+                    infoHoverTimer = null;
+                    if (!btn.isConnected) return;
+                    if (popState && popState.kind !== 'info') return;
+                    openInfoTipPop(btn, btn.dataset.infoTip, { openedByHover: true });
+                }, 180);
+            },
+            true,
+        );
+        root.addEventListener(
+            'pointerleave',
+            ev => {
+                const btn = ev.target instanceof Element ? ev.target.closest('.st-set-info-btn') : null;
+                if (!btn || ev.pointerType !== 'mouse') return;
+                if (infoHoverTimer) {
+                    clearTimeout(infoHoverTimer);
+                    infoHoverTimer = null;
+                }
+                if (popState?.kind === 'info' && popState.anchorEl === btn && popState.openedByHover) {
+                    scheduleInfoPopClose();
+                }
+            },
+            true,
+        );
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 设置二级小弹窗 / 手机底部半屏浮层（#st-settings-sheet-modal）           */
+/* ------------------------------------------------------------------ */
+
+let sheetModalEl = null;
+let sheetOpen = false;
+let sheetActiveId = '';
+let sheetCloseCallback = null;
+
+function ensureSettingsSheetModal() {
+    if (sheetModalEl && document.body?.contains(sheetModalEl)) return sheetModalEl;
+    sheetModalEl = document.createElement('div');
+    sheetModalEl.id = SHEET_MODAL_ID;
+    sheetModalEl.className = 'st-shell-root';
+    sheetModalEl.setAttribute('aria-hidden', 'true');
+
+    sheetModalEl.addEventListener('click', ev => {
+        if (ev.target === sheetModalEl) {
+            closeSettingsSheet();
+            return;
+        }
+        const closeBtn = ev.target instanceof Element ? ev.target.closest('[data-sh-act="close"]') : null;
+        if (closeBtn) {
+            closeSettingsSheet();
+        }
+    });
+
+    bindInfoButtons(sheetModalEl);
+    document.body.appendChild(sheetModalEl);
+    return sheetModalEl;
+}
+
+function bindSheetSwipeDismiss(card, handleZone) {
+    if (!(card instanceof HTMLElement) || !(handleZone instanceof HTMLElement)) return;
+    let drag = null;
+    handleZone.addEventListener('pointerdown', e => {
+        if (window.innerWidth > 768) return;
+        if (e.target instanceof Element && e.target.closest('button, a, input')) return;
+        drag = { id: e.pointerId, startY: e.clientY, dy: 0, startTime: Date.now() };
+        card.style.transition = 'none';
+        try {
+            handleZone.setPointerCapture?.(e.pointerId);
+        } catch {
+            /* 忽略 */
+        }
+    });
+    handleZone.addEventListener('pointermove', e => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const dy = Math.max(0, e.clientY - drag.startY);
+        drag.dy = dy;
+        card.style.transform = `translate3d(0, ${dy}px, 0)`;
+    });
+    const finish = (e, cancelled = false) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const d = drag;
+        drag = null;
+        card.style.transition = '';
+        const dt = Math.max(1, Date.now() - d.startTime);
+        const velocity = d.dy / dt;
+        if (!cancelled && (d.dy > 72 || (d.dy > 28 && velocity > 0.45))) {
+            card.style.transform = '';
+            closeSettingsSheet();
+        } else {
+            card.style.transform = '';
+        }
+    };
+    handleZone.addEventListener('pointerup', e => finish(e, false));
+    handleZone.addEventListener('pointercancel', e => finish(e, true));
+}
+
+function openSettingsSheet({ id = '', title = '', wide = false, actionsHtml = '', bodyHtml = '', onMount = null, onClose = null } = {}) {
+    closeSettingsPop();
+    const el = ensureSettingsSheetModal();
+    sheetOpen = true;
+    sheetActiveId = id;
+    sheetCloseCallback = typeof onClose === 'function' ? onClose : null;
+
+    el.innerHTML = `
+        <div class="st-sh-card${wide ? ' is-wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+            <div class="st-sh-grab-zone">
+                <span class="st-sh-grabber" aria-hidden="true"></span>
+                <header class="st-sh-head">
+                    <h3 class="st-sh-title">${esc(title)}</h3>
+                    <div class="st-sh-head-acts">
+                        ${actionsHtml}
+                        <button type="button" class="st-icon-btn st-sh-close-btn" data-sh-act="close" title="关闭" aria-label="关闭">
+                            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </header>
+            </div>
+            <div class="st-sh-body">
+                ${bodyHtml}
+            </div>
+        </div>`;
+
+    el.classList.add('is-open');
+    el.setAttribute('aria-hidden', 'false');
+
+    const card = el.querySelector('.st-sh-card');
+    const grabZone = el.querySelector('.st-sh-grab-zone');
+    const bodyEl = el.querySelector('.st-sh-body');
+    bindSheetSwipeDismiss(card, grabZone);
+    onMount?.({ modalEl: el, cardEl: card, bodyEl });
+}
+
+export function closeSettingsSheet() {
+    closeSettingsPop();
+    const cb = sheetCloseCallback;
+    sheetCloseCallback = null;
+    sheetOpen = false;
+    sheetActiveId = '';
+    if (sheetModalEl) {
+        sheetModalEl.classList.remove('is-open');
+        sheetModalEl.setAttribute('aria-hidden', 'true');
+        sheetModalEl.innerHTML = '';
+    }
+    cb?.();
+}
+
+/* ------------------------------------------------------------------ */
 /* 设置页二次确认警告弹窗（#st-settings-confirm-modal）                  */
 /* ------------------------------------------------------------------ */
 
@@ -205,6 +813,7 @@ function ensureSettingsConfirmModal() {
 }
 
 function openSettingsConfirmModal({ title, lead, items = [], safeNote = '', confirmLabel = '确认', onConfirm } = {}) {
+    closeSettingsPop();
     const el = ensureSettingsConfirmModal();
     confirmModalCallback = typeof onConfirm === 'function' ? onConfirm : null;
     confirmModalOpen = true;
@@ -252,16 +861,36 @@ export function closeSettingsConfirmModal() {
 }
 
 export function handleSettingsModalBack() {
-    if (!confirmModalOpen) return false;
-    closeSettingsConfirmModal();
-    return true;
+    if (confirmModalOpen) {
+        closeSettingsConfirmModal();
+        return true;
+    }
+    if (popState && popEl?.classList.contains('is-open')) {
+        closeSettingsPop();
+        return true;
+    }
+    if (sheetOpen) {
+        closeSettingsSheet();
+        return true;
+    }
+    return false;
 }
 
 export function unmountSettingsConfirmModal() {
     closeSettingsConfirmModal();
+    closeSettingsSheet();
+    closeSettingsPop();
     confirmModalEl?.remove();
     confirmModalEl = null;
+    sheetModalEl?.remove();
+    sheetModalEl = null;
+    popEl?.remove();
+    popEl = null;
 }
+
+/* ------------------------------------------------------------------ */
+/* 摘要文案生成器（实时反馈在主页面导航行右侧）                           */
+/* ------------------------------------------------------------------ */
 
 function resolveSkinPreview(skin, opts) {
     if (typeof skin?.getPreview === 'function') {
@@ -270,6 +899,68 @@ function resolveSkinPreview(skin, opts) {
     }
     return skin?.preview || { bg: '#232630', card: '#2e3240', accent: '#4e94ff', style: 'flat' };
 }
+
+function hasSkinOptionOverrides(skin, rawStored) {
+    if (!skin || !rawStored || typeof rawStored !== 'object') return false;
+    const defaults = skin.defaultOptions || {};
+    for (const [k, v] of Object.entries(rawStored)) {
+        if (Object.hasOwn(defaults, k) && v !== defaults[k]) return true;
+    }
+    return false;
+}
+
+function buildSkinOptsSummary(skin, opts) {
+    if (!skin) return '';
+    const parts = [];
+    if (Array.isArray(skin.variants) && skin.variants.length > 1) {
+        const curV = skin.variants.find(v => v.id === opts.variant) || skin.variants[0];
+        if (curV?.label) parts.push(curV.label);
+    }
+    const flat = flattenSkinControls(skin.controls);
+    for (const ctrl of flat) {
+        if (parts.length >= 2) break;
+        const val = opts[ctrl.key];
+        if (ctrl.type === 'swatches') {
+            const matched = ctrl.items?.find(it => it.id === val);
+            if (matched?.label) parts.push(matched.label);
+        } else if (ctrl.type === 'segment') {
+            const matched = ctrl.options?.find(o => o.value === val);
+            if (matched?.label) parts.push(matched.label);
+        }
+    }
+    return parts.join(' · ') || '自定义';
+}
+
+function buildReaderLayoutSummary(device, p) {
+    const isSingle = device === 'pc' ? p.pcReadLayoutMode === 'single' : p.mobReadLayoutMode !== 'dual';
+    if (isSingle) {
+        const autoHide = device === 'pc' ? p.pcReadAutoHide !== false : p.mobReadAutoHide !== false;
+        return autoHide ? '上下阅读栏 · 自动隐藏' : '上下阅读栏';
+    }
+    if (device === 'mob') {
+        const sideName = TAB_SIDE_LABELS[p.mobReadTabSide || 'right'] || '右侧';
+        return `侧边双栏 · ${sideName}贴边`;
+    }
+    return '侧边双栏';
+}
+
+function buildReadOrderSummary(p) {
+    const order = sanitizeReadSetOrder(p.readSetOrder);
+    if (p.readSetFoldEnabled === false) return `全部展开（${order.length} 项）`;
+    const folded = sanitizeReadSetFolded(p.readSetFolded).filter(id => order.includes(id));
+    const visible = Math.max(0, order.length - folded.length);
+    return folded.length > 0 ? `主栏 ${visible} · 更多 ${folded.length}` : `主栏 ${order.length} 项`;
+}
+
+function buildMobNavSummary(p) {
+    const hub = p.mobHubLayout === 'list' ? '列表菜单' : '网格菜单';
+    const openCount = (p.mobWsFavAutoOpenSub !== false ? 1 : 0) + (p.mobWsSettingsAutoOpenSub ? 1 : 0);
+    return openCount > 0 ? `${hub} · ${openCount} 项自动展开` : hub;
+}
+
+/* ------------------------------------------------------------------ */
+/* 主题画廊与单皮肤自定义控件                                            */
+/* ------------------------------------------------------------------ */
 
 function buildSkinCardsHtml(skins, activeId, skinOptionsMap) {
     return skins
@@ -313,8 +1004,7 @@ function buildSkinVariantFxControlsHtml(skin, curOpts) {
         chunks.push(`
             <div class="st-set-row st-skin-ctrl-stack">
                 <div class="st-set-row-info">
-                    <span class="st-set-row-t">款式配色</span>
-                    <span class="st-set-row-s">切换此主题家族的不同配色与细节风格</span>
+                    ${rowTitleHtml('款式配色', { tip: '切换该主题的不同配色风格' })}
                 </div>
                 <div class="st-skin-swatches">
                     ${skin.variants
@@ -338,20 +1028,29 @@ function buildSkinVariantFxControlsHtml(skin, curOpts) {
     const hasManualFx = skin.controls?.some(c => c.key === 'fx');
     if (Array.isArray(skin.fxPresets) && skin.fxPresets.length > 0 && !hasManualFx) {
         const curFx = curOpts.fx ?? skin.defaultFx ?? 'none';
+        const useSelect = skin.fxPresets.length >= 4;
+        const curLabel = skin.fxPresets.find(fx => fx.id === curFx)?.label || skin.fxPresets[0]?.label || '';
         chunks.push(`
             <div class="st-set-row">
                 <div class="st-set-row-info">
-                    <span class="st-set-row-t">氛围特效</span>
-                    <span class="st-set-row-s">叠加于书架底层的轻量化氛围视觉特效</span>
+                    ${rowTitleHtml('氛围特效', { tip: '选择书架背景的动态效果' })}
                 </div>
-                <div class="st-seg">
-                    ${skin.fxPresets
-                        .map(
-                            fx =>
-                                `<button type="button" data-skin-fx-opt="${esc(fx.id)}"${curFx === fx.id ? ' class="is-active"' : ''}>${esc(fx.label)}</button>`,
-                        )
-                        .join('')}
-                </div>
+                ${
+                    useSelect
+                        ? selectBtnHtml({
+                              label: curLabel,
+                              attrs: 'data-skin-fx-select="1"',
+                              ariaLabel: '选择氛围特效',
+                          })
+                        : `<div class="st-seg">
+                              ${skin.fxPresets
+                                  .map(
+                                      fx =>
+                                          `<button type="button" data-skin-fx-opt="${esc(fx.id)}"${curFx === fx.id ? ' class="is-active"' : ''}>${esc(fx.label)}</button>`,
+                                  )
+                                  .join('')}
+                          </div>`
+                }
             </div>`);
     }
     return chunks.join('');
@@ -367,8 +1066,7 @@ function buildSkinControlHtml(ctrl, curOpts, skinId = '') {
             <details class="st-skin-adv-group" data-skin-group-id="${esc(groupId)}"${isOpen ? ' open' : ''}>
                 <summary class="st-skin-adv-sum">
                     <span class="st-skin-adv-sum-text">
-                        <span class="st-set-row-t">${esc(ctrl.label || '更多微调')}</span>
-                        ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                        ${rowTitleHtml(ctrl.label || '更多微调', { tip: ctrl.desc || '' })}
                     </span>
                     <i class="fa-solid fa-chevron-down st-skin-adv-caret" aria-hidden="true"></i>
                 </summary>
@@ -384,8 +1082,7 @@ function buildSkinControlHtml(ctrl, curOpts, skinId = '') {
         return `
             <div class="st-set-row st-skin-ctrl-stack">
                 <div class="st-set-row-info">
-                    <span class="st-set-row-t">${esc(ctrl.label)}</span>
-                    ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                    ${rowTitleHtml(ctrl.label, { tip: ctrl.desc || '' })}
                 </div>
                 <div class="st-skin-swatches" data-skin-ctrl-swatches="${esc(ctrl.key)}">
                     ${items
@@ -413,8 +1110,7 @@ function buildSkinControlHtml(ctrl, curOpts, skinId = '') {
         return `
             <div class="st-set-row">
                 <div class="st-set-row-info">
-                    <span class="st-set-row-t">${esc(ctrl.label)}</span>
-                    ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                    ${rowTitleHtml(ctrl.label, { tip: ctrl.desc || '' })}
                 </div>
                 <label class="st-skin-color-wrap">
                     <input type="color" class="st-skin-color-input" data-skin-color-key="${esc(ctrl.key)}" value="${esc(hex)}">
@@ -425,20 +1121,29 @@ function buildSkinControlHtml(ctrl, curOpts, skinId = '') {
 
     if (ctrl.type === 'segment') {
         const opts = Array.isArray(ctrl.options) ? ctrl.options : [];
+        const useSelect = opts.length >= 4;
+        const curLabel = opts.find(o => o.value === val)?.label || opts[0]?.label || '';
         return `
             <div class="st-set-row">
                 <div class="st-set-row-info">
-                    <span class="st-set-row-t">${esc(ctrl.label)}</span>
-                    ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                    ${rowTitleHtml(ctrl.label, { tip: ctrl.desc || '' })}
                 </div>
-                <div class="st-seg">
-                    ${opts
-                        .map(
-                            opt =>
-                                `<button type="button" data-skin-seg-key="${esc(ctrl.key)}" data-skin-seg-val="${esc(opt.value)}"${val === opt.value ? ' class="is-active"' : ''}>${esc(opt.label)}</button>`,
-                        )
-                        .join('')}
-                </div>
+                ${
+                    useSelect
+                        ? selectBtnHtml({
+                              label: curLabel,
+                              attrs: `data-skin-select-key="${esc(ctrl.key)}"`,
+                              ariaLabel: ctrl.label,
+                          })
+                        : `<div class="st-seg">
+                              ${opts
+                                  .map(
+                                      opt =>
+                                          `<button type="button" data-skin-seg-key="${esc(ctrl.key)}" data-skin-seg-val="${esc(opt.value)}"${val === opt.value ? ' class="is-active"' : ''}>${esc(opt.label)}</button>`,
+                                  )
+                                  .join('')}
+                          </div>`
+                }
             </div>`;
     }
 
@@ -446,10 +1151,9 @@ function buildSkinControlHtml(ctrl, curOpts, skinId = '') {
         const num = Number(val ?? ctrl.min ?? 0);
         const unit = ctrl.unit || '';
         return `
-            <div class="st-set-row">
+            <div class="st-set-row st-set-range-row">
                 <div class="st-set-row-info">
-                    <span class="st-set-row-t">${esc(ctrl.label)}</span>
-                    ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                    ${rowTitleHtml(ctrl.label, { tip: ctrl.desc || '' })}
                 </div>
                 <div class="st-set-range-wrap">
                     <input type="range" class="st-skin-range-input" data-skin-range-key="${esc(ctrl.key)}" data-skin-range-unit="${esc(unit)}" min="${ctrl.min ?? 0}" max="${ctrl.max ?? 100}" step="${ctrl.step ?? 1}" value="${num}">
@@ -460,112 +1164,78 @@ function buildSkinControlHtml(ctrl, curOpts, skinId = '') {
 
     if (ctrl.type === 'toggle') {
         return `
-            <label class="st-set-row st-set-check-row">
+            <div class="st-set-row">
                 <div class="st-set-row-info">
-                    <span class="st-set-row-t">${esc(ctrl.label)}</span>
-                    ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                    ${rowTitleHtml(ctrl.label, { tip: ctrl.desc || '' })}
                 </div>
-                <input type="checkbox" class="st-skin-toggle-input" data-skin-toggle-key="${esc(ctrl.key)}"${val ? ' checked' : ''}>
-            </label>`;
+                ${switchHtml({
+                    cls: 'st-skin-toggle-input',
+                    attrs: `data-skin-toggle-key="${esc(ctrl.key)}"`,
+                    checked: Boolean(val),
+                    label: ctrl.label,
+                })}
+            </div>`;
     }
 
     return '';
 }
 
-function hasSkinOptionOverrides(skin, rawStored) {
-    if (!skin || !rawStored || typeof rawStored !== 'object') return false;
-    const defaults = skin.defaultOptions || {};
-    for (const [k, v] of Object.entries(rawStored)) {
-        if (Object.hasOwn(defaults, k) && v !== defaults[k]) return true;
-    }
-    return false;
+/* ------------------------------------------------------------------ */
+/* 阅读布局内部片段构建（渲染在二级小弹窗内）                             */
+/* ------------------------------------------------------------------ */
+
+function pct(val, total) {
+    return `${((val / total) * 100).toFixed(2)}%`;
 }
-
-const MOB_LAYOUT_PREF_KEYS = [
-    'mobReadLayoutMode',
-    'mobReadSinglePos',
-    'mobReadAutoHide',
-    'mobReadScrollUpReveal',
-    'mobReadIdleHideSec',
-    'readBlankTapMode',
-    'readExitTwoStep',
-    'mobReadTabSide',
-    'mobReadTabOffset',
-    'mobReadNavDir',
-    'mobReadNavV',
-    'mobReadNavH',
-    'mobReadSetDir',
-    'mobReadSetV',
-    'mobReadSetH',
-    'mobReadDoubleTap',
-];
-
-const PC_LAYOUT_PREF_KEYS = [
-    'pcReadLayoutMode',
-    'pcReadSinglePos',
-    'pcReadAutoHide',
-    'pcReadScrollUpReveal',
-    'pcReadIdleHideSec',
-    'readBlankTapMode',
-    'readExitTwoStep',
-    'pcReadNavDir',
-    'pcReadNavV',
-    'pcReadNavH',
-    'pcReadSetDir',
-    'pcReadSetV',
-    'pcReadSetH',
-];
 
 function buildSingleModeControlsHtml(device, p) {
     const autoHide = device === 'pc' ? p.pcReadAutoHide !== false : p.mobReadAutoHide !== false;
     const scrollUpReveal = device === 'pc' ? p.pcReadScrollUpReveal !== false : p.mobReadScrollUpReveal !== false;
     const rawIdle = device === 'pc' ? p.pcReadIdleHideSec : p.mobReadIdleHideSec;
     const idleSec = Number.isFinite(Number(rawIdle)) ? Math.round(Number(rawIdle)) : 5;
+    const idleLabel = IDLE_HIDE_OPTIONS.find(o => Number(o.value) === idleSec)?.label || `${idleSec} 秒`;
     const tapMode = p.readBlankTapMode || 'single';
 
     return `
         <div class="st-set-group-list st-rl-single-opts">
-            <label class="st-set-row st-set-check-row">
-                <div class="st-set-row-info">
-                    <span class="st-set-row-t">下滑阅读时自动隐藏</span>
-                    <span class="st-set-row-s">向下滑动正文时自动隐藏顶栏，并在右下角保留跳转按钮</span>
-                </div>
-                <input type="checkbox" class="st-set-rl-autohide" data-rl-single-dev="${device}"${autoHide ? ' checked' : ''}>
-            </label>
-
-            <label class="st-set-row st-set-check-row">
-                <div class="st-set-row-info">
-                    <span class="st-set-row-t">向上滚动时自动展开</span>
-                    <span class="st-set-row-s">隐藏状态下向上滑动正文时自动展开顶栏与跳转按钮</span>
-                </div>
-                <input type="checkbox" class="st-set-rl-scrollup" data-rl-single-dev="${device}"${scrollUpReveal ? ' checked' : ''}>
-            </label>
-
             <div class="st-set-row">
                 <div class="st-set-row-info">
-                    <span class="st-set-row-t">无操作自动隐藏</span>
-                    <span class="st-set-row-s">页面静止无操作达到设定时长后自动隐藏顶栏与跳转按钮</span>
+                    ${rowTitleHtml('下滑阅读时自动隐藏', { tip: '向下滑动正文时自动收起阅读栏' })}
                 </div>
-                <div class="st-seg">
-                    ${[
-                        [0, '关闭'],
-                        [3, '3秒'],
-                        [5, '5秒'],
-                        [10, '10秒'],
-                        [15, '15秒'],
-                    ]
-                        .map(
-                            ([sec, label]) =>
-                                `<button type="button" data-rl-idle-dev="${device}" data-rl-idle-sec="${sec}"${idleSec === sec ? ' class="is-active"' : ''}>${label}</button>`,
-                        )
-                        .join('')}
-                </div>
+                ${switchHtml({
+                    cls: 'st-set-rl-autohide',
+                    attrs: `data-rl-single-dev="${device}"`,
+                    checked: autoHide,
+                    label: '下滑阅读时自动隐藏',
+                })}
             </div>
 
             <div class="st-set-row">
                 <div class="st-set-row-info">
-                    <span class="st-set-row-t">点击聊天空白处显隐</span>
-                    <span class="st-set-row-s">轻点阅读区空白处快速切换顶栏与跳转按钮展开与隐藏</span>
+                    ${rowTitleHtml('向上滚动时自动展开', { tip: '向上滑动正文时重新显示阅读栏' })}
+                </div>
+                ${switchHtml({
+                    cls: 'st-set-rl-scrollup',
+                    attrs: `data-rl-single-dev="${device}"`,
+                    checked: scrollUpReveal,
+                    label: '向上滚动时自动展开',
+                })}
+            </div>
+
+            <div class="st-set-row">
+                <div class="st-set-row-info">
+                    ${rowTitleHtml('无操作自动隐藏', { tip: '一段时间无操作后自动收起阅读栏' })}
+                </div>
+                ${selectBtnHtml({
+                    label: idleLabel,
+                    attrs: `data-rl-idle-select="${device}"`,
+                    ariaLabel: '无操作自动隐藏时间',
+                })}
+            </div>
+
+            <div class="st-set-row">
+                <div class="st-set-row-info">
+                    ${rowTitleHtml('点击聊天空白处显隐', { tip: '点击聊天空白处显示或隐藏阅读栏' })}
                 </div>
                 <div class="st-seg">
                     <button type="button" data-rl-blank-tap="single"${tapMode === 'single' ? ' class="is-active"' : ''}>单击</button>
@@ -574,57 +1244,6 @@ function buildSingleModeControlsHtml(device, p) {
                 </div>
             </div>
         </div>`;
-}
-
-function buildReadOrderListHtml(p) {
-    const order = sanitizeReadSetOrder(p.readSetOrder);
-    const foldEnabled = p.readSetFoldEnabled !== false;
-    const foldedSet = new Set(sanitizeReadSetFolded(p.readSetFolded));
-    const showFav = p.showWorkspaceFavorites !== false;
-
-    return order
-        .map((id, idx) => {
-            const meta = READ_SET_ITEM_MAP.get(id);
-            if (!meta) return '';
-            const isFolded = foldedSet.has(id);
-            const isFavOff = id === 'favorites' && !showFav;
-            return `
-                <div class="st-rl-order-item${isFolded && foldEnabled ? ' is-folded' : ''}${isFavOff ? ' is-muted' : ''}" data-order-id="${esc(id)}">
-                    <span class="st-rl-order-drag" title="拖动调整顺序" aria-hidden="true">
-                        <i class="fa-solid fa-grip-vertical"></i>
-                    </span>
-                    <i class="${esc(meta.icon)} st-rl-order-ico" aria-hidden="true"></i>
-                    <span class="st-rl-order-name">${esc(meta.label)}</span>
-                    ${isFavOff ? '<span class="st-rl-order-tag">已关闭</span>' : ''}
-                    <div class="st-rl-order-acts">
-                        <button type="button" class="st-rl-move-btn" data-order-move="up" data-order-id="${esc(id)}" title="上移" aria-label="上移"${idx === 0 ? ' disabled' : ''}>
-                            <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
-                        </button>
-                        <button type="button" class="st-rl-move-btn" data-order-move="down" data-order-id="${esc(id)}" title="下移" aria-label="下移"${idx === order.length - 1 ? ' disabled' : ''}>
-                            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
-                        </button>
-                        ${
-                            foldEnabled
-                                ? `<button type="button" class="st-rl-fold-btn${isFolded ? ' is-folded' : ''}" data-order-fold="${esc(id)}" title="${isFolded ? '点击放到主栏显示' : '点击收纳到更多弹层'}">
-                                       ${isFolded ? '收进更多' : '主栏显示'}
-                                   </button>`
-                                : ''
-                        }
-                    </div>
-                </div>`;
-        })
-        .join('');
-}
-
-const TAB_SIDE_LABELS = {
-    left: '左侧',
-    right: '右侧',
-    top: '顶部',
-    bottom: '底部',
-};
-
-function pct(val, total) {
-    return `${((val / total) * 100).toFixed(2)}%`;
 }
 
 function buildPlaceSegHtml(device, role, place) {
@@ -736,63 +1355,452 @@ function buildTabOffsetSectionHtml(p) {
         </div>`;
 }
 
-function initReaderLayoutCard(card, isMobDevice, uiState = null) {
-    if (!card) return;
-    let activeDev = uiState?.activeDev === 'pc' || uiState?.activeDev === 'mob' ? uiState.activeDev : isMobDevice ? 'mob' : 'pc'; // pc | mob
-    let simMode = uiState?.simMode === 'collapsed' || uiState?.simMode === 'expanded' ? uiState.simMode : 'expanded'; // expanded | collapsed (mobile preview)
-    const syncUiState = () => {
-        if (uiState) {
-            uiState.activeDev = activeDev;
-            uiState.simMode = simMode;
-        }
-    };
-    syncUiState();
+function buildReadOrderListHtml(p) {
+    const order = sanitizeReadSetOrder(p.readSetOrder);
+    const foldEnabled = p.readSetFoldEnabled !== false;
+    const foldedSet = new Set(sanitizeReadSetFolded(p.readSetFolded));
+    const showFav = p.showWorkspaceFavorites !== false;
 
+    return order
+        .map((id, idx) => {
+            const meta = READ_SET_ITEM_MAP.get(id);
+            if (!meta) return '';
+            const isFolded = foldedSet.has(id);
+            const isFavOff = id === 'favorites' && !showFav;
+            return `
+                <div class="st-rl-order-item${isFolded && foldEnabled ? ' is-folded' : ''}${isFavOff ? ' is-muted' : ''}" data-order-id="${esc(id)}">
+                    <span class="st-rl-order-drag" title="拖动调整顺序" aria-hidden="true">
+                        <i class="fa-solid fa-grip-vertical"></i>
+                    </span>
+                    <i class="${esc(meta.icon)} st-rl-order-ico" aria-hidden="true"></i>
+                    <span class="st-rl-order-name">${esc(meta.label)}</span>
+                    ${isFavOff ? '<span class="st-rl-order-tag">已关闭</span>' : ''}
+                    <div class="st-rl-order-acts">
+                        <button type="button" class="st-rl-move-btn" data-order-move="up" data-order-id="${esc(id)}" title="上移" aria-label="上移"${idx === 0 ? ' disabled' : ''}>
+                            <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+                        </button>
+                        <button type="button" class="st-rl-move-btn" data-order-move="down" data-order-id="${esc(id)}" title="下移" aria-label="下移"${idx === order.length - 1 ? ' disabled' : ''}>
+                            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                        </button>
+                        ${
+                            foldEnabled
+                                ? `<button type="button" class="st-rl-fold-btn${isFolded ? ' is-folded' : ''}" data-order-fold="${esc(id)}" title="${isFolded ? '放到主栏显示' : '收进「更多」菜单'}">
+                                       ${isFolded ? '收进更多' : '主栏显示'}
+                                   </button>`
+                                : ''
+                        }
+                    </div>
+                </div>`;
+        })
+        .join('');
+}
+
+/* ------------------------------------------------------------------ */
+/* 二级小弹窗构造器（主题自定义 / 另一设备宽度 / 阅读布局 / 排序 / 手机导航） */
+/* ------------------------------------------------------------------ */
+
+function buildSkinMiniPreviewHtml(skin, opts) {
+    const pv = resolveSkinPreview(skin, opts);
+    const styleKind = pv.style || 'flat';
+    return `
+        <span class="st-skin-preview st-skin-mini-pv is-${esc(styleKind)}" style="--pv-bg:${esc(pv.bg || '#232630')};--pv-card:${esc(pv.card || '#ffffff')};--pv-accent:${esc(pv.accent || '#4e94ff')}" aria-hidden="true">
+            <span class="st-skin-pv-bar"></span>
+            <span class="st-skin-pv-body">
+                <span class="st-skin-pv-tile"></span>
+                <span class="st-skin-pv-tile"></span>
+            </span>
+        </span>`;
+}
+
+function skinHasOptsSheet(skin) {
+    if (!skin) return false;
+    const hasVariantControls =
+        (Array.isArray(skin.variants) &&
+            skin.variants.length > 1 &&
+            !skin.controls?.some(c => c.key === 'variant')) ||
+        (Array.isArray(skin.fxPresets) &&
+            skin.fxPresets.length > 0 &&
+            !skin.controls?.some(c => c.key === 'fx'));
+    const hasSkinControls = Array.isArray(skin.controls) && skin.controls.length > 0;
+    return hasSkinControls || hasVariantControls || Boolean(skin?.capabilities?.reader);
+}
+
+function openThemeGallerySheet(session) {
+    const p = getPrefs();
+    const allSkins = getAllSkins();
+    const activeSkin = getSkinById(p.skin);
+    const hasOpts = skinHasOptsSheet(activeSkin);
+    const optsLabel = activeSkin?.optionsTitle || '自定义';
+    const desc = activeSkin?.description || '跟随酒馆当前主题与自定义样式';
+
+    const actionsHtml = hasOpts
+        ? `<button type="button" class="st-btn st-btn-ghost st-sh-act-btn st-skin-open-opts">
+               <i class="fa-solid fa-sliders" aria-hidden="true"></i><span>${esc(optsLabel)}</span>
+           </button>`
+        : '';
+
+    const bodyHtml = `
+        <div class="st-skin-grid" role="group" aria-label="选择界面主题">
+            ${buildSkinCardsHtml(allSkins, activeSkin.id, p.skinOptions)}
+        </div>
+        <p class="st-skin-gallery-desc">${esc(desc)}</p>`;
+
+    openSettingsSheet({
+        id: 'theme-gallery',
+        title: '界面主题',
+        actionsHtml,
+        bodyHtml,
+        onMount: ({ modalEl, bodyEl }) => {
+            modalEl.querySelector('.st-skin-open-opts')?.addEventListener('click', () => {
+                openThemeOptsSheet(activePageSession || session);
+            });
+
+            for (const btn of bodyEl.querySelectorAll('[data-skin]')) {
+                btn.addEventListener('click', () => {
+                    const skinId = btn.dataset.skin;
+                    const targetSkin = getSkinById(skinId, { includeLocked: true });
+                    if (targetSkin?.locked) {
+                        globalThis.toastr?.info?.(targetSkin.lockedReason || '该主题尚未完成，敬请期待');
+                        return;
+                    }
+                    if (skinId === getPrefs().skin) return;
+                    setPref('skin', skinId);
+                    session?.commitSkin?.();
+                    openThemeGallerySheet(activePageSession || session);
+                });
+            }
+        },
+    });
+}
+
+function openThemeOptsSheet(session) {
+    const p = getPrefs();
+    const activeSkin = getSkinById(p.skin);
+    const curOpts = resolveSkinOptions(activeSkin, p.skinOptions?.[activeSkin.id]);
+    const isDual = Boolean(activeSkin?.capabilities?.reader);
+    const hasVariantControls =
+        (Array.isArray(activeSkin.variants) &&
+            activeSkin.variants.length > 1 &&
+            !activeSkin.controls?.some(c => c.key === 'variant')) ||
+        (Array.isArray(activeSkin.fxPresets) &&
+            activeSkin.fxPresets.length > 0 &&
+            !activeSkin.controls?.some(c => c.key === 'fx'));
+    const hasSkinControls = Array.isArray(activeSkin.controls) && activeSkin.controls.length > 0;
+    const skinModified =
+        (hasSkinControls || hasVariantControls) && hasSkinOptionOverrides(activeSkin, p.skinOptions?.[activeSkin.id]);
+
+    const actionsHtml = `
+        ${
+            isDual
+                ? `<button type="button" class="st-btn st-btn-ghost st-sh-act-btn st-skin-export-native" title="将当前配色与样式保存为酒馆独立主题">
+                       <i class="fa-solid fa-file-export" aria-hidden="true"></i><span>导出主题</span>
+                   </button>`
+                : ''
+        }
+        ${
+            skinModified
+                ? `<button type="button" class="st-btn st-btn-ghost st-sh-act-btn st-skin-opts-reset">
+                       <i class="fa-solid fa-rotate-left" aria-hidden="true"></i><span>恢复默认</span>
+                   </button>`
+                : ''
+        }`;
+
+    const bodyHtml = `
+        <div class="st-set-group-list">
+            ${buildSkinVariantFxControlsHtml(activeSkin, curOpts)}
+            ${(activeSkin.controls || []).map(ctrl => buildSkinControlHtml(ctrl, curOpts, activeSkin.id)).join('')}
+        </div>`;
+
+    openSettingsSheet({
+        id: 'theme-opts',
+        title: activeSkin.optionsTitle || `${activeSkin.label || '主题'}自定义`,
+        actionsHtml,
+        bodyHtml,
+        onMount: ({ modalEl, bodyEl }) => {
+            const flatControls = flattenSkinControls(activeSkin.controls);
+            const ctrlByKey = new Map(flatControls.map(c => [c.key, c]));
+
+            const syncPreviewAndSummary = nextOpts => {
+                session?.syncSkinPreview?.(activeSkin, nextOpts);
+                session?.syncSummaries?.();
+            };
+
+            const refreshSheet = () => {
+                const prevScroll = bodyEl?.scrollTop || 0;
+                openThemeOptsSheet(session);
+                const nextBody = sheetModalEl?.querySelector('.st-sh-body');
+                if (nextBody) nextBody.scrollTop = prevScroll;
+                session?.syncSummaries?.();
+            };
+
+            modalEl.querySelector('.st-skin-export-native')?.addEventListener('click', async () => {
+                const exportRes = await exportSkinAsNativeTheme({ skinId: activeSkin.id });
+                if (exportRes?.ok) {
+                    globalThis.toastr?.success?.(`已保存独立酒馆主题「${exportRes.name}」`);
+                } else {
+                    globalThis.toastr?.warning?.(exportRes?.reason || '导出酒馆主题失败');
+                }
+            });
+
+            modalEl.querySelector('.st-skin-opts-reset')?.addEventListener('click', () => {
+                resetSkinOptions(activeSkin.id);
+                if (activeSkin.capabilities?.reader) {
+                    applySkin({ syncNative: true, onThemeReady: () => session?.onSkinChange?.() });
+                } else {
+                    refreshSkinTokens(activeSkin.id);
+                }
+                session?.onSkinChange?.();
+                syncPreviewAndSummary(resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id)));
+                refreshSheet();
+            });
+
+            for (const grp of bodyEl.querySelectorAll('.st-skin-adv-group[data-skin-group-id]')) {
+                grp.addEventListener('toggle', () => {
+                    const gid = grp.dataset.skinGroupId;
+                    if (!gid) return;
+                    if (grp.open) openSkinAdvGroups.add(gid);
+                    else openSkinAdvGroups.delete(gid);
+                });
+            }
+
+            for (const btn of bodyEl.querySelectorAll('[data-skin-variant-opt]')) {
+                btn.addEventListener('click', () => {
+                    const val = btn.dataset.skinVariantOpt;
+                    patchSkinOptions(activeSkin.id, { variant: val });
+                    if (activeSkin.capabilities?.reader && getPrefs().skinScope !== 'shell') {
+                        applySkin({ syncNative: true, onThemeReady: () => session?.onSkinChange?.() });
+                    } else {
+                        refreshSkinTokens(activeSkin.id);
+                    }
+                    session?.onSkinChange?.();
+                    syncPreviewAndSummary(resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id)));
+                    refreshSheet();
+                });
+            }
+
+            for (const btn of bodyEl.querySelectorAll('[data-skin-fx-opt]')) {
+                btn.addEventListener('click', () => {
+                    const val = btn.dataset.skinFxOpt;
+                    patchSkinOptions(activeSkin.id, { fx: val });
+                    refreshSkinTokens(activeSkin.id);
+                    session?.onSkinChange?.();
+                    setActiveSegButton(btn, '[data-skin-fx-opt]');
+                    syncPreviewAndSummary(resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id)));
+                });
+            }
+
+            const fxSelBtn = bodyEl.querySelector('[data-skin-fx-select]');
+            fxSelBtn?.addEventListener('click', () => {
+                const liveOpts = resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id));
+                const curFx = liveOpts.fx ?? activeSkin.defaultFx ?? 'none';
+                openSelectMenuPop(
+                    fxSelBtn,
+                    activeSkin.fxPresets.map(f => ({ value: f.id, label: f.label })),
+                    curFx,
+                    val => {
+                        patchSkinOptions(activeSkin.id, { fx: val });
+                        refreshSkinTokens(activeSkin.id);
+                        session?.onSkinChange?.();
+                        const labelEl = fxSelBtn.querySelector('.st-set-select-label');
+                        const matched = activeSkin.fxPresets.find(f => f.id === val);
+                        if (labelEl && matched) labelEl.textContent = matched.label;
+                        syncPreviewAndSummary(resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id)));
+                    },
+                );
+            });
+
+            for (const btn of bodyEl.querySelectorAll('[data-skin-swatch-key]')) {
+                btn.addEventListener('click', () => {
+                    const key = btn.dataset.skinSwatchKey;
+                    const itemId = btn.dataset.skinSwatchId;
+                    const ctrl = ctrlByKey.get(key);
+                    const item = ctrl?.items?.find(it => it.id === itemId);
+                    if (!item) return;
+                    const patch =
+                        item.patch && typeof item.patch === 'object'
+                            ? { [key]: item.id, ...item.patch }
+                            : { [key]: item.id };
+                    patchSkinOptions(activeSkin.id, patch);
+                    refreshSkinTokens(activeSkin.id);
+                    session?.onSkinChange?.();
+                    syncPreviewAndSummary(resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id)));
+                    refreshSheet();
+                });
+            }
+
+            const applySkinSegValue = (key, val) => {
+                const ctrl = ctrlByKey.get(key);
+                const opt = ctrl?.options?.find(o => o.value === val);
+                const liveOpts = resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id));
+                const extra = typeof ctrl?.onChangePatch === 'function' ? ctrl.onChangePatch(val, liveOpts) : null;
+                patchSkinOptions(activeSkin.id, { [key]: val, ...(extra || null) });
+                if (ctrl?.syncNative && activeSkin.capabilities?.reader) {
+                    applySkin({ syncNative: true, onThemeReady: () => session?.onSkinChange?.() });
+                } else {
+                    refreshSkinTokens(activeSkin.id);
+                }
+                session?.onSkinChange?.();
+                syncPreviewAndSummary(resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id)));
+                if (opt?.openModule && typeof session?.onOpenModule === 'function') {
+                    closeSettingsSheet();
+                    session.onOpenModule(opt.openModule);
+                    return true;
+                }
+                return false;
+            };
+
+            for (const btn of bodyEl.querySelectorAll('[data-skin-seg-key]')) {
+                btn.addEventListener('click', () => {
+                    const key = btn.dataset.skinSegKey;
+                    const val = btn.dataset.skinSegVal;
+                    if (applySkinSegValue(key, val)) return;
+                    setActiveSegButton(btn, `[data-skin-seg-key="${key}"]`);
+                    refreshSheet();
+                });
+            }
+
+            for (const selBtn of bodyEl.querySelectorAll('[data-skin-select-key]')) {
+                selBtn.addEventListener('click', () => {
+                    const key = selBtn.dataset.skinSelectKey;
+                    const ctrl = ctrlByKey.get(key);
+                    if (!ctrl) return;
+                    const liveOpts = resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id));
+                    openSelectMenuPop(selBtn, ctrl.options || [], liveOpts[key], val => {
+                        if (applySkinSegValue(key, val)) return;
+                        const labelEl = selBtn.querySelector('.st-set-select-label');
+                        const matched = ctrl.options?.find(o => o.value === val);
+                        if (labelEl && matched) labelEl.textContent = matched.label;
+                        refreshSheet();
+                    });
+                });
+            }
+
+            for (const input of bodyEl.querySelectorAll('.st-skin-color-input')) {
+                const key = input.dataset.skinColorKey;
+                const ctrl = ctrlByKey.get(key);
+                const hexEl = bodyEl.querySelector(`[data-skin-color-hex='${key}']`);
+                const buildPatch = val => {
+                    const extra =
+                        typeof ctrl?.onChangePatch === 'function' ? ctrl.onChangePatch(val, getSkinOptions(activeSkin.id)) : null;
+                    return { [key]: val, ...(extra || null) };
+                };
+                input.addEventListener('input', () => {
+                    const val = String(input.value || '').toLowerCase();
+                    if (hexEl) hexEl.textContent = val.toUpperCase();
+                    const patch = buildPatch(val);
+                    const previewOpts = resolveSkinOptions(activeSkin, { ...getSkinOptions(activeSkin.id), ...patch });
+                    refreshSkinTokens(activeSkin.id, previewOpts);
+                    syncPreviewAndSummary(previewOpts);
+                });
+                input.addEventListener('change', () => {
+                    const val = String(input.value || '').toLowerCase();
+                    patchSkinOptions(activeSkin.id, buildPatch(val));
+                    refreshSkinTokens(activeSkin.id);
+                    session?.onSkinChange?.();
+                    syncPreviewAndSummary(resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id)));
+                    refreshSheet();
+                });
+            }
+
+            for (const range of bodyEl.querySelectorAll('.st-skin-range-input')) {
+                const key = range.dataset.skinRangeKey;
+                const unit = range.dataset.skinRangeUnit || '';
+                const valEl = bodyEl.querySelector(`[data-skin-range-val='${key}']`);
+                bindTouchSafeRange(range, {
+                    valEl,
+                    unit,
+                    onPreview: num => {
+                        const previewOpts = resolveSkinOptions(activeSkin, { ...getSkinOptions(activeSkin.id), [key]: num });
+                        refreshSkinTokens(activeSkin.id, previewOpts);
+                        syncPreviewAndSummary(previewOpts);
+                    },
+                    onCommit: num => {
+                        patchSkinOptions(activeSkin.id, { [key]: num });
+                        refreshSkinTokens(activeSkin.id);
+                        session?.onSkinChange?.();
+                        syncPreviewAndSummary(resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id)));
+                    },
+                });
+            }
+
+            for (const chk of bodyEl.querySelectorAll('.st-skin-toggle-input')) {
+                chk.addEventListener('change', () => {
+                    const key = chk.dataset.skinToggleKey;
+                    patchSkinOptions(activeSkin.id, { [key]: chk.checked });
+                    refreshSkinTokens(activeSkin.id);
+                    session?.onSkinChange?.();
+                    syncPreviewAndSummary(resolveSkinOptions(activeSkin, getSkinOptions(activeSkin.id)));
+                    refreshSheet();
+                });
+            }
+        },
+    });
+}
+
+function openOtherWidthSheet(session) {
+    const p = getPrefs();
+    const isMob = window.innerWidth <= 768;
+    const targetMob = !isMob;
+    const title = targetMob ? '手机端卡片宽度' : '电脑端卡片宽度';
+    const prefKey = targetMob ? 'cardWidthMobile' : 'cardWidthDesktop';
+    const min = targetMob ? 86 : 124;
+    const max = targetMob ? 186 : 260;
+    const curVal = targetMob ? p.cardWidthMobile : p.cardWidthDesktop;
+    const tip = targetMob ? '手机与窄屏下封面墙每张卡片的最小宽度' : '宽屏下封面墙每张卡片的最小宽度';
+
+    openSettingsSheet({
+        id: 'other-width',
+        title,
+        bodyHtml: `
+            <div class="st-set-group-list">
+                <div class="st-set-row st-set-range-row">
+                    <div class="st-set-row-info">
+                        ${rowTitleHtml(title, { tip })}
+                    </div>
+                    <div class="st-set-range-wrap">
+                        <input type="range" class="st-other-width-range" min="${min}" max="${max}" step="4" value="${curVal}">
+                        <span class="st-set-range-val st-other-width-val">${curVal}px</span>
+                    </div>
+                </div>
+            </div>`,
+        onMount: ({ bodyEl }) => {
+            const range = bodyEl.querySelector('.st-other-width-range');
+            const valEl = bodyEl.querySelector('.st-other-width-val');
+            bindTouchSafeRange(range, {
+                valEl,
+                unit: 'px',
+                onCommit: v => {
+                    setPref(prefKey, v);
+                    session?.syncSummaries?.();
+                },
+            });
+        },
+    });
+}
+
+function openReaderLayoutSheet(device, session) {
+    const isPc = device === 'pc';
+    const title = isPc ? '电脑端阅读栏布局' : '手机端阅读栏布局';
     const liveDrawerCount = document.querySelectorAll('#top-settings-holder > .drawer').length;
     const setCount = Math.max(8, liveDrawerCount > 0 ? liveDrawerCount + 1 : 10);
-
     const pcSheldLeftPct = pct(DESKTOP_SIM_VIEWPORT.sheldLeft, DESKTOP_SIM_VIEWPORT.width);
     const pcSheldWidthPct = pct(
         DESKTOP_SIM_VIEWPORT.sheldRight - DESKTOP_SIM_VIEWPORT.sheldLeft,
         DESKTOP_SIM_VIEWPORT.width,
     );
 
-    card.innerHTML = `
-        <header class="st-set-card-head">
-            <div class="st-phone-card-head-row">
-                <div class="st-set-card-title-row">
-                    <i class="fa-solid fa-sliders" aria-hidden="true"></i>
-                    <h3 class="st-set-card-h">阅读与交互</h3>
-                </div>
-                <button type="button" class="st-btn st-btn-ghost st-phone-reset-btn">
-                    <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认
-                </button>
-            </div>
-            <p class="st-set-card-desc">分别调整电脑端与手机/窄屏阅读页的导航栏、设置栏位置与排布</p>
-        </header>
+    const actionsHtml = `
+        <button type="button" class="st-btn st-btn-ghost st-sh-act-btn st-phone-reset-btn">
+            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i><span>恢复默认</span>
+        </button>`;
 
-        <div class="st-rl-dev-bar">
-            <div class="st-seg st-rl-dev-tabs" role="tablist" aria-label="选择设备端">
-                <button type="button" role="tab" data-rl-tab="pc">
-                    <i class="fa-solid fa-desktop" aria-hidden="true"></i>
-                    <span>电脑端</span>
-                    ${!isMobDevice ? '<span class="st-set-badge-now">当前</span>' : ''}
-                </button>
-                <button type="button" role="tab" data-rl-tab="mob">
-                    <i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i>
-                    <span>手机 / 窄屏端</span>
-                    ${isMobDevice ? '<span class="st-set-badge-now">当前</span>' : ''}
-                </button>
-            </div>
-            <span class="st-rl-dev-hint"></span>
-        </div>
-
-        <div class="st-rl-pane st-rl-pane-pc">
+    const bodyHtml = isPc
+        ? `
+        <div class="st-rl-sheet">
             <div class="st-set-group-list st-rl-mode-bar">
                 <div class="st-set-row">
                     <div class="st-set-row-info">
-                        <span class="st-set-row-t">布局方式</span>
-                        <span class="st-set-row-s">上下阅读栏将返回、头像详情与设置项置顶，消息顶/底小按钮置于输入框上方；侧边双栏保持经典磁吸</span>
+                        ${rowTitleHtml('布局方式', { tip: '上下阅读栏收纳在顶部；侧边双栏分列在页面两侧' })}
                     </div>
                     <div class="st-seg">
                         <button type="button" data-rl-mode-dev="pc" data-rl-mode="single">上下阅读栏</button>
@@ -800,9 +1808,7 @@ function initReaderLayoutCard(card, isMobDevice, uiState = null) {
                     </div>
                 </div>
             </div>
-
             <div class="st-rl-pc-single-wrap"></div>
-
             <div class="st-pc-editor">
                 <div class="st-pc-sim-col">
                     <div class="st-pc-frame" aria-label="电脑端阅读页布局预览">
@@ -815,19 +1821,9 @@ function initReaderLayoutCard(card, isMobDevice, uiState = null) {
                         <div class="st-pc-screen">
                             <div class="st-pc-sheld" style="left:${pcSheldLeftPct};width:${pcSheldWidthPct}" aria-hidden="true">
                                 <div class="st-phone-chat is-desktop">
-                                    <div class="st-phone-bubble is-user">
-                                        <span class="st-phone-line"></span>
-                                        <span class="st-phone-line is-short"></span>
-                                    </div>
-                                    <div class="st-phone-bubble is-char">
-                                        <span class="st-phone-line"></span>
-                                        <span class="st-phone-line"></span>
-                                        <span class="st-phone-line is-short"></span>
-                                    </div>
-                                    <div class="st-phone-bubble is-char">
-                                        <span class="st-phone-line"></span>
-                                        <span class="st-phone-line is-short"></span>
-                                    </div>
+                                    <div class="st-phone-bubble is-user"><span class="st-phone-line"></span><span class="st-phone-line is-short"></span></div>
+                                    <div class="st-phone-bubble is-char"><span class="st-phone-line"></span><span class="st-phone-line"></span><span class="st-phone-line is-short"></span></div>
+                                    <div class="st-phone-bubble is-char"><span class="st-phone-line"></span><span class="st-phone-line is-short"></span></div>
                                 </div>
                                 <div class="st-phone-input is-desktop">
                                     <span class="st-phone-input-field">输入框区域</span>
@@ -850,30 +1846,24 @@ function initReaderLayoutCard(card, isMobDevice, uiState = null) {
                     </div>
                     <div class="st-phone-sim-status st-pc-sim-status"></div>
                 </div>
-
                 <div class="st-phone-ctrl-col">
                     <div class="st-phone-sec" data-sec="pc-nav">
-                        <div class="st-phone-sec-head">
-                            <span class="st-phone-sec-title">导航栏（返回 / 详情 / 跳转）</span>
-                        </div>
+                        <div class="st-phone-sec-head"><span class="st-phone-sec-title">导航栏</span></div>
                         <div class="st-phone-sec-body st-pc-nav-body"></div>
                     </div>
                     <div class="st-phone-sec" data-sec="pc-set">
-                        <div class="st-phone-sec-head">
-                            <span class="st-phone-sec-title">设置栏（预设 / API / 世界书等）</span>
-                        </div>
+                        <div class="st-phone-sec-head"><span class="st-phone-sec-title">设置栏</span></div>
                         <div class="st-phone-sec-body st-pc-set-body"></div>
                     </div>
                 </div>
             </div>
-        </div>
-
-        <div class="st-rl-pane st-rl-pane-mob">
+        </div>`
+        : `
+        <div class="st-rl-sheet">
             <div class="st-set-group-list st-rl-mode-bar">
                 <div class="st-set-row">
                     <div class="st-set-row-info">
-                        <span class="st-set-row-t">布局方式</span>
-                        <span class="st-set-row-s">上下阅读栏支持单击空白与上下滑动显隐；侧边双栏使用经典贴边按钮</span>
+                        ${rowTitleHtml('布局方式', { tip: '上下阅读栏可滑动或点空白处显隐；侧边双栏通过贴边按钮展开' })}
                     </div>
                     <div class="st-seg">
                         <button type="button" data-rl-mode-dev="mob" data-rl-mode="single">上下阅读栏</button>
@@ -881,627 +1871,688 @@ function initReaderLayoutCard(card, isMobDevice, uiState = null) {
                     </div>
                 </div>
             </div>
-
             <div class="st-rl-mob-single-wrap"></div>
-
             <div class="st-rl-mob-dual-wrap">
-            <div class="st-set-group-list st-rl-mob-opts">
-                <label class="st-set-row st-set-check-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">双击聊天区展开工具栏</span>
-                        <span class="st-set-row-s">收起时双击聊天空白处即可快速展开</span>
+                <div class="st-set-group-list st-rl-mob-opts">
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('双击聊天区展开工具栏', { tip: '收起时双击聊天空白处即可快速展开' })}
+                        </div>
+                        ${switchHtml({ cls: 'st-set-mob-dbltap', label: '双击聊天区展开工具栏' })}
                     </div>
-                    <input type="checkbox" class="st-set-mob-dbltap">
-                </label>
-            </div>
-
-            <div class="st-phone-editor">
-                <div class="st-phone-sim-col">
-                    <div class="st-seg st-phone-sim-tabs">
-                        <button type="button" data-sim-mode="expanded">展开态</button>
-                        <button type="button" data-sim-mode="collapsed">收起态</button>
-                    </div>
-                    <div class="st-phone-frame" aria-label="手机阅读页布局预览">
-                        <div class="st-phone-notch" aria-hidden="true"></div>
-                        <div class="st-phone-screen">
-                            <div class="st-phone-safe-top" aria-hidden="true"></div>
-                            <div class="st-phone-chat" aria-hidden="true">
-                                <div class="st-phone-bubble is-user">
-                                    <span class="st-phone-line"></span>
-                                    <span class="st-phone-line is-short"></span>
+                </div>
+                <div class="st-phone-editor">
+                    <div class="st-phone-sim-col">
+                        <div class="st-seg st-phone-sim-tabs">
+                            <button type="button" data-sim-mode="expanded">展开态</button>
+                            <button type="button" data-sim-mode="collapsed">收起态</button>
+                        </div>
+                        <div class="st-phone-frame" aria-label="手机阅读页布局预览">
+                            <div class="st-phone-notch" aria-hidden="true"></div>
+                            <div class="st-phone-screen">
+                                <div class="st-phone-safe-top" aria-hidden="true"></div>
+                                <div class="st-phone-chat" aria-hidden="true">
+                                    <div class="st-phone-bubble is-user"><span class="st-phone-line"></span><span class="st-phone-line is-short"></span></div>
+                                    <div class="st-phone-bubble is-char"><span class="st-phone-line"></span><span class="st-phone-line"></span><span class="st-phone-line is-short"></span></div>
+                                    <div class="st-phone-bubble is-char"><span class="st-phone-line"></span><span class="st-phone-line is-short"></span></div>
                                 </div>
-                                <div class="st-phone-bubble is-char">
-                                    <span class="st-phone-line"></span>
-                                    <span class="st-phone-line"></span>
-                                    <span class="st-phone-line is-short"></span>
+                                <div class="st-phone-input" aria-hidden="true">
+                                    <span class="st-phone-input-field">输入框区域</span>
+                                    <span class="st-phone-input-btn"><i class="fa-solid fa-paper-plane"></i></span>
                                 </div>
-                                <div class="st-phone-bubble is-char">
-                                    <span class="st-phone-line"></span>
-                                    <span class="st-phone-line is-short"></span>
+                                <button type="button" class="st-phone-ear" title="点击预览展开" aria-label="贴边按钮">
+                                    <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                                    <span class="st-phone-ear-bar"></span>
+                                </button>
+                                <div class="st-phone-nav st-mob-nav" title="导航栏">
+                                    <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-left"></i></span>
+                                    <span class="st-phone-nav-chip"><i class="fa-regular fa-id-card"></i></span>
+                                    <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-up"></i></span>
+                                    <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-down"></i></span>
+                                    <span class="st-phone-nav-chip is-collapse" title="点击预览收起"><i class="fa-solid fa-angles-left"></i></span>
                                 </div>
+                                <div class="st-phone-set st-mob-set" title="设置栏"></div>
                             </div>
-                            <div class="st-phone-input" aria-hidden="true">
-                                <span class="st-phone-input-field">输入框区域</span>
-                                <span class="st-phone-input-btn"><i class="fa-solid fa-paper-plane"></i></span>
-                            </div>
-                            <button type="button" class="st-phone-ear" title="点击预览展开" aria-label="贴边按钮">
-                                <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
-                                <span class="st-phone-ear-bar"></span>
-                            </button>
-                            <div class="st-phone-nav st-mob-nav" title="导航栏">
-                                <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-left"></i></span>
-                                <span class="st-phone-nav-chip"><i class="fa-regular fa-id-card"></i></span>
-                                <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-up"></i></span>
-                                <span class="st-phone-nav-chip"><i class="fa-solid fa-chevron-down"></i></span>
-                                <span class="st-phone-nav-chip is-collapse" title="点击预览收起"><i class="fa-solid fa-angles-left"></i></span>
-                            </div>
-                            <div class="st-phone-set st-mob-set" title="设置栏"></div>
                         </div>
-                    </div>
-                    <div class="st-phone-legend">
-                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-nav"></span>贴边按钮 / 导航栏</span>
-                        <span class="st-phone-legend-item"><span class="st-phone-legend-swatch"></span>设置栏</span>
-                    </div>
-                    <div class="st-phone-sim-status st-mob-sim-status"></div>
-                    <div class="st-phone-sim-tip">可点击预览中的按钮或屏幕测试展开/收起</div>
-                </div>
-
-                <div class="st-phone-ctrl-col">
-                    <div class="st-phone-sec" data-sec="ear">
-                        <div class="st-phone-sec-head">
-                            <span class="st-phone-sec-title">贴边按钮（收起时显示）</span>
+                        <div class="st-phone-legend">
+                            <span class="st-phone-legend-item"><span class="st-phone-legend-swatch is-nav"></span>贴边 / 导航栏</span>
+                            <span class="st-phone-legend-item"><span class="st-phone-legend-swatch"></span>设置栏</span>
                         </div>
-                        <div class="st-phone-sec-body st-phone-ear-body"></div>
+                        <div class="st-phone-sim-status st-mob-sim-status"></div>
+                        <div class="st-phone-sim-tip">可点击预览中的按钮或屏幕测试展开/收起</div>
                     </div>
-                    <div class="st-phone-sec" data-sec="mob-nav">
-                        <div class="st-phone-sec-head">
-                            <span class="st-phone-sec-title">导航栏（返回 / 详情 / 跳转）</span>
+                    <div class="st-phone-ctrl-col">
+                        <div class="st-phone-sec" data-sec="ear">
+                            <div class="st-phone-sec-head"><span class="st-phone-sec-title">贴边按钮</span></div>
+                            <div class="st-phone-sec-body st-phone-ear-body"></div>
                         </div>
-                        <div class="st-phone-sec-body st-phone-nav-body"></div>
-                    </div>
-                    <div class="st-phone-sec" data-sec="mob-set">
-                        <div class="st-phone-sec-head">
-                            <span class="st-phone-sec-title">设置栏（预设 / API / 世界书等）</span>
+                        <div class="st-phone-sec" data-sec="mob-nav">
+                            <div class="st-phone-sec-head"><span class="st-phone-sec-title">导航栏</span></div>
+                            <div class="st-phone-sec-body st-phone-nav-body"></div>
                         </div>
-                        <div class="st-phone-sec-body st-phone-set-body"></div>
+                        <div class="st-phone-sec" data-sec="mob-set">
+                            <div class="st-phone-sec-head"><span class="st-phone-sec-title">设置栏</span></div>
+                            <div class="st-phone-sec-body st-phone-set-body"></div>
+                        </div>
                     </div>
                 </div>
             </div>
-            </div>
-        </div>
-
-        <div class="st-rl-order-section">
-            <div class="st-rl-order-head">
-                <div class="st-rl-order-head-info">
-                    <span class="st-set-row-t">设置项排序与折叠</span>
-                    <span class="st-set-row-s">同时适用于上下阅读栏与侧边双栏，拖动或点击箭头即可调整顺序</span>
-                </div>
-                <button type="button" class="st-btn st-btn-ghost st-rl-order-reset">
-                    <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认排序
-                </button>
-            </div>
-            <label class="st-set-row st-set-check-row st-rl-fold-toggle-row">
-                <div class="st-set-row-info">
-                    <span class="st-set-row-t">阅读划词工具栏</span>
-                    <span class="st-set-row-s">选中正文片段时显示编辑、高亮、笔记、搜词、引用与复制浮窗</span>
-                </div>
-                <input type="checkbox" class="st-set-rl-sel-toolbar">
-            </label>
-            <label class="st-set-row st-set-check-row st-rl-fold-toggle-row">
-                <div class="st-set-row-info">
-                    <span class="st-set-row-t">折叠低频设置项到「更多」</span>
-                    <span class="st-set-row-s">主栏仅保留常用项，其余设置与第三方顶栏入口收纳进「更多」弹层</span>
-                </div>
-                <input type="checkbox" class="st-set-rl-fold-enabled">
-            </label>
-            <div class="st-rl-order-list" role="list" aria-label="阅读页设置项顺序"></div>
         </div>`;
 
-    const devHintEl = card.querySelector('.st-rl-dev-hint');
-    const pcPane = card.querySelector('.st-rl-pane-pc');
-    const mobPane = card.querySelector('.st-rl-pane-mob');
-    const pcSingleWrap = card.querySelector('.st-rl-pc-single-wrap');
-    const pcDualEditor = card.querySelector('.st-pc-editor');
-    const mobSingleWrap = card.querySelector('.st-rl-mob-single-wrap');
-    const mobDualWrap = card.querySelector('.st-rl-mob-dual-wrap');
-    const selToolbarInput = card.querySelector('.st-set-rl-sel-toolbar');
-    const foldEnabledInput = card.querySelector('.st-set-rl-fold-enabled');
-    const orderListEl = card.querySelector('.st-rl-order-list');
+    openSettingsSheet({
+        id: isPc ? 'reader-pc' : 'reader-mob',
+        title,
+        wide: true,
+        actionsHtml,
+        bodyHtml,
+        onMount: ({ modalEl, bodyEl }) => {
+            const dotsHtml = Array.from({ length: setCount }, (_, i) =>
+                `<span class="st-phone-set-dot${i === setCount - 1 ? ' is-gear' : ''}"></span>`,
+            ).join('');
 
-    const pcNavBody = card.querySelector('.st-pc-nav-body');
-    const pcSetBody = card.querySelector('.st-pc-set-body');
-    const pcNavEl = card.querySelector('.st-pc-nav');
-    const pcSetEl = card.querySelector('.st-pc-set');
-    const pcStatusEl = card.querySelector('.st-pc-sim-status');
+            const pcSingleWrap = bodyEl.querySelector('.st-rl-pc-single-wrap');
+            const pcDualEditor = bodyEl.querySelector('.st-pc-editor');
+            const pcNavBody = bodyEl.querySelector('.st-pc-nav-body');
+            const pcSetBody = bodyEl.querySelector('.st-pc-set-body');
+            const pcNavEl = bodyEl.querySelector('.st-pc-nav');
+            const pcSetEl = bodyEl.querySelector('.st-pc-set');
+            const pcStatusEl = bodyEl.querySelector('.st-pc-sim-status');
 
-    const dblTapInput = card.querySelector('.st-set-mob-dbltap');
-    const earBody = card.querySelector('.st-phone-ear-body');
-    const mobNavBody = card.querySelector('.st-phone-nav-body');
-    const mobSetBody = card.querySelector('.st-phone-set-body');
-    const earEl = card.querySelector('.st-phone-ear');
-    const mobNavEl = card.querySelector('.st-mob-nav');
-    const mobSetEl = card.querySelector('.st-mob-set');
-    const mobStatusEl = card.querySelector('.st-mob-sim-status');
-    const tipEl = card.querySelector('.st-phone-sim-tip');
-    const screenEl = card.querySelector('.st-phone-screen');
+            const mobSingleWrap = bodyEl.querySelector('.st-rl-mob-single-wrap');
+            const mobDualWrap = bodyEl.querySelector('.st-rl-mob-dual-wrap');
+            const dblTapInput = bodyEl.querySelector('.st-set-mob-dbltap');
+            const earBody = bodyEl.querySelector('.st-phone-ear-body');
+            const mobNavBody = bodyEl.querySelector('.st-phone-nav-body');
+            const mobSetBody = bodyEl.querySelector('.st-phone-set-body');
+            const earEl = bodyEl.querySelector('.st-phone-ear');
+            const mobNavEl = bodyEl.querySelector('.st-mob-nav');
+            const mobSetEl = bodyEl.querySelector('.st-mob-set');
+            const mobStatusEl = bodyEl.querySelector('.st-mob-sim-status');
+            const tipEl = bodyEl.querySelector('.st-phone-sim-tip');
+            const screenEl = bodyEl.querySelector('.st-phone-screen');
 
-    const dotsHtml = Array.from({ length: setCount }, (_, i) =>
-        `<span class="st-phone-set-dot${i === setCount - 1 ? ' is-gear' : ''}"></span>`,
-    ).join('');
-    if (pcSetEl) pcSetEl.innerHTML = dotsHtml;
-    if (mobSetEl) mobSetEl.innerHTML = dotsHtml;
+            if (pcSetEl) pcSetEl.innerHTML = dotsHtml;
+            if (mobSetEl) mobSetEl.innerHTML = dotsHtml;
 
-    const updateSimulatorsOnly = () => {
-        const p = getPrefs();
-
-        for (const tabBtn of card.querySelectorAll('[data-rl-tab]')) {
-            const isActive = tabBtn.dataset.rlTab === activeDev;
-            tabBtn.classList.toggle('is-active', isActive);
-            tabBtn.setAttribute('aria-selected', isActive ? 'true' : 'false');
-        }
-        if (pcPane) pcPane.hidden = activeDev !== 'pc';
-        if (mobPane) mobPane.hidden = activeDev !== 'mob';
-        if (devHintEl) {
-            const pcMode = p.pcReadLayoutMode === 'single' ? 'single' : 'dual';
-            const mobMode = p.mobReadLayoutMode === 'dual' ? 'dual' : 'single';
-            devHintEl.textContent =
-                activeDev === 'pc'
-                    ? pcMode === 'single'
-                        ? '顶部显示头像详情与设置项，输入框上方提供消息顶/底小按钮，单击空白即可显隐'
-                        : '宽屏时双栏常驻显示，窗口较窄时自动收起'
-                    : mobMode === 'single'
-                      ? '顶部显示头像详情与设置项，输入框上方提供消息顶/底小按钮，单击空白或上下滑动显隐'
-                      : '手机或窄屏默认收起为贴边按钮，点击即可展开';
-        }
-
-        const pcIsSingle = p.pcReadLayoutMode === 'single';
-        const mobIsSingle = p.mobReadLayoutMode !== 'dual';
-        for (const mBtn of card.querySelectorAll('[data-rl-mode-dev]')) {
-            const isPcBtn = mBtn.dataset.rlModeDev === 'pc';
-            const cur = isPcBtn ? (pcIsSingle ? 'single' : 'dual') : mobIsSingle ? 'single' : 'dual';
-            mBtn.classList.toggle('is-active', mBtn.dataset.rlMode === cur);
-        }
-        if (pcSingleWrap) pcSingleWrap.hidden = !pcIsSingle;
-        if (pcDualEditor) pcDualEditor.hidden = pcIsSingle;
-        if (mobSingleWrap) mobSingleWrap.hidden = !mobIsSingle;
-        if (mobDualWrap) mobDualWrap.hidden = mobIsSingle;
-
-        // 1. 电脑端模拟器
-        const pcLayout = solveDesktopReaderLayout(p, DESKTOP_SIM_VIEWPORT, { navCount: 5, setCount });
-        const { width: pvw, height: pvh } = pcLayout.viewport;
-        if (pcNavEl) {
-            pcNavEl.dataset.dir = pcLayout.nav.dir;
-            pcNavEl.style.left = pct(pcLayout.nav.x, pvw);
-            pcNavEl.style.top = pct(pcLayout.nav.y, pvh);
-            pcNavEl.style.width = pct(pcLayout.nav.w, pvw);
-            pcNavEl.style.height = pct(pcLayout.nav.h, pvh);
-        }
-        if (pcSetEl) {
-            pcSetEl.dataset.dir = pcLayout.set.dir;
-            pcSetEl.style.left = pct(pcLayout.set.x, pvw);
-            pcSetEl.style.top = pct(pcLayout.set.y, pvh);
-            pcSetEl.style.width = pct(pcLayout.set.w, pvw);
-            pcSetEl.style.height = pct(pcLayout.set.h, pvh);
-        }
-        if (pcStatusEl) {
-            pcStatusEl.classList.toggle('is-adjusted', pcLayout.adjusted);
-            pcStatusEl.innerHTML = pcLayout.adjusted
-                ? `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(pcLayout.conflictNote)}`
-                : '<i class="fa-solid fa-check" aria-hidden="true"></i> 布局正常，无重叠';
-        }
-
-        // 2. 手机端模拟器
-        const mobLayout = solveMobileReaderLayout(p, MOBILE_SIM_VIEWPORT, { navCount: 6, setCount });
-        const { width: mvw, height: mvh } = mobLayout.viewport;
-        const isCollapsed = simMode === 'collapsed';
-
-        for (const btn of card.querySelectorAll('[data-sim-mode]')) {
-            btn.classList.toggle('is-active', btn.dataset.simMode === simMode);
-        }
-        screenEl?.classList.toggle('is-sim-collapsed', isCollapsed);
-
-        if (earEl) {
-            earEl.hidden = !isCollapsed;
-            earEl.dataset.edgeSide = mobLayout.ear.side;
-            earEl.style.left = pct(mobLayout.ear.x, mvw);
-            earEl.style.top = pct(mobLayout.ear.y, mvh);
-            earEl.style.width = pct(mobLayout.ear.w, mvw);
-            earEl.style.height = pct(mobLayout.ear.h, mvh);
-        }
-        if (mobNavEl) {
-            mobNavEl.hidden = isCollapsed;
-            mobNavEl.dataset.dir = mobLayout.nav.dir;
-            mobNavEl.style.left = pct(mobLayout.nav.x, mvw);
-            mobNavEl.style.top = pct(mobLayout.nav.y, mvh);
-            mobNavEl.style.width = pct(mobLayout.nav.w, mvw);
-            mobNavEl.style.height = pct(mobLayout.nav.h, mvh);
-        }
-        if (mobSetEl) {
-            mobSetEl.hidden = isCollapsed;
-            mobSetEl.dataset.dir = mobLayout.set.dir;
-            mobSetEl.style.left = pct(mobLayout.set.x, mvw);
-            mobSetEl.style.top = pct(mobLayout.set.y, mvh);
-            mobSetEl.style.width = pct(mobLayout.set.w, mvw);
-            mobSetEl.style.height = pct(mobLayout.set.h, mvh);
-        }
-
-        if (mobStatusEl) {
-            if (isCollapsed) {
-                mobStatusEl.classList.remove('is-adjusted');
-                const sideName = TAB_SIDE_LABELS[mobLayout.ear.side] || '右侧';
-                mobStatusEl.innerHTML = `<i class="fa-solid fa-eye-slash" aria-hidden="true"></i> 收起态：贴边按钮位于${sideName}（${mobLayout.ear.offset}%）`;
-            } else {
-                mobStatusEl.classList.toggle('is-adjusted', mobLayout.adjusted);
-                mobStatusEl.innerHTML = mobLayout.adjusted
-                    ? `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(mobLayout.conflictNote)}`
-                    : '<i class="fa-solid fa-check" aria-hidden="true"></i> 布局正常，无重叠';
-            }
-        }
-        if (tipEl) {
-            tipEl.textContent = isCollapsed
-                ? p.mobReadDoubleTap
-                    ? '点击贴边按钮或双击屏幕可预览展开'
-                    : '点击贴边按钮可预览展开'
-                : '点击空白处或收起按钮可预览收起';
-        }
-    };
-
-    const syncControlsDom = (anchorEl = null, anchorSelector = '') => {
-        preserveSettingsScroll(card, anchorEl, anchorSelector, () => {
-            const p = getPrefs();
-            if (selToolbarInput) selToolbarInput.checked = p.readSelectionToolbar !== false;
-            if (pcSingleWrap) pcSingleWrap.innerHTML = buildSingleModeControlsHtml('pc', p);
-            if (mobSingleWrap) mobSingleWrap.innerHTML = buildSingleModeControlsHtml('mob', p);
-            if (foldEnabledInput) foldEnabledInput.checked = p.readSetFoldEnabled !== false;
-            if (orderListEl) orderListEl.innerHTML = buildReadOrderListHtml(p);
-
-            if (pcNavBody) {
-                pcNavBody.innerHTML = buildPlaceSegHtml(
-                    'pc',
-                    'nav',
-                    normalizeBarPlacement(p.pcReadNavDir, p.pcReadNavV, p.pcReadNavH, 'right'),
-                );
-            }
-            if (pcSetBody) {
-                pcSetBody.innerHTML = buildPlaceSegHtml(
-                    'pc',
-                    'set',
-                    normalizeBarPlacement(p.pcReadSetDir, p.pcReadSetV, p.pcReadSetH, 'right'),
-                );
-            }
-
-            if (dblTapInput) dblTapInput.checked = Boolean(p.mobReadDoubleTap);
-            if (earBody) earBody.innerHTML = buildTabOffsetSectionHtml(p);
-            if (mobNavBody) {
-                mobNavBody.innerHTML = buildPlaceSegHtml(
-                    'mob',
-                    'nav',
-                    normalizeBarPlacement(p.mobReadNavDir, p.mobReadNavV, p.mobReadNavH, 'right'),
-                );
-            }
-            if (mobSetBody) {
-                mobSetBody.innerHTML = buildPlaceSegHtml(
-                    'mob',
-                    'set',
-                    normalizeBarPlacement(p.mobReadSetDir, p.mobReadSetV, p.mobReadSetH, 'right'),
-                );
-            }
-            updateSimulatorsOnly();
-        });
-    };
-
-    syncControlsDom();
-
-    dblTapInput?.addEventListener('change', () => {
-        setPref('mobReadDoubleTap', dblTapInput.checked);
-        updateSimulatorsOnly();
-    });
-
-    selToolbarInput?.addEventListener('change', () => {
-        setPref('readSelectionToolbar', selToolbarInput.checked);
-    });
-
-    foldEnabledInput?.addEventListener('change', () => {
-        setPref('readSetFoldEnabled', foldEnabledInput.checked);
-        syncControlsDom(foldEnabledInput, '.st-set-rl-fold-enabled');
-    });
-
-    card.addEventListener('change', event => {
-        const target = event.target instanceof HTMLInputElement ? event.target : null;
-        if (!target) return;
-        if (target.classList.contains('st-set-rl-autohide')) {
-            const dev = target.dataset.rlSingleDev === 'pc' ? 'pc' : 'mob';
-            setPref(dev === 'pc' ? 'pcReadAutoHide' : 'mobReadAutoHide', target.checked);
-            return;
-        }
-        if (target.classList.contains('st-set-rl-scrollup')) {
-            const dev = target.dataset.rlSingleDev === 'pc' ? 'pc' : 'mob';
-            setPref(dev === 'pc' ? 'pcReadScrollUpReveal' : 'mobReadScrollUpReveal', target.checked);
-            return;
-        }
-        if (target.classList.contains('st-set-rl-twostep')) {
-            setPref('readExitTwoStep', target.checked);
-            // 同步双端面板的勾选状态
-            for (const el of card.querySelectorAll('.st-set-rl-twostep')) {
-                if (el !== target) el.checked = target.checked;
-            }
-        }
-    });
-
-    /* 拖动排序（支持鼠标与触屏按住拖柄上下排序） */
-    if (orderListEl) {
-        let dragState = null;
-        const finishDrag = () => {
-            if (!dragState) return;
-            dragState.item.classList.remove('is-dragging');
-            orderListEl.classList.remove('is-reordering');
-            const newOrder = [...orderListEl.querySelectorAll('.st-rl-order-item')]
-                .map(el => el.dataset.orderId)
-                .filter(Boolean);
-            dragState = null;
-            if (newOrder.length > 0) {
-                setPref('readSetOrder', newOrder);
-                syncControlsDom();
-            }
-        };
-
-        orderListEl.addEventListener('pointerdown', event => {
-            const handle = event.target instanceof Element ? event.target.closest('.st-rl-order-drag') : null;
-            if (!handle) return;
-            const item = handle.closest('.st-rl-order-item');
-            if (!(item instanceof HTMLElement)) return;
-            event.preventDefault();
-            dragState = { item, pointerId: event.pointerId };
-            item.classList.add('is-dragging');
-            orderListEl.classList.add('is-reordering');
-            try {
-                handle.setPointerCapture?.(event.pointerId);
-            } catch {
-                /* 忽略 */
-            }
-        });
-
-        orderListEl.addEventListener('pointermove', event => {
-            if (!dragState || event.pointerId !== dragState.pointerId) return;
-            const siblings = [...orderListEl.querySelectorAll('.st-rl-order-item:not(.is-dragging)')];
-            let inserted = false;
-            for (const sib of siblings) {
-                const rect = sib.getBoundingClientRect();
-                if (event.clientY < rect.top + rect.height / 2) {
-                    orderListEl.insertBefore(dragState.item, sib);
-                    inserted = true;
-                    break;
-                }
-            }
-            if (!inserted) orderListEl.appendChild(dragState.item);
-        });
-
-        orderListEl.addEventListener('pointerup', event => {
-            if (dragState && event.pointerId === dragState.pointerId) finishDrag();
-        });
-        orderListEl.addEventListener('pointercancel', event => {
-            if (dragState && event.pointerId === dragState.pointerId) finishDrag();
-        });
-    }
-
-    card.addEventListener('click', event => {
-        const target = event.target instanceof HTMLElement ? event.target : null;
-        if (!target) return;
-
-        const modeBtn = target.closest('[data-rl-mode-dev]');
-        if (modeBtn) {
-            const dev = modeBtn.dataset.rlModeDev === 'pc' ? 'pc' : 'mob';
-            const mode = modeBtn.dataset.rlMode === 'single' ? 'single' : 'dual';
-            setPref(dev === 'pc' ? 'pcReadLayoutMode' : 'mobReadLayoutMode', mode);
-            syncControlsDom(modeBtn, `[data-rl-mode-dev="${dev}"][data-rl-mode="${mode}"]`);
-            return;
-        }
-
-        const singlePosBtn = target.closest('[data-rl-single-pos]');
-        if (singlePosBtn) {
-            const dev = singlePosBtn.dataset.rlSingleDev === 'pc' ? 'pc' : 'mob';
-            const pos = singlePosBtn.dataset.rlSinglePos;
-            setPref(dev === 'pc' ? 'pcReadSinglePos' : 'mobReadSinglePos', pos);
-            syncControlsDom(singlePosBtn, `[data-rl-single-dev="${dev}"][data-rl-single-pos="${pos}"]`);
-            return;
-        }
-
-        const blankTapBtn = target.closest('[data-rl-blank-tap]');
-        if (blankTapBtn) {
-            const tapVal = blankTapBtn.dataset.rlBlankTap;
-            setPref('readBlankTapMode', tapVal);
-            syncControlsDom(blankTapBtn, `.st-rl-pane-${activeDev} [data-rl-blank-tap="${tapVal}"]`);
-            return;
-        }
-
-        const idleBtn = target.closest('[data-rl-idle-sec]');
-        if (idleBtn) {
-            const dev = idleBtn.dataset.rlIdleDev === 'pc' ? 'pc' : 'mob';
-            const sec = Number(idleBtn.dataset.rlIdleSec);
-            setPref(dev === 'pc' ? 'pcReadIdleHideSec' : 'mobReadIdleHideSec', sec);
-            syncControlsDom(idleBtn, `[data-rl-idle-dev="${dev}"][data-rl-idle-sec="${sec}"]`);
-            return;
-        }
-
-        if (target.closest('.st-rl-order-reset')) {
-            setPref('readSetOrder', [...DEFAULT_READ_SET_ORDER]);
-            setPref('readSetFolded', [...DEFAULT_READ_SET_FOLDED]);
-            setPref('readSetFoldEnabled', DEFAULTS.readSetFoldEnabled);
-            syncControlsDom(target.closest('.st-rl-order-reset'), '.st-rl-order-reset');
-            return;
-        }
-
-        const moveBtn = target.closest('[data-order-move]');
-        if (moveBtn) {
-            const id = moveBtn.dataset.orderId;
-            const dir = moveBtn.dataset.orderMove;
-            const list = sanitizeReadSetOrder(getPrefs().readSetOrder);
-            const idx = list.indexOf(id);
-            const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
-            if (idx >= 0 && targetIdx >= 0 && targetIdx < list.length) {
-                const [moved] = list.splice(idx, 1);
-                list.splice(targetIdx, 0, moved);
-                setPref('readSetOrder', list);
-                syncControlsDom(moveBtn, `.st-rl-order-item[data-order-id="${id}"]`);
-            }
-            return;
-        }
-
-        const foldBtn = target.closest('[data-order-fold]');
-        if (foldBtn) {
-            const id = foldBtn.dataset.orderFold;
-            const folded = new Set(sanitizeReadSetFolded(getPrefs().readSetFolded));
-            if (folded.has(id)) folded.delete(id);
-            else folded.add(id);
-            setPref('readSetFolded', [...folded]);
-            syncControlsDom(foldBtn, `[data-order-fold="${id}"]`);
-            return;
-        }
-
-        const devTab = target.closest('[data-rl-tab]');
-        if (devTab) {
-            activeDev = devTab.dataset.rlTab === 'mob' ? 'mob' : 'pc';
-            syncUiState();
-            preserveSettingsScroll(card, devTab, `[data-rl-tab="${activeDev}"]`, () => updateSimulatorsOnly());
-            return;
-        }
-
-        const simBtn = target.closest('[data-sim-mode]');
-        if (simBtn) {
-            simMode = simBtn.dataset.simMode === 'collapsed' ? 'collapsed' : 'expanded';
-            syncUiState();
-            preserveSettingsScroll(card, simBtn, `[data-sim-mode="${simMode}"]`, () => updateSimulatorsOnly());
-            return;
-        }
-
-        if (target.closest('.st-phone-ear')) {
-            simMode = 'expanded';
-            syncUiState();
-            updateSimulatorsOnly();
-            return;
-        }
-
-        if (target.closest('.st-phone-nav-chip.is-collapse')) {
-            simMode = 'collapsed';
-            syncUiState();
-            updateSimulatorsOnly();
-            return;
-        }
-
-        if (target.closest('.st-phone-reset-btn')) {
-            const keys = activeDev === 'pc' ? PC_LAYOUT_PREF_KEYS : MOB_LAYOUT_PREF_KEYS;
-            for (const key of keys) {
-                setPref(key, DEFAULTS[key]);
-            }
-            syncControlsDom(target.closest('.st-phone-reset-btn'), '.st-phone-reset-btn');
-            return;
-        }
-
-        const sideBtn = target.closest('[data-mob-tab-side]');
-        if (sideBtn) {
-            const sideVal = sideBtn.dataset.mobTabSide;
-            setPref('mobReadTabSide', sideVal);
-            simMode = 'collapsed';
-            syncUiState();
-            syncControlsDom(sideBtn, `[data-mob-tab-side="${sideVal}"]`);
-            return;
-        }
-
-        const presetBtn = target.closest('[data-mob-tab-preset]');
-        if (presetBtn) {
-            const val = Number(presetBtn.dataset.mobTabPreset);
-            setPref('mobReadTabOffset', val);
-            simMode = 'collapsed';
-            syncUiState();
-            syncControlsDom(presetBtn, `[data-mob-tab-preset="${val}"]`);
-            return;
-        }
-
-        const barBtn = target.closest('[data-rl-bar]');
-        if (barBtn) {
-            const dev = barBtn.dataset.rlDev === 'pc' ? 'pc' : 'mob';
-            const role = barBtn.dataset.rlBar;
-            const isNav = role === 'nav';
-            const prefix = dev === 'pc' ? 'pcRead' : 'mobRead';
-            const part = isNav ? 'Nav' : 'Set';
-            const kDir = `${prefix}${part}Dir`;
-            const kV = `${prefix}${part}V`;
-            const kH = `${prefix}${part}H`;
-            const defH = isNav ? 'left' : 'right';
-
-            if (barBtn.dataset.rlDir) {
-                const nextDir = barBtn.dataset.rlDir;
+            const updateSim = () => {
                 const p = getPrefs();
-                const norm = normalizeBarPlacement(nextDir, p[kV], p[kH], defH);
-                setPref(kDir, norm.dir);
-                setPref(kV, norm.v);
-                setPref(kH, norm.hAlign);
-            } else if (barBtn.dataset.rlV) {
-                setPref(kV, barBtn.dataset.rlV);
-            } else if (barBtn.dataset.rlH) {
-                setPref(kH, barBtn.dataset.rlH);
-            }
-            if (dev === 'mob') {
-                simMode = 'expanded';
-                syncUiState();
-            }
-            const secSel = `.st-phone-sec[data-sec="${dev === 'pc' ? (isNav ? 'pc-nav' : 'pc-set') : isNav ? 'mob-nav' : 'mob-set'}"]`;
-            syncControlsDom(barBtn.closest('.st-phone-sec') || barBtn, secSel);
-        }
-    });
+                const isSingle = isPc ? p.pcReadLayoutMode === 'single' : p.mobReadLayoutMode !== 'dual';
+                for (const mBtn of bodyEl.querySelectorAll('[data-rl-mode-dev]')) {
+                    mBtn.classList.toggle('is-active', mBtn.dataset.rlMode === (isSingle ? 'single' : 'dual'));
+                }
+                if (isPc) {
+                    if (pcSingleWrap) pcSingleWrap.hidden = !isSingle;
+                    if (pcDualEditor) pcDualEditor.hidden = isSingle;
+                    const pcLayout = solveDesktopReaderLayout(p, DESKTOP_SIM_VIEWPORT, { navCount: 5, setCount });
+                    const { width: pvw, height: pvh } = pcLayout.viewport;
+                    if (pcNavEl) {
+                        pcNavEl.dataset.dir = pcLayout.nav.dir;
+                        pcNavEl.style.left = pct(pcLayout.nav.x, pvw);
+                        pcNavEl.style.top = pct(pcLayout.nav.y, pvh);
+                        pcNavEl.style.width = pct(pcLayout.nav.w, pvw);
+                        pcNavEl.style.height = pct(pcLayout.nav.h, pvh);
+                    }
+                    if (pcSetEl) {
+                        pcSetEl.dataset.dir = pcLayout.set.dir;
+                        pcSetEl.style.left = pct(pcLayout.set.x, pvw);
+                        pcSetEl.style.top = pct(pcLayout.set.y, pvh);
+                        pcSetEl.style.width = pct(pcLayout.set.w, pvw);
+                        pcSetEl.style.height = pct(pcLayout.set.h, pvh);
+                    }
+                    if (pcStatusEl) {
+                        pcStatusEl.classList.toggle('is-adjusted', pcLayout.adjusted);
+                        pcStatusEl.innerHTML = pcLayout.adjusted
+                            ? `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(pcLayout.conflictNote)}`
+                            : '<i class="fa-solid fa-check" aria-hidden="true"></i> 布局正常，无重叠';
+                    }
+                } else {
+                    if (mobSingleWrap) mobSingleWrap.hidden = !isSingle;
+                    if (mobDualWrap) mobDualWrap.hidden = isSingle;
+                    const mobLayout = solveMobileReaderLayout(p, MOBILE_SIM_VIEWPORT, { navCount: 6, setCount });
+                    const { width: mvw, height: mvh } = mobLayout.viewport;
+                    const isCollapsed = readerSimState.mobSimMode === 'collapsed';
+                    for (const btn of bodyEl.querySelectorAll('[data-sim-mode]')) {
+                        btn.classList.toggle('is-active', btn.dataset.simMode === readerSimState.mobSimMode);
+                    }
+                    screenEl?.classList.toggle('is-sim-collapsed', isCollapsed);
+                    if (earEl) {
+                        earEl.hidden = !isCollapsed;
+                        earEl.dataset.edgeSide = mobLayout.ear.side;
+                        earEl.style.left = pct(mobLayout.ear.x, mvw);
+                        earEl.style.top = pct(mobLayout.ear.y, mvh);
+                        earEl.style.width = pct(mobLayout.ear.w, mvw);
+                        earEl.style.height = pct(mobLayout.ear.h, mvh);
+                    }
+                    if (mobNavEl) {
+                        mobNavEl.hidden = isCollapsed;
+                        mobNavEl.dataset.dir = mobLayout.nav.dir;
+                        mobNavEl.style.left = pct(mobLayout.nav.x, mvw);
+                        mobNavEl.style.top = pct(mobLayout.nav.y, mvh);
+                        mobNavEl.style.width = pct(mobLayout.nav.w, mvw);
+                        mobNavEl.style.height = pct(mobLayout.nav.h, mvh);
+                    }
+                    if (mobSetEl) {
+                        mobSetEl.hidden = isCollapsed;
+                        mobSetEl.dataset.dir = mobLayout.set.dir;
+                        mobSetEl.style.left = pct(mobLayout.set.x, mvw);
+                        mobSetEl.style.top = pct(mobLayout.set.y, mvh);
+                        mobSetEl.style.width = pct(mobLayout.set.w, mvw);
+                        mobSetEl.style.height = pct(mobLayout.set.h, mvh);
+                    }
+                    if (mobStatusEl) {
+                        if (isCollapsed) {
+                            mobStatusEl.classList.remove('is-adjusted');
+                            const sideName = TAB_SIDE_LABELS[mobLayout.ear.side] || '右侧';
+                            mobStatusEl.innerHTML = `<i class="fa-solid fa-eye-slash" aria-hidden="true"></i> 收起态：贴边按钮位于${sideName}（${mobLayout.ear.offset}%）`;
+                        } else {
+                            mobStatusEl.classList.toggle('is-adjusted', mobLayout.adjusted);
+                            mobStatusEl.innerHTML = mobLayout.adjusted
+                                ? `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(mobLayout.conflictNote)}`
+                                : '<i class="fa-solid fa-check" aria-hidden="true"></i> 布局正常，无重叠';
+                        }
+                    }
+                    if (tipEl) {
+                        tipEl.textContent = isCollapsed
+                            ? p.mobReadDoubleTap
+                                ? '点击贴边按钮或双击屏幕可预览展开'
+                                : '点击贴边按钮可预览展开'
+                            : '点击空白处或收起按钮可预览收起';
+                    }
+                }
+                session?.syncSummaries?.();
+            };
 
-    card.addEventListener('input', event => {
-        const range =
-            event.target instanceof HTMLInputElement && event.target.classList.contains('st-mob-tab-offset')
-                ? event.target
-                : null;
-        if (!range) return;
-        const val = Number(range.value);
-        setPref('mobReadTabOffset', val);
-        const valEl = card.querySelector('.st-mob-tab-offset-val');
-        if (valEl) valEl.textContent = `${val}%`;
-        for (const pBtn of card.querySelectorAll('[data-mob-tab-preset]')) {
-            pBtn.classList.toggle('is-active', Math.abs(val - Number(pBtn.dataset.mobTabPreset)) <= 2);
-        }
-        simMode = 'collapsed';
-        updateSimulatorsOnly();
-    });
+            const syncBodies = () => {
+                const prevTop = bodyEl.scrollTop;
+                const p = getPrefs();
+                if (isPc) {
+                    if (pcSingleWrap) pcSingleWrap.innerHTML = buildSingleModeControlsHtml('pc', p);
+                    if (pcNavBody) {
+                        pcNavBody.innerHTML = buildPlaceSegHtml(
+                            'pc',
+                            'nav',
+                            normalizeBarPlacement(p.pcReadNavDir, p.pcReadNavV, p.pcReadNavH, 'right'),
+                        );
+                    }
+                    if (pcSetBody) {
+                        pcSetBody.innerHTML = buildPlaceSegHtml(
+                            'pc',
+                            'set',
+                            normalizeBarPlacement(p.pcReadSetDir, p.pcReadSetV, p.pcReadSetH, 'right'),
+                        );
+                    }
+                } else {
+                    if (mobSingleWrap) mobSingleWrap.innerHTML = buildSingleModeControlsHtml('mob', p);
+                    if (dblTapInput) dblTapInput.checked = Boolean(p.mobReadDoubleTap);
+                    if (earBody) {
+                        earBody.innerHTML = buildTabOffsetSectionHtml(p);
+                        const offsetRange = earBody.querySelector('.st-mob-tab-offset');
+                        const offsetVal = earBody.querySelector('.st-mob-tab-offset-val');
+                        bindTouchSafeRange(offsetRange, {
+                            valEl: offsetVal,
+                            unit: '%',
+                            onPreview: val => {
+                                setPref('mobReadTabOffset', val);
+                                for (const pBtn of earBody.querySelectorAll('[data-mob-tab-preset]')) {
+                                    pBtn.classList.toggle('is-active', Math.abs(val - Number(pBtn.dataset.mobTabPreset)) <= 2);
+                                }
+                                readerSimState.mobSimMode = 'collapsed';
+                                updateSim();
+                            },
+                            onCommit: val => {
+                                setPref('mobReadTabOffset', val);
+                                readerSimState.mobSimMode = 'collapsed';
+                                updateSim();
+                            },
+                        });
+                    }
+                    if (mobNavBody) {
+                        mobNavBody.innerHTML = buildPlaceSegHtml(
+                            'mob',
+                            'nav',
+                            normalizeBarPlacement(p.mobReadNavDir, p.mobReadNavV, p.mobReadNavH, 'right'),
+                        );
+                    }
+                    if (mobSetBody) {
+                        mobSetBody.innerHTML = buildPlaceSegHtml(
+                            'mob',
+                            'set',
+                            normalizeBarPlacement(p.mobReadSetDir, p.mobReadSetV, p.mobReadSetH, 'right'),
+                        );
+                    }
+                }
+                updateSim();
+                bodyEl.scrollTop = Math.min(prevTop, Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight));
+            };
 
-    screenEl?.addEventListener('click', event => {
-        if (event.target.closest('.st-phone-ear, .st-phone-nav, .st-phone-set')) return;
-        if (simMode === 'expanded') {
-            simMode = 'collapsed';
-            updateSimulatorsOnly();
-        }
-    });
+            syncBodies();
 
-    screenEl?.addEventListener('dblclick', event => {
-        if (event.target.closest('.st-phone-ear, .st-phone-nav, .st-phone-set')) return;
-        if (getPrefs().mobReadDoubleTap && simMode === 'collapsed') {
-            simMode = 'expanded';
-            updateSimulatorsOnly();
-        }
+            modalEl.querySelector('.st-phone-reset-btn')?.addEventListener('click', () => {
+                const keys = isPc ? PC_LAYOUT_PREF_KEYS : MOB_LAYOUT_PREF_KEYS;
+                for (const key of keys) setPref(key, DEFAULTS[key]);
+                syncBodies();
+            });
+
+            dblTapInput?.addEventListener('change', () => {
+                setPref('mobReadDoubleTap', dblTapInput.checked);
+                updateSim();
+            });
+
+            bodyEl.addEventListener('change', ev => {
+                const target = ev.target instanceof HTMLInputElement ? ev.target : null;
+                if (!target) return;
+                if (target.classList.contains('st-set-rl-autohide')) {
+                    setPref(isPc ? 'pcReadAutoHide' : 'mobReadAutoHide', target.checked);
+                    session?.syncSummaries?.();
+                } else if (target.classList.contains('st-set-rl-scrollup')) {
+                    setPref(isPc ? 'pcReadScrollUpReveal' : 'mobReadScrollUpReveal', target.checked);
+                }
+            });
+
+            bodyEl.addEventListener('click', ev => {
+                const target = ev.target instanceof Element ? ev.target : null;
+                if (!target) return;
+
+                const modeBtn = target.closest('[data-rl-mode-dev]');
+                if (modeBtn) {
+                    const mode = modeBtn.dataset.rlMode === 'single' ? 'single' : 'dual';
+                    setPref(isPc ? 'pcReadLayoutMode' : 'mobReadLayoutMode', mode);
+                    updateSim();
+                    return;
+                }
+
+                const idleBtn = target.closest('[data-rl-idle-select]');
+                if (idleBtn) {
+                    const p = getPrefs();
+                    const cur = Number.isFinite(Number(isPc ? p.pcReadIdleHideSec : p.mobReadIdleHideSec))
+                        ? Math.round(Number(isPc ? p.pcReadIdleHideSec : p.mobReadIdleHideSec))
+                        : 5;
+                    openSelectMenuPop(idleBtn, IDLE_HIDE_OPTIONS, String(cur), val => {
+                        const sec = Number(val);
+                        setPref(isPc ? 'pcReadIdleHideSec' : 'mobReadIdleHideSec', sec);
+                        const lbl = idleBtn.querySelector('.st-set-select-label');
+                        const matched = IDLE_HIDE_OPTIONS.find(o => o.value === val);
+                        if (lbl && matched) lbl.textContent = matched.label;
+                    });
+                    return;
+                }
+
+                const blankTapBtn = target.closest('[data-rl-blank-tap]');
+                if (blankTapBtn) {
+                    setPref('readBlankTapMode', blankTapBtn.dataset.rlBlankTap);
+                    setActiveSegButton(blankTapBtn, '[data-rl-blank-tap]');
+                    return;
+                }
+
+                const simBtn = target.closest('[data-sim-mode]');
+                if (simBtn) {
+                    readerSimState.mobSimMode = simBtn.dataset.simMode === 'collapsed' ? 'collapsed' : 'expanded';
+                    updateSim();
+                    return;
+                }
+
+                if (target.closest('.st-phone-ear')) {
+                    readerSimState.mobSimMode = 'expanded';
+                    updateSim();
+                    return;
+                }
+
+                if (target.closest('.st-phone-nav-chip.is-collapse')) {
+                    readerSimState.mobSimMode = 'collapsed';
+                    updateSim();
+                    return;
+                }
+
+                const sideBtn = target.closest('[data-mob-tab-side]');
+                if (sideBtn) {
+                    setPref('mobReadTabSide', sideBtn.dataset.mobTabSide);
+                    readerSimState.mobSimMode = 'collapsed';
+                    syncBodies();
+                    return;
+                }
+
+                const presetBtn = target.closest('[data-mob-tab-preset]');
+                if (presetBtn) {
+                    setPref('mobReadTabOffset', Number(presetBtn.dataset.mobTabPreset));
+                    readerSimState.mobSimMode = 'collapsed';
+                    syncBodies();
+                    return;
+                }
+
+                const barBtn = target.closest('[data-rl-bar]');
+                if (barBtn) {
+                    const role = barBtn.dataset.rlBar;
+                    const isNav = role === 'nav';
+                    const prefix = isPc ? 'pcRead' : 'mobRead';
+                    const part = isNav ? 'Nav' : 'Set';
+                    const kDir = `${prefix}${part}Dir`;
+                    const kV = `${prefix}${part}V`;
+                    const kH = `${prefix}${part}H`;
+                    const defH = isNav ? 'left' : 'right';
+
+                    if (barBtn.dataset.rlDir) {
+                        const p = getPrefs();
+                        const norm = normalizeBarPlacement(barBtn.dataset.rlDir, p[kV], p[kH], defH);
+                        setPref(kDir, norm.dir);
+                        setPref(kV, norm.v);
+                        setPref(kH, norm.hAlign);
+                    } else if (barBtn.dataset.rlV) {
+                        setPref(kV, barBtn.dataset.rlV);
+                    } else if (barBtn.dataset.rlH) {
+                        setPref(kH, barBtn.dataset.rlH);
+                    }
+                    if (!isPc) readerSimState.mobSimMode = 'expanded';
+                    syncBodies();
+                }
+            });
+
+            screenEl?.addEventListener('click', ev => {
+                if (ev.target.closest('.st-phone-ear, .st-phone-nav, .st-phone-set')) return;
+                if (readerSimState.mobSimMode === 'expanded') {
+                    readerSimState.mobSimMode = 'collapsed';
+                    updateSim();
+                }
+            });
+
+            screenEl?.addEventListener('dblclick', ev => {
+                if (ev.target.closest('.st-phone-ear, .st-phone-nav, .st-phone-set')) return;
+                if (getPrefs().mobReadDoubleTap && readerSimState.mobSimMode === 'collapsed') {
+                    readerSimState.mobSimMode = 'expanded';
+                    updateSim();
+                }
+            });
+        },
     });
 }
 
+function openReadOrderSheet(session) {
+    const p = getPrefs();
+    const actionsHtml = `
+        <button type="button" class="st-btn st-btn-ghost st-sh-act-btn st-rl-order-reset">
+            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i><span>恢复默认</span>
+        </button>`;
+
+    const bodyHtml = `
+        <div class="st-set-group-list">
+            <div class="st-set-row">
+                <div class="st-set-row-info">
+                    ${rowTitleHtml('折叠低频设置项到「更多」', { tip: '仅在主栏保留常用项，其余收纳进「更多」菜单' })}
+                </div>
+                ${switchHtml({
+                    cls: 'st-set-rl-fold-enabled',
+                    checked: p.readSetFoldEnabled !== false,
+                    label: '折叠低频设置项到「更多」',
+                })}
+            </div>
+        </div>
+        <div class="st-rl-order-hint">按住左侧拖柄拖动或点击箭头调整顺序</div>
+        <div class="st-rl-order-list" role="list" aria-label="阅读页设置项顺序">
+            ${buildReadOrderListHtml(p)}
+        </div>`;
+
+    openSettingsSheet({
+        id: 'reader-order',
+        title: '设置项排序与折叠',
+        actionsHtml,
+        bodyHtml,
+        onMount: ({ modalEl, bodyEl }) => {
+            const foldInput = bodyEl.querySelector('.st-set-rl-fold-enabled');
+            const listEl = bodyEl.querySelector('.st-rl-order-list');
+
+            const syncList = () => {
+                const cur = getPrefs();
+                if (foldInput) foldInput.checked = cur.readSetFoldEnabled !== false;
+                if (listEl) listEl.innerHTML = buildReadOrderListHtml(cur);
+                session?.syncSummaries?.();
+            };
+
+            modalEl.querySelector('.st-rl-order-reset')?.addEventListener('click', () => {
+                setPref('readSetOrder', [...DEFAULT_READ_SET_ORDER]);
+                setPref('readSetFolded', [...DEFAULT_READ_SET_FOLDED]);
+                setPref('readSetFoldEnabled', DEFAULTS.readSetFoldEnabled);
+                syncList();
+            });
+
+            foldInput?.addEventListener('change', () => {
+                setPref('readSetFoldEnabled', foldInput.checked);
+                syncList();
+            });
+
+            listEl?.addEventListener('click', ev => {
+                const target = ev.target instanceof Element ? ev.target : null;
+                if (!target) return;
+                const moveBtn = target.closest('[data-order-move]');
+                if (moveBtn) {
+                    const id = moveBtn.dataset.orderId;
+                    const dir = moveBtn.dataset.orderMove;
+                    const list = sanitizeReadSetOrder(getPrefs().readSetOrder);
+                    const idx = list.indexOf(id);
+                    const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
+                    if (idx >= 0 && targetIdx >= 0 && targetIdx < list.length) {
+                        const [moved] = list.splice(idx, 1);
+                        list.splice(targetIdx, 0, moved);
+                        setPref('readSetOrder', list);
+                        syncList();
+                    }
+                    return;
+                }
+                const foldBtn = target.closest('[data-order-fold]');
+                if (foldBtn) {
+                    const id = foldBtn.dataset.orderFold;
+                    const folded = new Set(sanitizeReadSetFolded(getPrefs().readSetFolded));
+                    if (folded.has(id)) folded.delete(id);
+                    else folded.add(id);
+                    setPref('readSetFolded', [...folded]);
+                    syncList();
+                }
+            });
+
+            if (listEl) {
+                let dragState = null;
+                const finishDrag = () => {
+                    if (!dragState) return;
+                    dragState.item.classList.remove('is-dragging');
+                    listEl.classList.remove('is-reordering');
+                    const newOrder = [...listEl.querySelectorAll('.st-rl-order-item')]
+                        .map(el => el.dataset.orderId)
+                        .filter(Boolean);
+                    dragState = null;
+                    if (newOrder.length > 0) {
+                        setPref('readSetOrder', newOrder);
+                        syncList();
+                    }
+                };
+                listEl.addEventListener('pointerdown', ev => {
+                    const handle = ev.target instanceof Element ? ev.target.closest('.st-rl-order-drag') : null;
+                    if (!handle) return;
+                    const item = handle.closest('.st-rl-order-item');
+                    if (!(item instanceof HTMLElement)) return;
+                    ev.preventDefault();
+                    dragState = { item, pointerId: ev.pointerId };
+                    item.classList.add('is-dragging');
+                    listEl.classList.add('is-reordering');
+                    try {
+                        handle.setPointerCapture?.(ev.pointerId);
+                    } catch {
+                        /* 忽略 */
+                    }
+                });
+                listEl.addEventListener('pointermove', ev => {
+                    if (!dragState || ev.pointerId !== dragState.pointerId) return;
+                    const siblings = [...listEl.querySelectorAll('.st-rl-order-item:not(.is-dragging)')];
+                    let inserted = false;
+                    for (const sib of siblings) {
+                        const rect = sib.getBoundingClientRect();
+                        if (ev.clientY < rect.top + rect.height / 2) {
+                            listEl.insertBefore(dragState.item, sib);
+                            inserted = true;
+                            break;
+                        }
+                    }
+                    if (!inserted) listEl.appendChild(dragState.item);
+                });
+                listEl.addEventListener('pointerup', ev => {
+                    if (dragState && ev.pointerId === dragState.pointerId) finishDrag();
+                });
+                listEl.addEventListener('pointercancel', ev => {
+                    if (dragState && ev.pointerId === dragState.pointerId) finishDrag();
+                });
+            }
+        },
+    });
+}
+
+function openMobNavSheet(session) {
+    const p = getPrefs();
+    const curMobHubLayout = p.mobHubLayout === 'list' ? 'list' : 'grid';
+
+    openSettingsSheet({
+        id: 'mob-nav',
+        title: '手机端导航偏好',
+        bodyHtml: `
+            <div class="st-set-group-list">
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
+                        ${rowTitleHtml('进入收藏页默认展开目录', { tip: '手机端进入「收藏」时自动展开左侧目录' })}
+                    </div>
+                    ${switchHtml({
+                        cls: 'st-set-mob-fav-auto-sub',
+                        checked: p.mobWsFavAutoOpenSub !== false,
+                        label: '进入收藏页默认展开目录',
+                    })}
+                </div>
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
+                        ${rowTitleHtml('进入设置页默认展开目录', { tip: '手机端进入设置页时自动展开左侧目录' })}
+                    </div>
+                    ${switchHtml({
+                        cls: 'st-set-mob-ws-auto-sub',
+                        checked: Boolean(p.mobWsSettingsAutoOpenSub),
+                        label: '进入设置页默认展开目录',
+                    })}
+                </div>
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
+                        ${rowTitleHtml('底栏「酒馆」菜单样式', { tip: '选择底栏「酒馆」按钮展开后的排布方式' })}
+                    </div>
+                    <div class="st-seg">
+                        <button type="button" data-mob-hub="grid"${curMobHubLayout === 'grid' ? ' class="is-active"' : ''}>网格图标</button>
+                        <button type="button" data-mob-hub="list"${curMobHubLayout === 'list' ? ' class="is-active"' : ''}>纵向列表</button>
+                    </div>
+                </div>
+            </div>`,
+        onMount: ({ bodyEl }) => {
+            bodyEl.querySelector('.st-set-mob-fav-auto-sub')?.addEventListener('change', e => {
+                setPref('mobWsFavAutoOpenSub', e.target.checked);
+                session?.syncSummaries?.();
+            });
+            bodyEl.querySelector('.st-set-mob-ws-auto-sub')?.addEventListener('change', e => {
+                setPref('mobWsSettingsAutoOpenSub', e.target.checked);
+                session?.syncSummaries?.();
+            });
+            for (const btn of bodyEl.querySelectorAll('[data-mob-hub]')) {
+                btn.addEventListener('click', () => {
+                    setPref('mobHubLayout', btn.dataset.mobHub);
+                    setActiveSegButton(btn, '[data-mob-hub]');
+                    session?.syncSummaries?.();
+                });
+            }
+        },
+    });
+}
+
+export function openSettingsSheetById(sheetId) {
+    if (!sheetId || !activePageSession) return false;
+    switch (sheetId) {
+        case 'theme-gallery':
+            openThemeGallerySheet(activePageSession);
+            return true;
+        case 'theme-opts':
+            openThemeOptsSheet(activePageSession);
+            return true;
+        case 'other-width':
+            openOtherWidthSheet(activePageSession);
+            return true;
+        case 'reader-pc':
+            openReaderLayoutSheet('pc', activePageSession);
+            return true;
+        case 'reader-mob':
+            openReaderLayoutSheet('mob', activePageSession);
+            return true;
+        case 'reader-order':
+            openReadOrderSheet(activePageSession);
+            return true;
+        case 'mob-nav':
+            openMobNavSheet(activePageSession);
+            return true;
+        default:
+            return false;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 供工作台全局搜索索引浮层内的深层设置项                                */
+/* ------------------------------------------------------------------ */
+
+export function getSettingsSheetSearchEntries() {
+    const p = getPrefs();
+    const activeSkin = getSkinById(p.skin);
+    const list = [];
+
+    // 当前皮肤自定义项
+    for (const ctrl of flattenSkinControls(activeSkin?.controls)) {
+        if (!ctrl?.label) continue;
+        list.push({
+            cardTitle: '外观与主题',
+            subOutlineTitle: '主题与外观',
+            title: ctrl.label,
+            desc: ctrl.desc || `${activeSkin.label || '主题'}自定义`,
+            sheetId: 'theme-opts',
+        });
+    }
+
+    // 另一设备卡片宽度
+    const isMob = window.innerWidth <= 768;
+    list.push({
+        cardTitle: '书架与世界书',
+        subOutlineTitle: '角色卡书架',
+        title: isMob ? '电脑端卡片宽度' : '手机端卡片宽度',
+        desc: isMob ? '宽屏下封面墙每张卡片的最小宽度' : '手机与窄屏下封面墙每张卡片的最小宽度',
+        sheetId: 'other-width',
+    });
+
+    // 阅读页布局子项
+    list.push(
+        { cardTitle: '阅读与交互', subOutlineTitle: '', title: '下滑阅读时自动隐藏', desc: '向下滑动正文时自动收起阅读栏', sheetId: isMob ? 'reader-mob' : 'reader-pc' },
+        { cardTitle: '阅读与交互', subOutlineTitle: '', title: '向上滚动时自动展开', desc: '向上滑动正文时重新显示阅读栏', sheetId: isMob ? 'reader-mob' : 'reader-pc' },
+        { cardTitle: '阅读与交互', subOutlineTitle: '', title: '无操作自动隐藏', desc: '一段时间无操作后自动收起阅读栏', sheetId: isMob ? 'reader-mob' : 'reader-pc' },
+        { cardTitle: '阅读与交互', subOutlineTitle: '', title: '点击聊天空白处显隐', desc: '点击聊天空白处显示或隐藏阅读栏', sheetId: isMob ? 'reader-mob' : 'reader-pc' },
+        { cardTitle: '阅读与交互', subOutlineTitle: '', title: '双击聊天区展开工具栏', desc: '收起时双击聊天空白处即可快速展开', sheetId: 'reader-mob' },
+        { cardTitle: '阅读与交互', subOutlineTitle: '', title: '贴边按钮位置', desc: '调整手机端侧边双栏收起后的贴边按钮', sheetId: 'reader-mob' },
+        { cardTitle: '阅读与交互', subOutlineTitle: '', title: '折叠低频设置项到「更多」', desc: '仅在主栏保留常用项，其余收纳进「更多」菜单', sheetId: 'reader-order' },
+        { cardTitle: '实验性功能', subOutlineTitle: '', title: '聊天区模糊强度', desc: '模糊强度调整', sheetId: '' },
+        { cardTitle: '通用与维护', subOutlineTitle: '导航与工作台', title: '手机端打开收藏页默认展开目录', desc: '手机端进入「收藏」时自动展开左侧目录', sheetId: 'mob-nav' },
+        { cardTitle: '通用与维护', subOutlineTitle: '导航与工作台', title: '手机端打开设置页默认展开目录', desc: '手机端进入设置页时自动展开左侧目录', sheetId: 'mob-nav' },
+        { cardTitle: '通用与维护', subOutlineTitle: '导航与工作台', title: '手机端「酒馆」菜单样式', desc: '选择底栏「酒馆」按钮展开后的排布方式', sheetId: 'mob-nav' },
+    );
+
+    return list;
+}
+
+/* ------------------------------------------------------------------ */
+/* 主设置页渲染                                                         */
+/* ------------------------------------------------------------------ */
+
 export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLocalCache, onOpenModule } = {}) {
     if (!host) return;
+    const isLiveMount = Boolean(host.isConnected);
+    if (isLiveMount) closeSettingsPop();
+
     const p = getPrefs();
     const isMob = window.innerWidth <= 768;
-    const allSkins = getAllSkins();
     const activeSkin = getSkinById(p.skin);
     const activeSkinOpts = resolveSkinOptions(activeSkin, p.skinOptions?.[activeSkin.id]);
-    const hasVariantControls =
-        (Array.isArray(activeSkin.variants) &&
-            activeSkin.variants.length > 1 &&
-            !activeSkin.controls?.some(c => c.key === 'variant')) ||
-        (Array.isArray(activeSkin.fxPresets) &&
-            activeSkin.fxPresets.length > 0 &&
-            !activeSkin.controls?.some(c => c.key === 'fx'));
-    const hasSkinControls = Array.isArray(activeSkin.controls) && activeSkin.controls.length > 0;
-    const hasSkinOptsBox = hasSkinControls || hasVariantControls || Boolean(activeSkin?.capabilities?.reader);
-    const skinModified =
-        (hasSkinControls || hasVariantControls) && hasSkinOptionOverrides(activeSkin, p.skinOptions?.[activeSkin.id]);
+    const hasSkinOptsSheet = skinHasOptsSheet(activeSkin);
     const isDual = Boolean(activeSkin?.capabilities?.reader);
     const scope = p.skinScope === 'shell' ? 'shell' : 'all';
     const fxLevel = p.fxLevel === 'static' || p.fxLevel === 'off' ? p.fxLevel : 'dynamic';
@@ -1509,7 +2560,15 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
         p.shelfMobToolbarMode === 'button' || p.shelfMobToolbarMode === 'fixed' ? p.shelfMobToolbarMode : 'scroll';
     const skinDesc = activeSkin?.description || '跟随酒馆当前主题与自定义样式';
     const skinTitle = activeSkin?.label || '当前主题';
-    const skinOptsTitle = activeSkin?.optionsTitle || `${skinTitle}选项`;
+    const skinOptsTitle = activeSkin?.optionsTitle || `${skinTitle}自定义`;
+    const blurRadius = normalizeFastBlurRadius(p.fastBlurStrength);
+
+    const curWidthTitle = isMob ? '手机端卡片宽度' : '电脑端卡片宽度';
+    const curWidthMin = isMob ? 86 : 124;
+    const curWidthMax = isMob ? 186 : 260;
+    const curWidthVal = isMob ? p.cardWidthMobile : p.cardWidthDesktop;
+    const otherWidthTitle = isMob ? '电脑端卡片宽度' : '手机端卡片宽度';
+    const otherWidthVal = isMob ? p.cardWidthDesktop : p.cardWidthMobile;
 
     const tempRoot = document.createElement('div');
     tempRoot.innerHTML = `
@@ -1520,25 +2579,26 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <i class="fa-solid fa-palette" aria-hidden="true"></i>
                         <h3 class="st-set-card-h">外观与主题</h3>
                     </div>
-                    <p class="st-set-card-desc">选择书架、工作台与阅读页外观，所有风格共用同一套清晰的层级与开关</p>
                 </header>
-                <div class="st-set-subhead">主题画廊与自定义</div>
+                <div class="st-set-subhead">主题与外观</div>
                 <div class="st-set-group-list">
-                    <div class="st-set-row st-skin-ctrl-stack">
-                        <div class="st-set-row-info">
-                            <span class="st-set-row-t">界面主题</span>
-                            <span class="st-set-row-s">${esc(skinDesc)}</span>
+                    <div class="st-set-row st-set-nav-row st-skin-entry-row" role="button" tabindex="0" data-set-sheet="theme-gallery">
+                        <div class="st-skin-entry-main">
+                            ${buildSkinMiniPreviewHtml(activeSkin, activeSkinOpts)}
+                            <div class="st-set-row-info">
+                                ${rowTitleHtml('界面主题', { tip: skinDesc })}
+                            </div>
                         </div>
-                        <div class="st-skin-grid" role="group" aria-label="选择界面主题">
-                            ${buildSkinCardsHtml(allSkins, activeSkin.id, p.skinOptions)}
+                        <div class="st-set-nav-right">
+                            <span class="st-set-nav-val" data-sheet-summary="theme-gallery">${esc(skinTitle)}</span>
+                            <i class="fa-solid fa-chevron-right st-set-nav-chev" aria-hidden="true"></i>
                         </div>
                     </div>
                     ${
                         isDual
                             ? `<div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">${esc(skinTitle)}生效范围</span>
-                            <span class="st-set-row-s">开启「全部界面」时仅占用单个托管主题「BetterTavern UI」同步阅读页，不堆积重复主题</span>
+                            ${rowTitleHtml(`${skinTitle}生效范围`, { tip: '选择仅美化书架，或同时应用到聊天阅读页' })}
                         </div>
                         <div class="st-seg">
                             <button type="button" data-skin-scope="shell"${scope === 'shell' ? ' class="is-active"' : ''}>仅书架</button>
@@ -1548,43 +2608,26 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                             : ''
                     }
                     ${
-                        hasSkinOptsBox
-                            ? `<div class="st-skin-opts-box">
-                        <div class="st-skin-opts-head">
-                            <span class="st-skin-opts-title">${esc(skinOptsTitle)}</span>
-                            <div class="st-skin-opts-acts">
-                                ${
-                                    isDual
-                                        ? `<button type="button" class="st-btn st-btn-ghost st-skin-opts-reset st-skin-export-native" title="将当前配色与样式保存为酒馆独立主题">
-                                               <i class="fa-solid fa-file-export" aria-hidden="true"></i> 导出为酒馆主题
-                                           </button>`
-                                        : ''
-                                }
-                                ${
-                                    skinModified
-                                        ? `<button type="button" class="st-btn st-btn-ghost st-skin-opts-reset">
-                                               <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认
-                                           </button>`
-                                        : ''
-                                }
-                            </div>
-                        </div>
-                        <div class="st-set-group-list">
-                            ${buildSkinVariantFxControlsHtml(activeSkin, activeSkinOpts)}
-                            ${activeSkin.controls.map(ctrl => buildSkinControlHtml(ctrl, activeSkinOpts, activeSkin.id)).join('')}
-                        </div>
-                    </div>`
+                        hasSkinOptsSheet
+                            ? navRowHtml({
+                                  sheetId: 'theme-opts',
+                                  title: skinOptsTitle,
+                                  summary: buildSkinOptsSummary(activeSkin, activeSkinOpts),
+                              })
                             : ''
                     }
                     ${
                         activeSkin.id === 'theme'
-                            ? `<label class="st-set-row st-set-check-row">
+                            ? `<div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">同步当前酒馆主题的边栏样式与图标</span>
-                            <span class="st-set-row-s">仅在「跟随酒馆主题」下生效；关闭则恢复统一的简洁暗色边栏</span>
+                            ${rowTitleHtml('同步酒馆边栏外观', { tip: '关闭后保持统一的深色边栏' })}
                         </div>
-                        <input type="checkbox" class="st-set-sync-theme-chrome"${p.syncThemeChrome !== false ? ' checked' : ''}>
-                    </label>`
+                        ${switchHtml({
+                            cls: 'st-set-sync-theme-chrome',
+                            checked: p.syncThemeChrome !== false,
+                            label: '同步酒馆边栏外观',
+                        })}
+                    </div>`
                             : ''
                     }
                 </div>
@@ -1593,12 +2636,11 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">书架氛围特效</span>
-                            <span class="st-set-row-s">雨窗、飘雪等书架背景特效；快速滑动或离开书架时自动休眠以保持流畅</span>
+                            ${rowTitleHtml('书架氛围特效', { tip: '控制书架背景的雨滴、飘雪等动态效果' })}
                         </div>
                         <div class="st-seg">
-                            <button type="button" data-fx-level="dynamic"${fxLevel === 'dynamic' ? ' class="is-active"' : ''}>动态特效</button>
-                            <button type="button" data-fx-level="static"${fxLevel === 'static' ? ' class="is-active"' : ''}>静态氛围</button>
+                            <button type="button" data-fx-level="dynamic"${fxLevel === 'dynamic' ? ' class="is-active"' : ''}>动态</button>
+                            <button type="button" data-fx-level="static"${fxLevel === 'static' ? ' class="is-active"' : ''}>静态</button>
                             <button type="button" data-fx-level="off"${fxLevel === 'off' ? ' class="is-active"' : ''}>关闭</button>
                         </div>
                     </div>
@@ -1611,14 +2653,12 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <i class="fa-solid fa-book-open" aria-hidden="true"></i>
                         <h3 class="st-set-card-h">书架与世界书</h3>
                     </div>
-                    <p class="st-set-card-desc">自定义角色卡书架视图、卡片尺寸、点击行为以及世界书默认排布</p>
                 </header>
                 <div class="st-set-subhead">角色卡书架</div>
                 <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">默认视图</span>
-                            <span class="st-set-row-s">可在书架右上角随时切换</span>
+                            ${rowTitleHtml('默认视图')}
                         </div>
                         <div class="st-seg">
                             <button type="button" data-view="cover"${p.view === 'cover' ? ' class="is-active"' : ''}>封面墙</button>
@@ -1627,52 +2667,35 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         </div>
                     </div>
 
-                    <div class="st-set-row">
+                    <div class="st-set-row st-set-range-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">
-                                电脑端卡片宽度
-                                ${!isMob ? '<span class="st-set-badge-now">当前设备</span>' : ''}
-                            </span>
-                            <span class="st-set-row-s">宽屏下封面墙每张卡片的最小宽度</span>
+                            ${rowTitleHtml(curWidthTitle)}
                         </div>
                         <div class="st-set-range-wrap">
-                            <input type="range" class="st-set-width-pc" min="124" max="260" step="4" value="${p.cardWidthDesktop}">
-                            <span class="st-set-range-val st-val-pc">${p.cardWidthDesktop}px</span>
+                            <input type="range" class="st-set-width-cur" min="${curWidthMin}" max="${curWidthMax}" step="4" value="${curWidthVal}">
+                            <span class="st-set-range-val st-val-cur">${curWidthVal}px</span>
                         </div>
                     </div>
 
-                    <div class="st-set-row">
-                        <div class="st-set-row-info">
-                            <span class="st-set-row-t">
-                                手机端卡片宽度
-                                ${isMob ? '<span class="st-set-badge-now">当前设备</span>' : ''}
-                            </span>
-                            <span class="st-set-row-s">手机与窄屏下封面墙每张卡片的最小宽度</span>
-                        </div>
-                        <div class="st-set-range-wrap">
-                            <input type="range" class="st-set-width-mob" min="86" max="186" step="4" value="${p.cardWidthMobile}">
-                            <span class="st-set-range-val st-val-mob">${p.cardWidthMobile}px</span>
-                        </div>
-                    </div>
-                </div>
+                    ${navRowHtml({
+                        sheetId: 'other-width',
+                        title: otherWidthTitle,
+                        summary: `${otherWidthVal}px`,
+                    })}
 
-                <div class="st-set-subhead">点击与显示</div>
-                <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">点击角色卡</span>
-                            <span class="st-set-row-s">选择点击卡片时直接进入对话，或先查看存档与详情</span>
+                            ${rowTitleHtml('点击角色卡', { tip: '选择点击卡片时直接进入对话，或先查看详情与存档' })}
                         </div>
                         <div class="st-seg">
-                            <button type="button" data-click="open"${p.clickAction === 'open' ? ' class="is-active"' : ''}>直接进入对话</button>
-                            <button type="button" data-click="detail"${p.clickAction === 'detail' ? ' class="is-active"' : ''}>打开详情与存档</button>
+                            <button type="button" data-click="open"${p.clickAction === 'open' ? ' class="is-active"' : ''}>直接对话</button>
+                            <button type="button" data-click="detail"${p.clickAction === 'detail' ? ' class="is-active"' : ''}>查看详情</button>
                         </div>
                     </div>
 
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">手机端工具栏</span>
-                            <span class="st-set-row-s">下滑找卡时自动收起操作与标签栏，留出更大视野</span>
+                            ${rowTitleHtml('手机端工具栏', { tip: '下滑找卡时自动收起顶栏，留出更大视野' })}
                         </div>
                         <div class="st-seg">
                             <button type="button" data-mob-toolbar="scroll"${shelfMobToolbarMode === 'scroll' ? ' class="is-active"' : ''}>下滑隐藏</button>
@@ -1681,29 +2704,26 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         </div>
                     </div>
 
-                    <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">显示角色标签</span>
-                            <span class="st-set-row-s">在书架卡片上显示角色绑定的标签</span>
+                            ${rowTitleHtml('显示角色标签')}
                         </div>
-                        <input type="checkbox" class="st-set-badge"${p.showBadge ? ' checked' : ''}>
-                    </label>
+                        ${switchHtml({ cls: 'st-set-badge', checked: Boolean(p.showBadge), label: '显示角色标签' })}
+                    </div>
 
-                    <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">显示最近阅读时间</span>
-                            <span class="st-set-row-s">在卡片底部显示上次聊天时间</span>
+                            ${rowTitleHtml('显示最近阅读时间')}
                         </div>
-                        <input type="checkbox" class="st-set-time"${p.showTime ? ' checked' : ''}>
-                    </label>
+                        ${switchHtml({ cls: 'st-set-time', checked: Boolean(p.showTime), label: '显示最近阅读时间' })}
+                    </div>
                 </div>
 
                 <div class="st-set-subhead">世界书</div>
                 <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">书库默认视图</span>
-                            <span class="st-set-row-s">可在世界书顶栏随时切换</span>
+                            ${rowTitleHtml('书库默认视图')}
                         </div>
                         <div class="st-seg">
                             <button type="button" data-wiview="grid"${p.wiBookView !== 'list' ? ' class="is-active"' : ''}>卡片网格</button>
@@ -1711,33 +2731,62 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         </div>
                     </div>
 
-                    <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">默认隐藏角色绑定世界书</span>
-                            <span class="st-set-row-s">打开书库时优先显示未绑定角色的独立世界书</span>
+                            ${rowTitleHtml('默认隐藏角色绑定世界书', { tip: '打开书库时优先显示未绑定角色的独立世界书' })}
                         </div>
-                        <input type="checkbox" class="st-set-wi-hide-bound"${p.wiHideBound ? ' checked' : ''}>
-                    </label>
+                        ${switchHtml({ cls: 'st-set-wi-hide-bound', checked: Boolean(p.wiHideBound), label: '默认隐藏角色绑定世界书' })}
+                    </div>
 
-                    <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">按注入位置分组显示条目</span>
-                            <span class="st-set-row-s">按条目在提示词中的注入位置分类显示</span>
+                            ${rowTitleHtml('按注入位置分组显示条目', { tip: '按条目在提示词中的注入位置分类显示' })}
                         </div>
-                        <input type="checkbox" class="st-set-wi-group-pos"${p.wiGroupByPos ? ' checked' : ''}>
-                    </label>
+                        ${switchHtml({ cls: 'st-set-wi-group-pos', checked: Boolean(p.wiGroupByPos), label: '按注入位置分组显示条目' })}
+                    </div>
 
-                    <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">默认展开长条目正文</span>
-                            <span class="st-set-row-s">打开长条目时直接显示完整正文</span>
+                            ${rowTitleHtml('默认展开长条目正文')}
                         </div>
-                        <input type="checkbox" class="st-set-wi-expand-default"${p.wiExpandContentByDefault ? ' checked' : ''}>
-                    </label>
+                        ${switchHtml({ cls: 'st-set-wi-expand-default', checked: Boolean(p.wiExpandContentByDefault), label: '默认展开长条目正文' })}
+                    </div>
                 </div>
             </section>
 
-            <section class="st-set-card st-set-reader-layout-card st-set-mob-layout-card"></section>
+            <section class="st-set-card st-set-reader-layout-card">
+                <header class="st-set-card-head">
+                    <div class="st-set-card-title-row">
+                        <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+                        <h3 class="st-set-card-h">阅读与交互</h3>
+                    </div>
+                </header>
+                <div class="st-set-group-list">
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('阅读划词工具栏', { tip: '选中正文时弹出菜单，方便高亮、记笔记或引用' })}
+                        </div>
+                        ${switchHtml({ cls: 'st-set-rl-sel-toolbar', checked: p.readSelectionToolbar !== false, label: '阅读划词工具栏' })}
+                    </div>
+                    ${navRowHtml({
+                        sheetId: 'reader-pc',
+                        title: '电脑端阅读栏布局',
+                        summary: buildReaderLayoutSummary('pc', p),
+                        badge: !isMob ? '当前' : '',
+                    })}
+                    ${navRowHtml({
+                        sheetId: 'reader-mob',
+                        title: '手机端阅读栏布局',
+                        summary: buildReaderLayoutSummary('mob', p),
+                        badge: isMob ? '当前' : '',
+                    })}
+                    ${navRowHtml({
+                        sheetId: 'reader-order',
+                        title: '设置项排序与折叠',
+                        summary: buildReadOrderSummary(p),
+                    })}
+                </div>
+            </section>
 
             <section class="st-set-card">
                 <header class="st-set-card-head">
@@ -1745,288 +2794,75 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <i class="fa-solid fa-flask" aria-hidden="true"></i>
                         <h3 class="st-set-card-h">实验性功能</h3>
                     </div>
-                    <p class="st-set-card-desc">默认关闭，按需开启进阶或兼容实验项</p>
                 </header>
                 <div class="st-set-group-list">
-                    <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">
-                                自动整理扩展悬浮按钮
-                                <span class="st-set-badge-now">实验性</span>
-                            </span>
-                            <span class="st-set-row-s">将其他扩展的悬浮按钮整齐停靠在阅读页边缘，避免遮挡内容</span>
+                            ${rowTitleHtml('自动整理扩展悬浮按钮', { tip: '将其他扩展的悬浮按钮整齐停靠在阅读页边缘' })}
                         </div>
-                        <input type="checkbox" class="st-set-manage-floats"${p.manageFloatingWidgets ? ' checked' : ''}>
-                    </label>
+                        ${switchHtml({ cls: 'st-set-manage-floats', checked: Boolean(p.manageFloatingWidgets), label: '自动整理扩展悬浮按钮' })}
+                    </div>
 
-                    <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">
-                                极速批量导入
-                                <span class="st-set-badge-now">实验性</span>
-                            </span>
-                            <span class="st-set-row-s">大幅加快大批量导入角色卡的速度</span>
+                            ${rowTitleHtml('极速批量导入', { tip: '大幅加快大批量导入角色卡的速度' })}
                         </div>
-                        <input type="checkbox" class="st-set-exp-batch-importer"${p.experimentalBatchImporter ? ' checked' : ''}>
-                    </label>
+                        ${switchHtml({ cls: 'st-set-exp-batch-importer', checked: Boolean(p.experimentalBatchImporter), label: '极速批量导入' })}
+                    </div>
 
-                    <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">
-                                更好的模糊
-                                <span class="st-set-badge-now">实验性</span>
-                            </span>
-                            <span class="st-set-row-s">用轻量预模糊替代酒馆原生实时模糊，显著降低聊天滚动与生成时的卡顿</span>
+                            ${rowTitleHtml('更好的模糊', { tip: '替换酒馆原生模糊效果，性能更好' })}
                         </div>
-                        <input type="checkbox" class="st-set-exp-fast-blur"${p.experimentalFastBlur ? ' checked' : ''}>
-                    </label>
-                    ${
-                        p.experimentalFastBlur
-                            ? `<div class="st-set-row">
-                        <div class="st-set-row-info">
-                            <span class="st-set-row-t">聊天区模糊强度</span>
-                            <span class="st-set-row-s">调节聊天窗口背后的壁纸模糊柔和度，开启酒馆「禁用模糊效果」时同样生效</span>
+                        <div class="st-set-inline-acts">
+                            <button type="button" class="st-set-pill-btn st-set-fast-blur-btn"${p.experimentalFastBlur ? '' : ' hidden'} title="模糊强度调整">
+                                <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+                                <span class="st-val-fast-blur">${blurRadius}px</span>
+                            </button>
+                            ${switchHtml({ cls: 'st-set-exp-fast-blur', checked: Boolean(p.experimentalFastBlur), label: '更好的模糊' })}
                         </div>
-                        <div class="st-set-range-wrap">
-                            <input type="range" class="st-set-fast-blur-strength" min="2" max="28" step="1" value="${normalizeFastBlurRadius(p.fastBlurStrength)}">
-                            <span class="st-set-range-val st-val-fast-blur">${normalizeFastBlurRadius(p.fastBlurStrength)}px</span>
-                        </div>
-                    </div>`
-                            : ''
-                    }
+                    </div>
                 </div>
             </section>
 
             <section class="st-set-card st-set-upd-card"></section>
         </div>`;
 
-    let rlUiState = readerLayoutUiStateMap.get(host);
-    if (!rlUiState) {
-        rlUiState = { activeDev: isMob ? 'mob' : 'pc', simMode: 'expanded' };
-        readerLayoutUiStateMap.set(host, rlUiState);
-    }
-
-    const layoutCard = tempRoot.querySelector('.st-set-reader-layout-card');
-    initReaderLayoutCard(layoutCard, isMob, rlUiState);
-
     const updCard = tempRoot.querySelector('.st-set-upd-card');
-    const bindUpdateCardPrefs = cardEl => {
-        if (!cardEl) return;
-        for (const btn of cardEl.querySelectorAll('[data-ws-layout]')) {
-            btn.addEventListener('click', () => {
-                setPref('wsLayoutMode', btn.dataset.wsLayout);
-                setActiveSegButton(btn, '[data-ws-layout]');
-            });
-        }
-        for (const btn of cardEl.querySelectorAll('[data-mob-hub]')) {
-            btn.addEventListener('click', () => {
-                setPref('mobHubLayout', btn.dataset.mobHub);
-                setActiveSegButton(btn, '[data-mob-hub]');
-            });
-        }
-        cardEl.querySelector('.st-set-ws-favorites')?.addEventListener('change', e => setPref('showWorkspaceFavorites', e.target.checked));
-        cardEl.querySelector('.st-set-mob-fav-auto-sub')?.addEventListener('change', e => setPref('mobWsFavAutoOpenSub', e.target.checked));
-        cardEl.querySelector('.st-set-mob-ws-auto-sub')?.addEventListener('change', e => setPref('mobWsSettingsAutoOpenSub', e.target.checked));
-    };
-    const renderUpdateCard = (snap, { initial = false } = {}) => {
-        if (!updCard || (!initial && !updCard.isConnected)) return;
-        const doRender = () => {
-        const curPrefs = getPrefs();
-        const curWsLayoutMode = curPrefs.wsLayoutMode === 'paged' ? 'paged' : 'scroll';
-        const curMobHubLayout = curPrefs.mobHubLayout === 'list' ? 'list' : 'grid';
-        const upd = snap || getUpdateState();
-        const curVerLabel = `v${String(upd.localVersion || '0.5.1').replace(/^v/i, '')}`;
-        const updStatusText =
-            upd.status === 'checking'
-                ? '正在检查更新…'
-                : upd.hasUpdate
-                  ? `发现新版本 ${upd.remoteVersion === '新提交' ? '（最新版）' : `v${String(upd.remoteVersion).replace(/^v/i, '')}`}`
-                  : upd.status === 'latest'
-                    ? '当前已是最新版本'
-                    : upd.status === 'error'
-                      ? upd.error || '检查更新失败，请稍后重试'
-                      : '定期自动检查更新';
-        const storageUsage = getPluginLocalStorageUsage();
-        const storageSizeLabel = formatStorageBytes(storageUsage.bytes);
-        const storageDescText =
-            storageUsage.count > 0
-                ? '保存游玩时长、字数统计、分组折叠记忆等本机缓存数据'
-                : '当前浏览器暂无本机缓存数据';
-        updCard.innerHTML = `
-            <header class="st-set-card-head">
-                <div class="st-set-card-title-row">
-                    <i class="fa-solid fa-sliders" aria-hidden="true"></i>
-                    <h3 class="st-set-card-h">通用与维护</h3>
-                </div>
-                <p class="st-set-card-desc">调整设置工作台浏览方式、手机端菜单、首次引导与同步维护</p>
-            </header>
-            <div class="st-set-subhead">导航与工作台</div>
-            <div class="st-set-group-list">
-                <div class="st-set-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">设置页浏览方式</span>
-                        <span class="st-set-row-s">选择整页滚动浏览，或每次仅显示一个分组</span>
-                    </div>
-                    <div class="st-seg">
-                        <button type="button" data-ws-layout="scroll"${curWsLayoutMode === 'scroll' ? ' class="is-active"' : ''}>平铺滚动</button>
-                        <button type="button" data-ws-layout="paged"${curWsLayoutMode === 'paged' ? ' class="is-active"' : ''}>分页浏览</button>
-                    </div>
-                </div>
 
-                <label class="st-set-row st-set-check-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">显示设置收藏栏</span>
-                        <span class="st-set-row-s">在导航栏与设置页顶部显示「收藏」入口，集中访问常用设置与快捷工具</span>
-                    </div>
-                    <input type="checkbox" class="st-set-ws-favorites"${curPrefs.showWorkspaceFavorites !== false ? ' checked' : ''}>
-                </label>
-
-                <label class="st-set-row st-set-check-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">手机端打开收藏页默认展开目录</span>
-                        <span class="st-set-row-s">在手机端进入设置收藏页时自动展开左侧目录栏</span>
-                    </div>
-                    <input type="checkbox" class="st-set-mob-fav-auto-sub"${curPrefs.mobWsFavAutoOpenSub !== false ? ' checked' : ''}>
-                </label>
-
-                <label class="st-set-row st-set-check-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">手机端打开设置页默认展开目录</span>
-                        <span class="st-set-row-s">在手机端进入其他设置页时自动展开左侧大纲目录栏</span>
-                    </div>
-                    <input type="checkbox" class="st-set-mob-ws-auto-sub"${curPrefs.mobWsSettingsAutoOpenSub ? ' checked' : ''}>
-                </label>
-
-                <div class="st-set-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">手机端「酒馆」菜单样式</span>
-                        <span class="st-set-row-s">选择底栏「酒馆」按钮展开后的排布方式</span>
-                    </div>
-                    <div class="st-seg">
-                        <button type="button" data-mob-hub="grid"${curMobHubLayout === 'grid' ? ' class="is-active"' : ''}>网格图标</button>
-                        <button type="button" data-mob-hub="list"${curMobHubLayout === 'list' ? ' class="is-active"' : ''}>纵向列表</button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="st-set-subhead">引导、版本与缓存</div>
-            <div class="st-set-group-list">
-                <div class="st-set-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">使用向导</span>
-                        <span class="st-set-row-s">重新打开 3 步快速外观与偏好设置向导</span>
-                    </div>
-                    <button type="button" class="st-btn st-btn-ghost st-set-rerun-guide">
-                        <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> 重新运行引导
-                    </button>
-                </div>
-                <div class="st-set-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">
-                            BetterTavern UI · ${esc(curVerLabel)}
-                            ${upd.hasUpdate ? '<span class="st-set-badge-now">有新版本</span>' : ''}
-                        </span>
-                        <span class="st-set-row-s">${esc(updStatusText)}</span>
-                    </div>
-                    <div class="st-set-upd-acts">
-                        <button type="button" class="st-btn st-btn-ghost st-set-check-upd"${upd.status === 'checking' ? ' disabled' : ''}>
-                            <i class="fa-solid ${upd.status === 'checking' ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i>
-                            ${upd.status === 'checking' ? '检查中…' : '检查更新'}
-                        </button>
-                        ${
-                            upd.hasUpdate
-                                ? `<button type="button" class="st-btn st-btn-primary st-set-do-upd">
-                                       <i class="fa-solid fa-cloud-arrow-down"></i> 立即更新
-                                   </button>`
-                                : ''
-                        }
-                    </div>
-                </div>
-                <div class="st-set-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">
-                            浏览器本地缓存
-                            <span class="st-set-storage-pill">${esc(storageSizeLabel)}</span>
-                        </span>
-                        <span class="st-set-row-s">${esc(storageDescText)}</span>
-                    </div>
-                    <button type="button" class="st-btn st-btn-ghost st-set-clear-cache"${storageUsage.count === 0 ? ' disabled' : ''}>清除缓存</button>
-                </div>
-                <div class="st-set-row">
-                    <div class="st-set-row-info">
-                        <span class="st-set-row-t">恢复默认设置</span>
-                        <span class="st-set-row-s">将本插件的所有界面设置重置为默认值</span>
-                    </div>
-                    <button type="button" class="st-btn st-btn-ghost st-set-reset">恢复默认</button>
-                </div>
-            </div>`;
-        bindUpdateCardPrefs(updCard);
-        updCard.querySelector('.st-set-rerun-guide')?.addEventListener('click', () => {
-            void openOnboardingLazy({ step: 0, onDone: () => rerender() });
-        });
-        updCard.querySelector('.st-set-check-upd')?.addEventListener('click', () => {
-            void checkForUpdate({ force: true }).then(res => {
-                if (res?.throttled) {
-                    globalThis.toastr?.info?.('刚刚已检查过更新，请稍后再试');
-                }
-            });
-        });
-        updCard.querySelector('.st-set-do-upd')?.addEventListener('click', () => {
-            openUpdateModal();
-        });
-        updCard.querySelector('.st-set-clear-cache')?.addEventListener('click', () => {
-            const liveUsage = getPluginLocalStorageUsage();
-            if (liveUsage.count === 0) {
-                renderUpdateCard(getUpdateState());
-                return;
-            }
-            const liveSizeText = formatStorageBytes(liveUsage.bytes);
-            openSettingsConfirmModal({
-                title: '清除浏览器本地缓存',
-                lead: `确定要清除本插件在当前浏览器中保存的本地缓存吗？当前占用约 ${liveSizeText}，清除后将清空以下内容：`,
-                items: [
-                    '角色卡游玩时长与聊天字数统计缓存（游玩时长将归零，字数会在重新查看存档时自动统计）',
-                    '设置页与书架折叠记忆、阅读提示已读记录与更新检查缓存',
-                    '本机界面设置加速缓存',
-                ],
-                safeNote: '不会删除角色卡、聊天记录、世界书、世界书分组及已同步的界面设置。',
-                confirmLabel: '确认清除',
-                onConfirm: () => {
-                    clearPluginLocalStorage({ onAfterClear: onClearLocalCache });
-                    renderUpdateCard(getUpdateState());
-                    globalThis.toastr?.success?.('已清除浏览器本地缓存');
-                },
-            });
-        });
-        updCard.querySelector('.st-set-reset')?.addEventListener('click', () => {
-            openSettingsConfirmModal({
-                title: '恢复默认设置',
-                lead: '确定要将本插件的所有界面设置恢复为默认值吗？此操作无法撤销，将重置以下内容：',
-                items: [
-                    '外观主题、自定义配色与生效范围（若启用了内置阅读页主题，将还原回原酒馆主题）',
-                    '书架视图、卡片宽度、点击行为与世界书默认选项',
-                    '电脑端与手机端阅读页工具栏布局、贴边按钮位置与全部实验性功能开关',
-                ],
-                safeNote: '不会删除角色卡、聊天记录、世界书、世界书分组及游玩统计。',
-                confirmLabel: '确认恢复默认',
-                onConfirm: () => {
-                    const prevNativeTheme = getPrefs().prevNativeTheme;
-                    resetPrefs();
-                    commitSkin({ prevNativeTheme });
-                    globalThis.toastr?.success?.('已恢复默认设置');
-                },
-            });
-        });
+    const syncSummaries = () => {
+        if (!host.isConnected) return;
+        const cur = getPrefs();
+        const skin = getSkinById(cur.skin);
+        const skinOpts = resolveSkinOptions(skin, cur.skinOptions?.[skin.id]);
+        const setSum = (id, text) => {
+            const el = host.querySelector(`[data-sheet-summary="${id}"]`);
+            if (el) el.textContent = text;
         };
-        if (initial) {
-            doRender();
-        } else {
-            preserveSettingsScroll(host, null, '', doRender);
-        }
+        setSum('theme-gallery', skin.label || '当前主题');
+        setSum('theme-opts', buildSkinOptsSummary(skin, skinOpts));
+        setSum('other-width', `${isMob ? cur.cardWidthDesktop : cur.cardWidthMobile}px`);
+        setSum('reader-pc', buildReaderLayoutSummary('pc', cur));
+        setSum('reader-mob', buildReaderLayoutSummary('mob', cur));
+        setSum('reader-order', buildReadOrderSummary(cur));
+        setSum('mob-nav', buildMobNavSummary(cur));
     };
 
-    renderUpdateCard(getUpdateState(), { initial: true });
-    host.replaceChildren(...tempRoot.childNodes);
+    const syncSkinPreview = (skin, nextOpts) => {
+        if (!skin) return;
+        const pv = resolveSkinPreview(skin, nextOpts);
+        const targets = [
+            host.isConnected ? host.querySelector('.st-skin-mini-pv') : null,
+            sheetModalEl?.querySelector(`.st-skin-card[data-skin='${skin.id}'] .st-skin-preview`) || null,
+        ];
+        for (const pvEl of targets) {
+            if (pvEl instanceof HTMLElement) {
+                pvEl.style.setProperty('--pv-bg', pv.bg || '#232630');
+                pvEl.style.setProperty('--pv-card', pv.card || '#ffffff');
+                pvEl.style.setProperty('--pv-accent', pv.accent || '#4e94ff');
+            }
+        }
+    };
 
     const rerender = (anchorEl = null, anchorSelector = '') => {
         preserveSettingsScroll(host, anchorEl, anchorSelector, () => {
@@ -2034,18 +2870,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
             onRerender?.({ preserveScroll: true });
         });
     };
-    if (typeof host._btuUnsubUpdater === 'function') {
-        host._btuUnsubUpdater();
-        host._btuUnsubUpdater = null;
-    }
-    host._btuUnsubUpdater = onUpdateStateChange(snap => {
-        if (!host.isConnected || !updCard?.isConnected) {
-            host._btuUnsubUpdater?.();
-            host._btuUnsubUpdater = null;
-            return;
-        }
-        renderUpdateCard(snap);
-    });
+
     const commitSkin = ({ prevNativeTheme = '', anchorEl = null, anchorSelector = '' } = {}) => {
         applySkin({
             syncNative: true,
@@ -2056,6 +2881,248 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
         rerender(anchorEl, anchorSelector);
     };
 
+    const renderUpdateCard = (snap, { initial = false } = {}) => {
+        if (!updCard || (!initial && !updCard.isConnected)) return;
+        const doRender = () => {
+            const curPrefs = getPrefs();
+            const curWsLayoutMode = curPrefs.wsLayoutMode === 'paged' ? 'paged' : 'scroll';
+            const upd = snap || getUpdateState();
+            const curVerLabel = `v${String(upd.localVersion || '0.5.1').replace(/^v/i, '')}`;
+            const updBadge =
+                upd.status === 'checking'
+                    ? '检查中'
+                    : upd.hasUpdate
+                      ? `新版本 ${upd.remoteVersion === '新提交' ? '' : `v${String(upd.remoteVersion).replace(/^v/i, '')}`}`.trim()
+                      : upd.status === 'latest'
+                        ? '已是最新'
+                        : upd.status === 'error'
+                          ? '检查失败'
+                          : '';
+            const storageUsage = getPluginLocalStorageUsage();
+            const storageSizeLabel = formatStorageBytes(storageUsage.bytes);
+
+            updCard.innerHTML = `
+                <header class="st-set-card-head">
+                    <div class="st-set-card-title-row">
+                        <i class="fa-solid fa-gear" aria-hidden="true"></i>
+                        <h3 class="st-set-card-h">通用与维护</h3>
+                    </div>
+                </header>
+                <div class="st-set-subhead">导航与工作台</div>
+                <div class="st-set-group-list">
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('设置页浏览方式', { tip: '选择整页滚动浏览，或每次仅显示一个分组' })}
+                        </div>
+                        <div class="st-seg">
+                            <button type="button" data-ws-layout="scroll"${curWsLayoutMode === 'scroll' ? ' class="is-active"' : ''}>平铺滚动</button>
+                            <button type="button" data-ws-layout="paged"${curWsLayoutMode === 'paged' ? ' class="is-active"' : ''}>分页浏览</button>
+                        </div>
+                    </div>
+
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('显示设置收藏栏', { tip: '在导航栏显示「收藏」入口，快速打开常用设置' })}
+                        </div>
+                        ${switchHtml({
+                            cls: 'st-set-ws-favorites',
+                            checked: curPrefs.showWorkspaceFavorites !== false,
+                            label: '显示设置收藏栏',
+                        })}
+                    </div>
+
+                    ${navRowHtml({
+                        sheetId: 'mob-nav',
+                        title: '手机端导航偏好',
+                        summary: buildMobNavSummary(curPrefs),
+                    })}
+                </div>
+
+                <div class="st-set-subhead">版本与维护</div>
+                <div class="st-set-group-list">
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('使用向导', { tip: '重新打开新手引导，快速配置外观与习惯' })}
+                        </div>
+                        <button type="button" class="st-btn st-btn-ghost st-set-rerun-guide">
+                            <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> 打开引导
+                        </button>
+                    </div>
+
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">
+                                BetterTavern UI · ${esc(curVerLabel)}
+                                ${updBadge ? `<span class="st-set-badge-now${upd.hasUpdate ? ' is-accent' : ''}">${esc(updBadge)}</span>` : ''}
+                            </span>
+                        </div>
+                        <div class="st-set-upd-acts">
+                            <button type="button" class="st-btn st-btn-ghost st-set-check-upd"${upd.status === 'checking' ? ' disabled' : ''}>
+                                <i class="fa-solid ${upd.status === 'checking' ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i>
+                                ${upd.status === 'checking' ? '检查中…' : '检查更新'}
+                            </button>
+                            ${
+                                upd.hasUpdate
+                                    ? `<button type="button" class="st-btn st-btn-primary st-set-do-upd">
+                                           <i class="fa-solid fa-cloud-arrow-down"></i> 立即更新
+                                       </button>`
+                                    : ''
+                            }
+                        </div>
+                    </div>
+
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">
+                                浏览器本地缓存
+                                <span class="st-set-storage-pill">${esc(storageSizeLabel)}</span>
+                                ${infoBtnHtml('保存游玩时长、字数统计、分组折叠记忆等本机数据')}
+                            </span>
+                        </div>
+                        <button type="button" class="st-btn st-btn-ghost st-set-clear-cache"${storageUsage.count === 0 ? ' disabled' : ''}>清除缓存</button>
+                    </div>
+
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('恢复默认设置', { tip: '将本插件的所有界面设置重置为默认值' })}
+                        </div>
+                        <button type="button" class="st-btn st-btn-ghost st-set-reset">恢复默认</button>
+                    </div>
+                </div>`;
+
+            for (const btn of updCard.querySelectorAll('[data-ws-layout]')) {
+                btn.addEventListener('click', () => {
+                    setPref('wsLayoutMode', btn.dataset.wsLayout);
+                    setActiveSegButton(btn, '[data-ws-layout]');
+                });
+            }
+            updCard.querySelector('.st-set-ws-favorites')?.addEventListener('change', e => {
+                setPref('showWorkspaceFavorites', e.target.checked);
+            });
+            updCard.querySelector('.st-set-rerun-guide')?.addEventListener('click', () => {
+                void openOnboardingLazy({ step: 0, onDone: () => rerender() });
+            });
+            updCard.querySelector('.st-set-check-upd')?.addEventListener('click', () => {
+                void checkForUpdate({ force: true }).then(res => {
+                    if (res?.throttled) {
+                        globalThis.toastr?.info?.('刚刚已检查过更新，请稍后再试');
+                    }
+                });
+            });
+            updCard.querySelector('.st-set-do-upd')?.addEventListener('click', () => {
+                openUpdateModal();
+            });
+            updCard.querySelector('.st-set-clear-cache')?.addEventListener('click', () => {
+                const liveUsage = getPluginLocalStorageUsage();
+                if (liveUsage.count === 0) {
+                    renderUpdateCard(getUpdateState());
+                    return;
+                }
+                const liveSizeText = formatStorageBytes(liveUsage.bytes);
+                openSettingsConfirmModal({
+                    title: '清除浏览器本地缓存',
+                    lead: `确定要清除本插件在当前浏览器中保存的本地缓存吗？当前占用约 ${liveSizeText}，清除后将清空以下内容：`,
+                    items: [
+                        '游玩时长与字数统计（游玩时长会清零，字数将在下次查看存档时重新计算）',
+                        '分组折叠状态、引导提示记录与更新检查记录',
+                        '本机界面加载缓存',
+                    ],
+                    safeNote: '不会删除角色卡、聊天记录、世界书、世界书分组及已同步的界面设置。',
+                    confirmLabel: '确认清除',
+                    onConfirm: () => {
+                        clearPluginLocalStorage({ onAfterClear: onClearLocalCache });
+                        renderUpdateCard(getUpdateState());
+                        globalThis.toastr?.success?.('已清除浏览器本地缓存');
+                    },
+                });
+            });
+            updCard.querySelector('.st-set-reset')?.addEventListener('click', () => {
+                openSettingsConfirmModal({
+                    title: '恢复默认设置',
+                    lead: '确定要将本插件的所有界面设置恢复为默认值吗？此操作无法撤销，将重置以下内容：',
+                    items: [
+                        '外观主题、自定义配色与生效范围（若启用了内置阅读页主题，将还原回原酒馆主题）',
+                        '书架视图、卡片宽度、点击行为与世界书默认选项',
+                        '阅读页工具栏布局及实验性功能开关',
+                    ],
+                    safeNote: '不会删除角色卡、聊天记录、世界书、世界书分组及游玩统计。',
+                    confirmLabel: '确认恢复默认',
+                    onConfirm: () => {
+                        const prevNativeTheme = getPrefs().prevNativeTheme;
+                        resetPrefs();
+                        commitSkin({ prevNativeTheme });
+                        globalThis.toastr?.success?.('已恢复默认设置');
+                    },
+                });
+            });
+        };
+
+        if (initial) {
+            doRender();
+        } else {
+            preserveSettingsScroll(host, null, '', doRender);
+        }
+    };
+
+    renderUpdateCard(getUpdateState(), { initial: true });
+    host.replaceChildren(...tempRoot.childNodes);
+
+    const session = {
+        host,
+        onSkinChange,
+        onOpenModule,
+        commitSkin,
+        syncSummaries,
+        syncSkinPreview,
+    };
+    if (isLiveMount) {
+        activePageSession = session;
+    }
+
+    const pageEl = host.querySelector('.st-set-page');
+    if (isLiveMount) {
+        bindInfoButtons(pageEl);
+    }
+
+    // 导航摘要行点击/回车打开二级小弹窗
+    pageEl?.addEventListener('click', ev => {
+        const target = ev.target instanceof Element ? ev.target : null;
+        if (!target || target.closest('.st-set-info-btn')) return;
+        const navRow = target.closest('[data-set-sheet]');
+        if (!navRow) return;
+        openSettingsSheetById(navRow.dataset.setSheet);
+    });
+    pageEl?.addEventListener('keydown', ev => {
+        if (ev.key !== 'Enter' && ev.key !== ' ') return;
+        const navRow = ev.target instanceof Element ? ev.target.closest('[data-set-sheet]') : null;
+        if (!navRow || ev.target.closest('.st-set-info-btn')) return;
+        ev.preventDefault();
+        openSettingsSheetById(navRow.dataset.setSheet);
+    });
+
+    if (typeof host._btuUnsubUpdater === 'function') {
+        host._btuUnsubUpdater();
+        host._btuUnsubUpdater = null;
+    }
+    if (isLiveMount) {
+        host._btuUnsubUpdater = onUpdateStateChange(snap => {
+            if (!host.isConnected || !updCard?.isConnected) {
+                host._btuUnsubUpdater?.();
+                host._btuUnsubUpdater = null;
+                return;
+            }
+            renderUpdateCard(snap);
+        });
+    }
+
+    // 外观与主题
+    for (const btn of host.querySelectorAll('[data-skin-scope]')) {
+        btn.addEventListener('click', () => {
+            const nextScope = btn.dataset.skinScope;
+            setPref('skinScope', nextScope);
+            commitSkin({ anchorEl: btn, anchorSelector: `[data-skin-scope="${nextScope}"]` });
+        });
+    }
     for (const btn of host.querySelectorAll('[data-fx-level]')) {
         btn.addEventListener('click', () => {
             setPref('fxLevel', btn.dataset.fxLevel);
@@ -2064,196 +3131,11 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
             setActiveSegButton(btn, '[data-fx-level]');
         });
     }
-
-    for (const btn of host.querySelectorAll('[data-skin-variant-opt]')) {
-        btn.addEventListener('click', () => {
-            const val = btn.dataset.skinVariantOpt;
-            const sel = `[data-skin-variant-opt="${val}"]`;
-            patchSkinOptions(activeSkin.id, { variant: val });
-            if (activeSkin.capabilities?.reader && p.skinScope !== 'shell') {
-                commitSkin({ anchorEl: btn, anchorSelector: sel });
-            } else {
-                refreshSkinTokens(activeSkin.id);
-                onSkinChange?.();
-                rerender(btn, sel);
-            }
-        });
-    }
-
-    for (const btn of host.querySelectorAll('[data-skin-fx-opt]')) {
-        btn.addEventListener('click', () => {
-            const val = btn.dataset.skinFxOpt;
-            patchSkinOptions(activeSkin.id, { fx: val });
-            refreshSkinTokens(activeSkin.id);
-            onSkinChange?.();
-            rerender(btn, `[data-skin-fx-opt="${val}"]`);
-        });
-    }
-
-    host.querySelector('.st-skin-export-native')?.addEventListener('click', async () => {
-        const exportRes = await exportSkinAsNativeTheme({ skinId: activeSkin.id });
-        if (exportRes?.ok) {
-            globalThis.toastr?.success?.(`已保存独立酒馆主题「${exportRes.name}」`);
-        } else {
-            globalThis.toastr?.warning?.(exportRes?.reason || '导出酒馆主题失败');
-        }
+    host.querySelector('.st-set-sync-theme-chrome')?.addEventListener('change', e => {
+        setPref('syncThemeChrome', e.target.checked);
     });
 
-    for (const btn of host.querySelectorAll('[data-skin]')) {
-        btn.addEventListener('click', () => {
-            const skinId = btn.dataset.skin;
-            const targetSkin = getSkinById(skinId, { includeLocked: true });
-            if (targetSkin?.locked) {
-                globalThis.toastr?.info?.(targetSkin.lockedReason || '该主题尚未完成，敬请期待');
-                return;
-            }
-            setPref('skin', skinId);
-            commitSkin({ anchorEl: btn, anchorSelector: `[data-skin="${skinId}"]` });
-        });
-    }
-    for (const btn of host.querySelectorAll('[data-skin-scope]')) {
-        btn.addEventListener('click', () => {
-            const nextScope = btn.dataset.skinScope;
-            setPref('skinScope', nextScope);
-            commitSkin({ anchorEl: btn, anchorSelector: `[data-skin-scope="${nextScope}"]` });
-        });
-    }
-
-    if (hasSkinControls) {
-        const flatControls = flattenSkinControls(activeSkin.controls);
-        const ctrlByKey = new Map(flatControls.map(c => [c.key, c]));
-
-        for (const grp of host.querySelectorAll('.st-skin-adv-group[data-skin-group-id]')) {
-            grp.addEventListener('toggle', () => {
-                const gid = grp.dataset.skinGroupId;
-                if (!gid) return;
-                if (grp.open) openSkinAdvGroups.add(gid);
-                else openSkinAdvGroups.delete(gid);
-            });
-        }
-
-        const syncActiveCardPreview = nextOpts => {
-            const pv = resolveSkinPreview(activeSkin, nextOpts);
-            const pvEl = host.querySelector(`.st-skin-card[data-skin='${activeSkin.id}'] .st-skin-preview`);
-            if (pvEl instanceof HTMLElement) {
-                pvEl.style.setProperty('--pv-bg', pv.bg || '#232630');
-                pvEl.style.setProperty('--pv-card', pv.card || '#ffffff');
-                pvEl.style.setProperty('--pv-accent', pv.accent || '#4e94ff');
-            }
-        };
-
-        for (const btn of host.querySelectorAll('[data-skin-swatch-key]')) {
-            btn.addEventListener('click', () => {
-                const key = btn.dataset.skinSwatchKey;
-                const itemId = btn.dataset.skinSwatchId;
-                const ctrl = ctrlByKey.get(key);
-                const item = ctrl?.items?.find(it => it.id === itemId);
-                if (!item) return;
-                const patch =
-                    item.patch && typeof item.patch === 'object'
-                        ? { [key]: item.id, ...item.patch }
-                        : { [key]: item.id };
-                patchSkinOptions(activeSkin.id, patch);
-                refreshSkinTokens(activeSkin.id);
-                onSkinChange?.();
-                rerender(btn, `[data-skin-swatch-key="${key}"][data-skin-swatch-id="${itemId}"]`);
-            });
-        }
-
-        for (const btn of host.querySelectorAll('[data-skin-seg-key]')) {
-            btn.addEventListener('click', () => {
-                const key = btn.dataset.skinSegKey;
-                const val = btn.dataset.skinSegVal;
-                const sel = `[data-skin-seg-key="${key}"][data-skin-seg-val="${val}"]`;
-                const ctrl = ctrlByKey.get(key);
-                const opt = ctrl?.options?.find(o => o.value === val);
-                const extra = typeof ctrl?.onChangePatch === 'function' ? ctrl.onChangePatch(val, activeSkinOpts) : null;
-                patchSkinOptions(activeSkin.id, { [key]: val, ...(extra || null) });
-                if (ctrl?.syncNative && activeSkin.capabilities?.reader) {
-                    commitSkin({ anchorEl: btn, anchorSelector: sel });
-                } else {
-                    refreshSkinTokens(activeSkin.id);
-                    onSkinChange?.();
-                    if (opt?.openModule && typeof onOpenModule === 'function') {
-                        onOpenModule(opt.openModule);
-                        return;
-                    }
-                    rerender(btn, sel);
-                }
-            });
-        }
-
-        for (const input of host.querySelectorAll('.st-skin-color-input')) {
-            const key = input.dataset.skinColorKey;
-            const ctrl = ctrlByKey.get(key);
-            const hexEl = host.querySelector(`[data-skin-color-hex='${key}']`);
-            const buildPatch = val => {
-                const extra =
-                    typeof ctrl?.onChangePatch === 'function' ? ctrl.onChangePatch(val, getSkinOptions(activeSkin.id)) : null;
-                return { [key]: val, ...(extra || null) };
-            };
-            input.addEventListener('input', () => {
-                const val = String(input.value || '').toLowerCase();
-                if (hexEl) hexEl.textContent = val.toUpperCase();
-                const patch = buildPatch(val);
-                const previewOpts = resolveSkinOptions(activeSkin, { ...getSkinOptions(activeSkin.id), ...patch });
-                refreshSkinTokens(activeSkin.id, previewOpts);
-                syncActiveCardPreview(previewOpts);
-                for (const sw of host.querySelectorAll('.st-skin-swatch.is-active')) {
-                    if (patch.preset && sw.dataset.skinSwatchId !== patch.preset) {
-                        sw.classList.remove('is-active');
-                        sw.setAttribute('aria-pressed', 'false');
-                    }
-                }
-            });
-            input.addEventListener('change', () => {
-                const val = String(input.value || '').toLowerCase();
-                patchSkinOptions(activeSkin.id, buildPatch(val));
-                refreshSkinTokens(activeSkin.id);
-                onSkinChange?.();
-                rerender(input, `.st-skin-color-input[data-skin-color-key="${key}"]`);
-            });
-        }
-
-        for (const range of host.querySelectorAll('.st-skin-range-input')) {
-            const key = range.dataset.skinRangeKey;
-            const unit = range.dataset.skinRangeUnit || '';
-            const valEl = host.querySelector(`[data-skin-range-val='${key}']`);
-            range.addEventListener('input', () => {
-                const num = Number(range.value);
-                if (valEl) valEl.textContent = `${num}${unit}`;
-                const previewOpts = resolveSkinOptions(activeSkin, { ...getSkinOptions(activeSkin.id), [key]: num });
-                refreshSkinTokens(activeSkin.id, previewOpts);
-                syncActiveCardPreview(previewOpts);
-            });
-            range.addEventListener('change', () => {
-                patchSkinOptions(activeSkin.id, { [key]: Number(range.value) });
-                refreshSkinTokens(activeSkin.id);
-                onSkinChange?.();
-            });
-        }
-
-        for (const chk of host.querySelectorAll('.st-skin-toggle-input')) {
-            chk.addEventListener('change', () => {
-                const key = chk.dataset.skinToggleKey;
-                patchSkinOptions(activeSkin.id, { [key]: chk.checked });
-                refreshSkinTokens(activeSkin.id);
-                onSkinChange?.();
-            });
-        }
-
-        host.querySelector('.st-skin-opts-reset')?.addEventListener('click', ev => {
-            const resetBtn = ev.currentTarget;
-            resetSkinOptions(activeSkin.id);
-            if (activeSkin.capabilities?.reader) {
-                commitSkin({ anchorEl: resetBtn?.closest('.st-skin-opts-box') || resetBtn, anchorSelector: '.st-skin-opts-box' });
-            } else {
-                refreshSkinTokens(activeSkin.id);
-                onSkinChange?.();
-                rerender(resetBtn?.closest('.st-skin-opts-box') || resetBtn, '.st-skin-opts-box');
-            }
-        });
-    }
+    // 书架与世界书
     for (const btn of host.querySelectorAll('[data-view]')) {
         btn.addEventListener('click', () => {
             setPref('view', btn.dataset.view);
@@ -2279,43 +3161,63 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
         });
     }
 
-    const pcIn = host.querySelector('.st-set-width-pc');
-    const pcVal = host.querySelector('.st-val-pc');
-    pcIn?.addEventListener('input', () => {
-        const v = Number(pcIn.value);
-        pcVal.textContent = `${v}px`;
-        setPref('cardWidthDesktop', v);
+    const curWidthInput = host.querySelector('.st-set-width-cur');
+    const curWidthValEl = host.querySelector('.st-val-cur');
+    bindTouchSafeRange(curWidthInput, {
+        valEl: curWidthValEl,
+        unit: 'px',
+        onCommit: v => setPref(isMob ? 'cardWidthMobile' : 'cardWidthDesktop', v),
     });
 
-    const mobIn = host.querySelector('.st-set-width-mob');
-    const mobVal = host.querySelector('.st-val-mob');
-    mobIn?.addEventListener('input', () => {
-        const v = Number(mobIn.value);
-        mobVal.textContent = `${v}px`;
-        setPref('cardWidthMobile', v);
-    });
-
-    host.querySelector('.st-set-sync-theme-chrome')?.addEventListener('change', e => setPref('syncThemeChrome', e.target.checked));
     host.querySelector('.st-set-badge')?.addEventListener('change', e => setPref('showBadge', e.target.checked));
     host.querySelector('.st-set-time')?.addEventListener('change', e => setPref('showTime', e.target.checked));
     host.querySelector('.st-set-wi-hide-bound')?.addEventListener('change', e => setPref('wiHideBound', e.target.checked));
     host.querySelector('.st-set-wi-group-pos')?.addEventListener('change', e => setPref('wiGroupByPos', e.target.checked));
     host.querySelector('.st-set-wi-expand-default')?.addEventListener('change', e => setPref('wiExpandContentByDefault', e.target.checked));
-    host.querySelector('.st-set-manage-floats')?.addEventListener('change', e => setPref('manageFloatingWidgets', e.target.checked));
-    host.querySelector('.st-set-exp-batch-importer')?.addEventListener('change', e => setPref('experimentalBatchImporter', e.target.checked));
-    host.querySelector('.st-set-exp-fast-blur')?.addEventListener('change', e => {
-        setPref('experimentalFastBlur', e.target.checked);
-        rerender(e.currentTarget, '.st-set-exp-fast-blur');
+
+    // 阅读与交互
+    host.querySelector('.st-set-rl-sel-toolbar')?.addEventListener('change', e => {
+        setPref('readSelectionToolbar', e.target.checked);
     });
 
-    const fbIn = host.querySelector('.st-set-fast-blur-strength');
-    const fbVal = host.querySelector('.st-val-fast-blur');
-    fbIn?.addEventListener('input', () => {
-        const v = normalizeFastBlurRadius(fbIn.value);
-        if (fbVal) fbVal.textContent = `${v}px`;
-        void syncFastBlurLazy({ enabled: true, radius: v });
+    // 实验性功能（零高度跳动）
+    host.querySelector('.st-set-manage-floats')?.addEventListener('change', e => setPref('manageFloatingWidgets', e.target.checked));
+    host.querySelector('.st-set-exp-batch-importer')?.addEventListener('change', e => setPref('experimentalBatchImporter', e.target.checked));
+
+    const fastBlurToggle = host.querySelector('.st-set-exp-fast-blur');
+    const fastBlurBtn = host.querySelector('.st-set-fast-blur-btn');
+    const fastBlurValEl = host.querySelector('.st-val-fast-blur');
+
+    fastBlurToggle?.addEventListener('change', e => {
+        const enabled = e.target.checked;
+        setPref('experimentalFastBlur', enabled);
+        if (fastBlurBtn) fastBlurBtn.hidden = !enabled;
+        if (!enabled && popState?.kind === 'slider') closeSettingsPop();
     });
-    fbIn?.addEventListener('change', () => {
-        setPref('fastBlurStrength', normalizeFastBlurRadius(fbIn.value));
+
+    fastBlurBtn?.addEventListener('click', () => {
+        if (popState?.kind === 'slider' && popState.anchorEl === fastBlurBtn) {
+            closeSettingsPop();
+            return;
+        }
+        const curRadius = normalizeFastBlurRadius(getPrefs().fastBlurStrength);
+        openSliderPop(fastBlurBtn, {
+            title: '模糊强度调整',
+            min: 2,
+            max: 28,
+            step: 1,
+            value: curRadius,
+            unit: 'px',
+            onPreview: v => {
+                const n = normalizeFastBlurRadius(v);
+                if (fastBlurValEl) fastBlurValEl.textContent = `${n}px`;
+                void syncFastBlurLazy({ enabled: true, radius: n });
+            },
+            onCommit: v => {
+                const n = normalizeFastBlurRadius(v);
+                if (fastBlurValEl) fastBlurValEl.textContent = `${n}px`;
+                setPref('fastBlurStrength', n);
+            },
+        });
     });
 }

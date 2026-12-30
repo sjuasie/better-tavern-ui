@@ -365,3 +365,112 @@ export async function deleteCharactersSilently(avatars, { deleteChats = false, o
 
     return { deleted, failed };
 }
+
+/* ------------------------------------------------------------------ */
+/* 通用视口防越界 Popover 定位工具                                      */
+/* ------------------------------------------------------------------ */
+
+export function resetAnchoredPopover(popEl) {
+    if (!(popEl instanceof HTMLElement)) return;
+    popEl.style.removeProperty('left');
+    popEl.style.removeProperty('right');
+    popEl.style.removeProperty('top');
+    popEl.style.removeProperty('bottom');
+    popEl.style.removeProperty('transform');
+    popEl.style.removeProperty('max-width');
+    popEl.style.removeProperty('max-height');
+}
+
+/**
+ * 将已可见的悬浮菜单 / 气泡按锚点元素就近定位，并严格钳制在视口（及可选裁切容器 boundsEl）内部：
+ * - 通过在自身包含块原点 (0, 0) 同步探测，自动兼容 position: absolute、position: fixed 及 backdrop-filter/transform 局部包含块
+ * - 水平方向按 align（start / center / end）优先对齐，超出左右边界自动回拉
+ * - 垂直方向按 preferSide（bottom / top）优先展开，空间不足时自动翻转并钳制 max-height
+ */
+export function positionAnchoredPopover(
+    popEl,
+    anchorEl,
+    {
+        align = 'start',
+        preferSide = 'bottom',
+        gap = 6,
+        margin = 8,
+        safeTop = 8,
+        safeBottom = 8,
+        maxHeight = 420,
+        boundsEl = null,
+    } = {},
+) {
+    if (!(popEl instanceof HTMLElement) || !(anchorEl instanceof HTMLElement)) return;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 390;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 780;
+
+    let boundsLeft = margin;
+    let boundsRight = vw - margin;
+    let boundsTop = Math.max(margin, safeTop);
+    let boundsBottom = vh - Math.max(margin, safeBottom);
+
+    if (boundsEl instanceof HTMLElement) {
+        const br = boundsEl.getBoundingClientRect();
+        if (br.width > 0 && br.height > 0) {
+            boundsLeft = Math.max(boundsLeft, br.left + margin);
+            boundsRight = Math.min(boundsRight, br.right - margin);
+            boundsTop = Math.max(boundsTop, br.top + margin);
+            boundsBottom = Math.min(boundsBottom, br.bottom - margin);
+        }
+    }
+
+    const availW = Math.max(120, Math.floor(boundsRight - boundsLeft));
+    const availTotalH = Math.max(120, Math.floor(boundsBottom - boundsTop));
+    const heightCap = Math.min(maxHeight, availTotalH);
+
+    const anchorRect = anchorEl.getBoundingClientRect();
+    if (anchorRect.width === 0 && anchorRect.height === 0) return;
+
+    popEl.style.right = 'auto';
+    popEl.style.bottom = 'auto';
+    popEl.style.transform = 'none';
+    popEl.style.maxWidth = `${availW}px`;
+    popEl.style.maxHeight = `${heightCap}px`;
+    popEl.style.left = '0px';
+    popEl.style.top = '0px';
+
+    const probe = popEl.getBoundingClientRect();
+    const originLeft = probe.left;
+    const originTop = probe.top;
+    const popW = Math.min(Math.ceil(probe.width || 0), availW);
+    const popH = Math.min(Math.ceil(probe.height || 0), heightCap);
+
+    let targetLeft;
+    if (align === 'end') {
+        targetLeft = anchorRect.right - popW;
+    } else if (align === 'center') {
+        targetLeft = anchorRect.left + (anchorRect.width - popW) / 2;
+    } else {
+        targetLeft = anchorRect.left;
+    }
+    targetLeft = Math.max(boundsLeft, Math.min(boundsRight - popW, targetLeft));
+
+    const spaceBelow = Math.max(0, boundsBottom - (anchorRect.bottom + gap));
+    const spaceAbove = Math.max(0, anchorRect.top - gap - boundsTop);
+    const placeAbove =
+        preferSide === 'top'
+            ? popH <= spaceAbove || spaceAbove >= spaceBelow
+            : popH > spaceBelow && spaceAbove > spaceBelow;
+
+    let finalMaxH;
+    let targetTop;
+    if (placeAbove) {
+        finalMaxH = Math.max(100, Math.min(heightCap, Math.floor(spaceAbove)));
+        const usedH = Math.min(popH, finalMaxH);
+        targetTop = Math.max(boundsTop, anchorRect.top - gap - usedH);
+    } else {
+        finalMaxH = Math.max(100, Math.min(heightCap, Math.floor(spaceBelow)));
+        const usedH = Math.min(popH, finalMaxH);
+        targetTop = Math.max(boundsTop, Math.min(boundsBottom - usedH, anchorRect.bottom + gap));
+    }
+
+    popEl.style.left = `${Math.round(targetLeft - originLeft)}px`;
+    popEl.style.top = `${Math.round(targetTop - originTop)}px`;
+    popEl.style.maxHeight = `${finalMaxH}px`;
+}

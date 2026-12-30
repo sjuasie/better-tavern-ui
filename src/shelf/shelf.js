@@ -22,6 +22,8 @@ import {
     getCharacterTags,
     collectShelfTags,
     deleteCharactersSilently,
+    positionAnchoredPopover,
+    resetAnchoredPopover,
 } from './util.js';
 import { syncPopupSkinState } from '../themes/palette.js';
 import {
@@ -37,7 +39,14 @@ import {
 import { applyBenchDiversifyIfEnabled } from './bench-diversify.js';
 import { saveNewWorldInfoSafely } from './char-update.js';
 import { isBackupTagName } from './sync-store.js';
-import { setChromeMode, closeActiveWorkspace, dismissStaleThirdPartyOverlays } from '../ui/chrome.js';
+import {
+    setChromeMode,
+    closeActiveWorkspace,
+    dismissStaleThirdPartyOverlays,
+    notifyMobileRailScroll,
+    resetMobileRailScroll,
+    setMobileRailHidden,
+} from '../ui/chrome.js';
 import { getUpdateState, onUpdateStateChange, openUpdateModal } from '../ui/updater.js';
 import { getSkinById, getNextSkinId, resolveSkinOptions } from '../themes/registry.js';
 import { bindSwipeDrawer } from '../ui/swipe-drawer.js';
@@ -283,7 +292,9 @@ function getEffectiveCardWidth(prefs) {
 }
 
 function setMobileSideOpen(open) {
-    state.els?.shelf?.classList.toggle('is-side-open', !!open);
+    const next = Boolean(open);
+    state.els?.shelf?.classList.toggle('is-side-open', next);
+    if (next) setMobileRailHidden(false);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1227,6 +1238,7 @@ function resetMobTrayFold() {
     if (mobFold.isMobile && mobFold.mode === 'scroll') {
         applyMobTrayFoldVisuals();
     }
+    resetMobileRailScroll(state.els?.mainScroll);
 }
 
 function syncMobTrayScrollAnchor() {
@@ -1238,6 +1250,7 @@ function syncMobTrayScrollAnchor() {
         mobFold.scrollCollapsed = false;
         mobFold.scrollFloating = false;
         applyMobTrayFoldVisuals();
+        resetMobileRailScroll(state.els?.mainScroll);
     }
 }
 
@@ -1847,6 +1860,7 @@ function handleMainScroll() {
     if (!scrollEl) return;
     const st = scrollEl.scrollTop;
     onMobTrayScroll(st);
+    notifyMobileRailScroll(scrollEl);
     if (!vgrid.active) return;
     const now = performance.now();
     const delta = st - vgrid.lastScrollTop;
@@ -2366,7 +2380,7 @@ function renderCharBatchBar(visibleRows = state.lastVisibleRows, snap = getShelf
                 <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="tags"${selCount === 0 ? ' disabled' : ''}>
                     <i class="fa-solid fa-tags"></i><span>添加标签</span>
                 </button>
-                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="bind-embedded-worlds"${selCount === 0 ? ' disabled' : ''} title="为已选中且未绑定世界书的角色卡一键导入并绑定内嵌世界书">
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="bind-embedded-worlds"${selCount === 0 ? ' disabled' : ''} title="为未绑定世界书的选中角色导入内嵌世界书">
                     <i class="fa-solid fa-book-bookmark"></i><span>绑定内嵌世界书</span>
                 </button>
                 ${
@@ -4127,7 +4141,7 @@ function renderBatchLoreListOnly() {
                 ? state.batchLoreSkippedBound > 0
                     ? '所有携带内嵌世界书的角色卡均已绑定，无需处理。'
                     : state.batchLoreDanglingCount > 0 && !state.batchLoreIncludeDangling
-                      ? '没有完全未绑定的角色卡；勾选上方「含失效绑定」可为原世界书已删除的角色重新绑定。'
+                      ? '暂无未绑定的角色卡；勾选「含失效绑定」可修复已丢失的世界书绑定。'
                       : '没有需要绑定内嵌世界书的角色卡。'
                 : '没有匹配的角色卡或世界书。';
         listEl.innerHTML = `<div class="st-bl-empty">${esc(emptyText)}</div>`;
@@ -4366,7 +4380,7 @@ async function executeBatchBindEmbeddedWorlds() {
                         ? wiMod.convertCharacterBook(normalizedBook)
                         : { entries: {} };
                 if (typeof wiMod.saveWorldInfo !== 'function') {
-                    throw new Error('当前版本不支持保存世界书接口');
+                    throw new Error('当前酒馆版本暂不支持保存世界书');
                 }
                 const safeWorldName = await saveNewWorldInfoSafely(item.targetName, converted, {
                     wiMod,
@@ -4417,7 +4431,7 @@ async function executeBatchBindEmbeddedWorlds() {
         } else if (boundCount > 0) {
             toast('success', `已为 ${boundCount} 张角色卡导入并绑定内嵌世界书${state.batchLoreCancel ? '（已停止剩余）' : ''}`);
         } else {
-            toast('info', parts.join('，') || '未发生绑定变更');
+            toast('info', parts.join('，') || '没有需要更新的绑定');
         }
     } catch (err) {
         toast('error', `批量绑定内嵌世界书失败：${err?.message || err}`);
@@ -4925,6 +4939,36 @@ function triggerImportAction(kind) {
     }
 }
 
+function positionOpenMenu() {
+    const els = state.els;
+    const name = state.openMenu;
+    if (!els || !name) return;
+    const isMob = window.innerWidth <= MOB_BP_PX;
+    let menu = null;
+    let anchor = null;
+    let align = isMob ? 'start' : 'end';
+    if (name === 'width') {
+        menu = els.widthMenu;
+        anchor = els.widthBtn;
+    } else if (name === 'sort') {
+        menu = els.sortMenu;
+        anchor = els.sortBtn;
+    } else if (name === 'import') {
+        menu = els.importMenu;
+        anchor = els.importCaret?.closest('.st-split-btn') || els.importCaret;
+        align = isMob ? 'center' : 'end';
+    }
+    if (!menu || !anchor) return;
+    positionAnchoredPopover(menu, anchor, {
+        align,
+        preferSide: 'bottom',
+        gap: 6,
+        margin: 8,
+        safeBottom: isMob ? 66 : 12,
+        maxHeight: 420,
+    });
+}
+
 function setOpenMenu(name) {
     state.openMenu = name;
     if (!state.els) return;
@@ -4932,19 +4976,35 @@ function setOpenMenu(name) {
     state.els.importMenu.classList.toggle('is-open', name === 'import');
     state.els.widthMenu?.classList.toggle('is-open', name === 'width');
     state.els.mobTray?.classList.toggle('has-open-menu', Boolean(name));
-    if (name && mobFold.isMobile) {
+    if (!name) {
+        resetAnchoredPopover(state.els.sortMenu);
+        resetAnchoredPopover(state.els.importMenu);
+        resetAnchoredPopover(state.els.widthMenu);
+        return;
+    }
+    setMobileRailHidden(false);
+    let unfolding = false;
+    if (mobFold.isMobile) {
         if (mobFold.mode === 'scroll') {
+            unfolding = Boolean(mobFold.scrollCollapsed);
             cancelMobScrollVisualRaf();
             mobFold.scrollCollapsed = false;
             mobFold.scrollAccum = 0;
             applyMobTrayFoldVisuals();
         } else if (mobFold.mode === 'button' && !mobFold.buttonFolded) {
+            unfolding = Boolean(state.els.mobTray?.classList.contains('is-mob-tray-folded'));
             cancelMobButtonAnim();
             state.els.mobTray?.classList.remove('is-mob-tray-folded');
             state.els.mainHeading?.classList.remove('has-mob-tray-scrolled');
         }
     }
     if (name === 'width') syncWidthPopoverUI();
+    positionOpenMenu();
+    if (unfolding) {
+        requestAnimationFrame(() => {
+            if (state.openMenu === name) positionOpenMenu();
+        });
+    }
 }
 
 function syncWidthPopoverUI() {
@@ -5326,7 +5386,7 @@ function buildDom() {
                                 </button>
                             </div>
                             <div class="st-pop-menu st-import-menu">
-                                <button type="button" data-import="batch"><i class="fa-solid fa-file-arrow-up"></i>批量导入（角色卡、世界书、预设等）</button>
+                                <button type="button" data-import="batch"><i class="fa-solid fa-file-arrow-up"></i>批量导入文件</button>
                                 <button type="button" data-import="file"><i class="fa-solid fa-file-import"></i>直接导入角色卡</button>
                                 <button type="button" data-import="url"><i class="fa-solid fa-link"></i>从外部链接导入</button>
                                 <div class="st-pop-sep"></div>
@@ -5475,6 +5535,29 @@ function buildDom() {
         return crumb || hit.desc || hit.moduleTitle;
     };
 
+    const positionSettingsSearchPop = () => {
+        if (!els.searchPop || els.searchPop.hidden || !els.searchWrap) return;
+        const isMob = window.innerWidth <= MOB_BP_PX;
+        if (isMob) {
+            resetAnchoredPopover(els.searchPop);
+            const wrapRect = els.searchWrap.getBoundingClientRect();
+            const vh = window.innerHeight || 780;
+            const topPx = Math.max(8, Math.round(wrapRect.bottom + 6));
+            const maxH = Math.max(120, Math.min(420, vh - topPx - 66));
+            els.searchPop.style.top = `${topPx}px`;
+            els.searchPop.style.maxHeight = `${maxH}px`;
+            return;
+        }
+        positionAnchoredPopover(els.searchPop, els.searchWrap, {
+            align: 'center',
+            preferSide: 'bottom',
+            gap: 6,
+            margin: 10,
+            safeBottom: 12,
+            maxHeight: 460,
+        });
+    };
+
     const closeSettingsSearchPop = () => {
         clearTimeout(searchPopTimer);
         searchPopTimer = 0;
@@ -5483,6 +5566,7 @@ function buildDom() {
         if (els.searchPop) {
             els.searchPop.hidden = true;
             els.searchPop.innerHTML = '';
+            resetAnchoredPopover(els.searchPop);
         }
     };
 
@@ -5537,6 +5621,7 @@ function buildDom() {
                     .join('')}
             </div>`;
         els.searchPop.hidden = false;
+        positionSettingsSearchPop();
     };
 
     const jumpToSearchHit = idx => {
@@ -6302,6 +6387,8 @@ function buildDom() {
         state.els.grid.style.setProperty('--st-card-w', `${getEffectiveCardWidth(getPrefs())}px`);
         syncWidthPopoverUI();
         syncMobToolbarMode({ resetFold: window.innerWidth > MOB_BP_PX, relayoutVirtual: true });
+        if (state.openMenu) positionOpenMenu();
+        if (state.els.searchPop && !state.els.searchPop.hidden) positionSettingsSearchPop();
         scheduleVirtualRelayout();
     };
     window.addEventListener('resize', state.onWindowResizeHandler, { passive: true });

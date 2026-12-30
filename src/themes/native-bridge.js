@@ -563,7 +563,7 @@ export function uninstallNativeThemeChangeListener() {
 export async function exportSkinAsNativeTheme({ skinId = getPrefs().skin, customName = '' } = {}) {
     const skinDesc = getSkinById(skinId);
     if (!skinDesc?.capabilities?.reader || typeof skinDesc.buildNativeTheme !== 'function') {
-        return { ok: false, name: '', reason: '当前主题不包含酒馆阅读页独立包' };
+        return { ok: false, name: '', reason: '当前主题不支持导出为酒馆主题' };
     }
     const options = resolveSkinOptions(skinDesc, getSkinOptions(skinDesc.id));
     const previewBuild = buildManagedThemePayload(skinDesc, options);

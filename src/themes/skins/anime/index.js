@@ -300,7 +300,7 @@ export default {
     category: 'pop',
     surfaceStyle: 'comic',
     iconSet: 'pop',
-    description: '高对比漫感分镜框线与硬边阴影风格（青空漫 / 霓虹漫），支持全站同步阅读页',
+    description: '明快漫画分镜风格，提供青空与霓虹双配色，支持同步聊天页',
     optionsTitle: '动漫 Pop 定制',
     shelfLayout: {
         aspectRatio: '5 / 7',

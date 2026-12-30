@@ -1,6 +1,6 @@
 {
     "name": "better-tavern-ui",
-    "version": "0.9.2",
+    "version": "0.10.0",
     "private": true,
     "type": "module",
     "description": "BetterTavern UI for SillyTavern / TauriTavern",

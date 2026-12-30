@@ -2,34 +2,34 @@ import{S as e,Tt as t,b as n,jt as r,ln as i,n as a,t as o,x as s}from"../index.
             <div class="st-ob-hero">
                 <div class="st-ob-badge"><i class="fa-solid fa-sparkles" aria-hidden="true"></i> 欢迎体验</div>
                 <h2 class="st-ob-title">欢迎使用 BetterTavern UI</h2>
-                <p class="st-ob-lead">为你重构酒馆的书架、世界书与阅读工作台，花 10 秒挑一个顺眼的风格即可开始。</p>
+                <p class="st-ob-lead">全新设计的书架、世界书与阅读界面，先挑一个喜欢的风格吧。</p>
             </div>
             <div class="st-ob-features">
                 <div class="st-ob-feat">
                     <span class="st-ob-feat-ico"><i class="fa-solid fa-book-open"></i></span>
                     <div>
-                        <strong>现代书架管理</strong>
-                        <span>虚拟滚动万卡不卡，支持三视图切换、标签筛选与多存档直达</span>
+                        <strong>流畅管理角色卡</strong>
+                        <span>轻松管理大量角色卡，支持多种视图、标签筛选与存档直达</span>
                     </div>
                 </div>
                 <div class="st-ob-feat">
                     <span class="st-ob-feat-ico"><i class="fa-solid fa-palette"></i></span>
                     <div>
-                        <strong>统一主题架构</strong>
-                        <span>一键切换风格与变体，不再在酒馆主题列表留下杂乱重复项</span>
+                        <strong>多款内置主题</strong>
+                        <span>一键切换界面风格与配色，书架与聊天页轻松统一</span>
                     </div>
                 </div>
                 <div class="st-ob-feat">
                     <span class="st-ob-feat-ico"><i class="fa-solid fa-sliders"></i></span>
                     <div>
-                        <strong>清爽阅读交互</strong>
-                        <span>自由定制电脑与手机端单/双栏工具条、滑动隐藏与划线笔记</span>
+                        <strong>舒适阅读体验</strong>
+                        <span>工具栏可随心排布与自动隐藏，支持划词高亮和笔记</span>
                     </div>
                 </div>
             </div>`;else if(f===1)p=`
             <div class="st-ob-step-head">
                 <h2 class="st-ob-title">挑选界面外观</h2>
-                <p class="st-ob-lead">点击即刻预览效果，之后可在「设置 · 外观与主题」细调配色与特效</p>
+                <p class="st-ob-lead">点击即可预览，后续可在「界面设置」中随时调整</p>
             </div>
             <div class="st-ob-skin-grid" role="group" aria-label="挑选界面外观">
                 ${o.map(t=>{let n=u(t,e(t,a.skinOptions?.[t.id])),r=!!t.locked,o=!r&&t.id===c?.id,s=n.style||`flat`,l=r?` title="${i(t.lockedReason||`该主题尚未完成，敬请期待`)}" aria-disabled="true"`:``;return`
@@ -49,20 +49,20 @@ import{S as e,Tt as t,b as n,jt as r,ln as i,n as a,t as o,x as s}from"../index.
             </div>
             ${d?`<label class="st-ob-toggle-row">
                            <div>
-                               <strong>同时应用到酒馆阅读页</strong>
-                               <span>使用单一「BetterTavern UI」托管槽位同步聊天区样式</span>
+                               <strong>同时应用到聊天阅读页</strong>
+                               <span>开启后，聊天页也会切换为相同风格</span>
                            </div>
                            <input type="checkbox" class="st-ob-sync-reader"${a.skinScope===`shell`?``:` checked`}>
-                       </label>`:`<p class="st-ob-note">当前主题「${i(c?.label||``)}」作用于书架与设置工作台，阅读区保留你原有的酒馆风格。</p>`}`;else{let e=a.fxLevel||`dynamic`;p=`
+                       </label>`:`<p class="st-ob-note">当前主题「${i(c?.label||``)}」仅美化书架与设置页，聊天页保持原有风格。</p>`}`;else{let e=a.fxLevel||`dynamic`;p=`
             <div class="st-ob-step-head">
                 <h2 class="st-ob-title">顺手设定操作习惯</h2>
-                <p class="st-ob-lead">确认两项高频偏好，立刻开启沉浸式阅读之旅</p>
+                <p class="st-ob-lead">再确认两项常用习惯，马上就能开始</p>
             </div>
             <div class="st-ob-prefs">
                 <div class="st-ob-pref-row">
                     <div>
                         <strong>点击角色卡时</strong>
-                        <span>决定主书架点击封面后的默认响应</span>
+                        <span>设置点击书架卡片后的默认操作</span>
                     </div>
                     <div class="st-seg">
                         <button type="button" data-ob-click="open"${a.clickAction===`open`?` class="is-active"`:``}>直接进对话</button>
@@ -72,7 +72,7 @@ import{S as e,Tt as t,b as n,jt as r,ln as i,n as a,t as o,x as s}from"../index.
                 <div class="st-ob-pref-row">
                     <div>
                         <strong>书架氛围特效</strong>
-                        <span>控制雨窗、雪花等背景动效（滚动时自动休眠节能）</span>
+                        <span>控制书架背景的雨滴、飘雪等动态效果</span>
                     </div>
                     <div class="st-seg">
                         <button type="button" data-ob-fx="dynamic"${e===`dynamic`?` class="is-active"`:``}>动态特效</button>

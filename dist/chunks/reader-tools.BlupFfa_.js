@@ -40,7 +40,7 @@ ${t}`:`${n}${t}`,e.dispatchEvent(new Event(`input`,{bubbles:!0})),e.focus(),e.se
             </div>`;if(r.length===0){e.innerHTML=`${i}<div class="st-rd-empty">暂无匹配的高亮或笔记，选中正文即可添加</div>`;return}e.innerHTML=`
             ${i}
             <div class="st-rd-list">
-                ${r.map(e=>{let t=a(e),n=t.swipeMismatch?`<span class="st-rd-badge is-warn">候选 #${Number(e.swipeId??0)+1}</span>`:t.valid?``:`<span class="st-rd-badge is-muted">原文已微调</span>`;return`
+                ${r.map(e=>{let t=a(e),n=t.swipeMismatch?`<span class="st-rd-badge is-warn">第 ${Number(e.swipeId??0)+1} 条回复</span>`:t.valid?``:`<span class="st-rd-badge is-muted">原文已修改</span>`;return`
                             <div class="st-rd-item" data-mark-id="${d(e.id)}">
                                 <div class="st-rd-item-head">
                                     <span class="st-rd-floor"><i class="st-rd-dot is-${d(e.color||`amber`)}"></i>#${e.mesId+1} 楼</span>
@@ -56,7 +56,7 @@ ${t}`:`${n}${t}`,e.dispatchEvent(new Event(`input`,{bubbles:!0})),e.focus(),e.se
                                 <div class="st-rd-quote">${d(e.exact)}</div>
                                 ${e.note?`<div class="st-rd-note">${d(e.note)}</div>`:``}
                             </div>`}).join(``)}
-            </div>`;return}if(M===`search`){if(!F.trim()){e.innerHTML=`<div class="st-rd-empty">输入关键词即可检索当前全部楼层（含千楼历史）与已绑定世界书</div>`;return}e.innerHTML=`<div class="st-rd-list">
+            </div>`;return}if(M===`search`){if(!F.trim()){e.innerHTML=`<div class="st-rd-empty">输入关键词搜索全部聊天记录与关联世界书</div>`;return}e.innerHTML=`<div class="st-rd-list">
             <div class="st-rd-sec-title">对话正文（${I.length}${I.length>=160?`+`:``} 条）</div>
             ${I.length===0?`<div class="st-rd-empty-sm">正文未找到匹配内容</div>`:I.map(e=>{let t=e.snippet.slice(0,e.matchStart),n=e.snippet.slice(e.matchStart,e.matchStart+e.matchLen),r=e.snippet.slice(e.matchStart+e.matchLen);return`
                                   <button type="button" class="st-rd-search-hit" data-rd-act="jump-floor" data-mes-id="${e.mesId}">

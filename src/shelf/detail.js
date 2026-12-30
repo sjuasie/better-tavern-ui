@@ -23,6 +23,8 @@ import {
     getCharacterTags,
     getEmbeddedCharacterTags,
     deleteCharactersSilently,
+    positionAnchoredPopover,
+    resetAnchoredPopover,
 } from './util.js';
 import { syncModalOpenClass } from '../themes/palette.js';
 import { deleteWorldBooksSilentlyLazy } from '../ui/lazy-loader.js';
@@ -63,6 +65,8 @@ let chatsLoading = false;
 let statsComputing = false;
 let chatFilterQuery = '';
 let openPopover = null; // 'tags' | 'export' | 'more' | null
+let openPopoverAnchor = null;
+let detailResizeHandler = null;
 let tagSearchQuery = '';
 let deleteConfirmOpen = false;
 let deleteBusy = false;
@@ -1133,8 +1137,8 @@ function renderReplaceOverlay() {
                             <span class="st-del-opt-t">备份旧版到「备份」标签</span>
                             <span class="st-del-opt-s">${
                                 replaceState.backupOld
-                                    ? '旧卡与旧世界书会按时间改名留档至「备份」标签，下次导入不再重复检测'
-                                    : '不备份旧版，点击确认后直接替换原卡'
+                                    ? '旧卡与旧世界书会自动归档到「备份」标签'
+                                    : '不备份旧版，确认后直接替换原卡'
                             }</span>
                         </div>
                     </label>
@@ -1160,8 +1164,8 @@ function renderReplaceOverlay() {
                             <span class="st-del-opt-t">使用新版内嵌世界书</span>
                             <span class="st-del-opt-s">${
                                 replaceState.backupOld && oldWorld
-                                    ? `旧世界书「${esc(oldWorld)}」改名备份至「备份」分组，新版沿用原名`
-                                    : '如新卡含内嵌世界书则自动另存新名并绑定，绝不覆盖已有世界书'
+                                    ? `备份旧世界书「${esc(oldWorld)}」至「备份」分组，并启用新版世界书`
+                                    : '导入新版内嵌世界书并绑定，重名时自动另存'
                             }</span>
                         </div>
                     </label>
@@ -1340,7 +1344,7 @@ async function importEmbeddedLore() {
             } catch {
                 /* 忽略 */
             }
-            const note = finalBookName !== rawBookName ? '（已自动避重另存，未覆盖旧书）' : '';
+            const note = finalBookName !== rawBookName ? '（重名已自动另存）' : '';
             toast('success', `已导入内嵌世界书「${finalBookName}」并绑定为主世界书${note}`);
         }
     } catch (err) {
@@ -1659,50 +1663,50 @@ async function executeDeleteCharacter() {
 /* 头部 Popover（标签选择/新建、导出、更多原生功能）                      */
 /* ------------------------------------------------------------------ */
 
-function positionHeaderPopover(popEl, anchorEl) {
-    if (!(popEl instanceof HTMLElement) || !(anchorEl instanceof HTMLElement)) return;
-    const rect = anchorEl.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const popRect = popEl.getBoundingClientRect();
-    const popW = Math.min(Math.max(popRect.width || 184, 168), vw - 16);
-    const popH = Math.min(popRect.height || 180, Math.round(vh * 0.56));
-    let left = rect.left;
-    if (left + popW > vw - 8) left = Math.max(8, rect.right - popW);
-    left = Math.max(8, Math.min(vw - popW - 8, left));
-    let top = rect.bottom + 6;
-    if (top + popH > vh - 12 && rect.top - popH - 6 >= 8) {
-        top = rect.top - popH - 6;
-    }
-    popEl.style.left = `${Math.round(left)}px`;
-    popEl.style.top = `${Math.round(Math.max(8, top))}px`;
-    popEl.style.right = 'auto';
-    popEl.style.bottom = 'auto';
+function positionActivePopover() {
+    if (!refs || !openPopover) return;
+    const popEl =
+        openPopover === 'tags'
+            ? refs.tagPop
+            : openPopover === 'export'
+              ? refs.exportPop
+              : openPopover === 'more'
+                ? refs.morePop
+                : null;
+    if (!popEl || popEl.hidden) return;
+    const anchor =
+        (openPopoverAnchor?.isConnected ? openPopoverAnchor : null) ||
+        refs.head?.querySelector(`[data-head-act="${openPopover}"]`) ||
+        (openPopover === 'tags' ? refs.tags : null);
+    if (!anchor) return;
+    const isMob = window.innerWidth <= 768;
+    const align = openPopover === 'more' ? 'end' : 'start';
+    positionAnchoredPopover(popEl, anchor, {
+        align,
+        preferSide: 'bottom',
+        gap: 6,
+        margin: 8,
+        maxHeight: isMob ? 380 : 420,
+        boundsEl: refs.modal,
+    });
 }
 
 function setPopover(name, anchorEl = null) {
     openPopover = name;
+    openPopoverAnchor = name ? anchorEl : null;
     if (!refs) return;
     refs.tagPop.hidden = name !== 'tags';
     refs.exportPop.hidden = name !== 'export';
     refs.morePop.hidden = name !== 'more';
+    if (!name) {
+        resetAnchoredPopover(refs.tagPop);
+        resetAnchoredPopover(refs.exportPop);
+        resetAnchoredPopover(refs.morePop);
+        return;
+    }
     if (name === 'tags') renderTagPopover();
     if (name === 'more') renderMorePopover();
-
-    const activePop = name === 'export' ? refs.exportPop : name === 'more' ? refs.morePop : null;
-    if (activePop) {
-        if (window.innerWidth <= 768) {
-            const trigger =
-                anchorEl ||
-                refs.head?.querySelector(`[data-head-act="${name}"]`);
-            positionHeaderPopover(activePop, trigger);
-        } else {
-            activePop.style.removeProperty('left');
-            activePop.style.removeProperty('top');
-            activePop.style.removeProperty('right');
-            activePop.style.removeProperty('bottom');
-        }
-    }
+    positionActivePopover();
 }
 
 function renderTagPopover() {
@@ -1758,6 +1762,7 @@ function renderTagPopover() {
             void createAndAttachTag(tagSearchQuery.trim());
         }
     });
+    positionActivePopover();
 }
 
 function renderMorePopover() {
@@ -1783,8 +1788,8 @@ function renderMorePopover() {
         <button type="button" data-more-act="rename"><i class="fa-solid fa-pen"></i>重命名角色卡</button>
         <button type="button" data-more-act="duplicate"><i class="fa-regular fa-clone"></i>复制角色卡</button>
         <div class="st-pop-sep"></div>
-        <button type="button" data-more-act="replace-file"><i class="fa-solid fa-file-arrow-up"></i>替换 / 更新（本地文件）</button>
-        <button type="button" data-more-act="replace-url"><i class="fa-solid fa-link"></i>替换 / 更新（外部链接）</button>
+        <button type="button" data-more-act="replace-file"><i class="fa-solid fa-file-arrow-up"></i>从文件更新角色卡</button>
+        <button type="button" data-more-act="replace-url"><i class="fa-solid fa-link"></i>从链接更新角色卡</button>
         <button type="button" data-more-act="convert-persona"><i class="fa-solid fa-user-plus"></i>转换为用户设定</button>
         <button type="button" data-more-act="import-tags"><i class="fa-solid fa-tags"></i>导入内嵌标签${embedTagCount > 0 ? `（${embedTagCount}）` : ''}</button>
         ${hasEmbedLore ? `<button type="button" data-more-act="import-lore"><i class="fa-solid fa-book-bookmark"></i>导入内嵌世界书</button>` : ''}
@@ -1854,7 +1859,7 @@ function renderStatsCard(ch) {
                     <span><i class="st-r-dot is-user"></i>用户 ${userPct}%（${esc(formatWordCount(st.userChars) || '0字')}）</span>
                 </div>
             </div>`
-                    : `<div class="st-ratio-empty">点击右上角「扫描统计」或进入对话后，将自动汇总角色/用户消息字数与占比。</div>`
+                    : `<div class="st-ratio-empty">点击「扫描统计」或进入对话后，将自动统计字数。</div>`
             }
         </div>`;
 }
@@ -1886,8 +1891,7 @@ async function renameSingleChat(fileName) {
 
     const promptHtml = `
         <h3 style="margin:0 0 8px;">输入聊天的新名称：</h3>
-        <p style="margin:0 0 4px;opacity:.82;font-size:.92em;">注意：与其他聊天记录重名会导致失败。</p>
-        <p style="margin:0;opacity:.72;font-size:.88em;">此举会将此聊天与标记为“检查点”的聊天解绑（无需添加 .jsonl 后缀）。</p>`;
+        <p style="margin:0;opacity:.76;font-size:.9em;">不能与其他存档重名；重命名后将解除检查点关联。</p>`;
 
     let rawNext = '';
     if (typeof ctx?.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
@@ -1897,7 +1901,7 @@ async function renameSingleChat(fileName) {
         });
         rawNext = typeof res === 'string' ? res : '';
     } else {
-        rawNext = String(window.prompt('输入聊天的新名称（无需添加 .jsonl 后缀）：', oldStem) ?? '');
+        rawNext = String(window.prompt('输入聊天的新名称：', oldStem) ?? '');
     }
 
     const nextStem = rawNext.trim().replace(/\.jsonl$/i, '').trim();
@@ -2027,7 +2031,7 @@ async function deleteSingleChat(fileName) {
     const isLatest = cleanStem === String(ch.chat ?? '').replace(/\.jsonl$/i, '').trim();
     const promptHtml = `
         <p style="margin:0 0 6px;">确定要删除聊天记录 <strong>${esc(cleanStem)}</strong> 吗？</p>
-        <p style="margin:0;opacity:.72;">${isLatest ? '这是该角色当前的默认最新存档，删除后酒馆会自动切换到下一条存档或新建空白对话，此操作不可撤销。' : '删除后该聊天记录文件将被永久移除，此操作不可撤销。'}</p>`;
+        <p style="margin:0;opacity:.72;">${isLatest ? '这是当前最新存档，删除后将自动切换至其他存档或新建对话，且无法恢复。' : '删除后该聊天记录将永久移除，无法恢复。'}</p>`;
 
     let confirmed = false;
     if (typeof ctx?.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
@@ -2100,7 +2104,7 @@ function tabChats(ch) {
     if (chatsLoading) {
         listHtml = `<div class="st-d-empty st-chats-loading"><i class="fa-solid fa-spinner fa-spin"></i> 正在加载历史聊天与分支…</div>`;
     } else if (filtered.length === 0) {
-        listHtml = `<div class="st-d-empty">${cachedChats.length === 0 ? '该角色还没有保存的聊天记录，点击下方「进入最新对话」自动新建。' : '没有匹配的聊天记录。'}</div>`;
+        listHtml = `<div class="st-d-empty">${cachedChats.length === 0 ? '还没有聊天记录，点击「进入最新对话」开始聊天。' : '没有匹配的聊天记录。'}</div>`;
     } else {
         listHtml = filtered
             .map(item => {
@@ -2888,6 +2892,11 @@ export function mount({
         setPopover(null);
     });
 
+    detailResizeHandler = () => {
+        if (openPopover && isOpen()) positionActivePopover();
+    };
+    window.addEventListener('resize', detailResizeHandler, { passive: true });
+
     /* 头部快捷按钮与标签操作 */
     root.querySelector('.st-d-head').addEventListener('click', event => {
         const avatarAct = event.target.closest('[data-avatar-act]')?.dataset.avatarAct;
@@ -3318,6 +3327,12 @@ export function mount({
 }
 
 export function unmount() {
+    if (detailResizeHandler) {
+        window.removeEventListener('resize', detailResizeHandler);
+        detailResizeHandler = null;
+    }
+    openPopover = null;
+    openPopoverAnchor = null;
     root?.remove();
     root = null;
     syncModalOpenClass();

@@ -883,7 +883,7 @@ function renderToolbarAndProgress() {
         refs.progressBar.style.width = `${Math.max(8, pct)}%`;
         refs.progressText.textContent =
             loadingProgress.total > 0
-                ? `正在解析存档脉络 ${loadingProgress.done} / ${loadingProgress.total}…`
+                ? `正在加载存档 ${loadingProgress.done} / ${loadingProgress.total}…`
                 : '正在获取存档列表…';
     } else {
         refs.progressWrap.hidden = true;
@@ -998,7 +998,7 @@ function renderCanvas() {
                     class="st-tl-capsule${onActive ? ' is-active' : hasActiveTrack ? ' is-dim' : ''}${isCapSel ? ' is-selected' : ''}"
                     data-capsule-id="${esc(node.id)}"
                     style="left:${sx}px;top:${sy}px;--tl-c:${trackColor}"
-                    title="点击查看第 ${node.startFloor} ~ ${node.endFloor} 楼列表（共 ${node.count} 条），可直接选楼层建分支">
+                    title="查看第 ${node.startFloor}–${node.endFloor} 楼（共 ${node.count} 条）">
                     <span class="st-tl-cap-range">#${node.startFloor}–${node.endFloor}</span>
                     <span class="st-tl-cap-cnt">${node.count} 条</span>
                 </button>`);
@@ -1230,7 +1230,7 @@ function renderInspector() {
         const segNodes = capsuleDisp.chainNodes;
         contentHtml = `
             <div class="st-tl-seg-bar">
-                <span>中间连续 ${segNodes.length} 楼 · 点任意一楼可预览或直接建分支</span>
+                <span>共 ${segNodes.length} 条连续消息，点击可预览或新建分支</span>
                 <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-tl-act="expand-chain" data-chain="${esc(capsuleDisp.chainKey)}">
                     <i class="fa-solid fa-expand"></i> 在画布展开
                 </button>
@@ -1320,7 +1320,7 @@ function renderInspector() {
             ${
                 !rawNode.isVirtualRoot
                     ? `<div class="st-tl-insp-body">${esc(rawNode.mes || '（空白消息）')}</div>`
-                    : `<div class="st-tl-insp-body is-muted">该角色存在多个不同开场白的存档，选择上方任意存档即可查看对应剧情脉络。</div>`
+                    : `<div class="st-tl-insp-body is-muted">该角色包含多个不同开场白的存档，请在上方选择查看。</div>`
             }
 
             ${
@@ -1380,7 +1380,7 @@ async function createBranchFromNode(sourceFileName, targetNodeId = selectedNodeI
     const sourceChat = getChatObj(sourceFileName);
     const sliceInfo = rawNode.chatSlices.get(sourceFileName);
     if (!sourceChat || !sliceInfo) {
-        toast('warning', '无法定位该楼层的源消息快照');
+        toast('warning', '未找到该楼层的消息数据');
         return;
     }
 
@@ -1388,7 +1388,7 @@ async function createBranchFromNode(sourceFileName, targetNodeId = selectedNodeI
     const promptHtml = `
         <h3 style="margin:0 0 8px;">从第 ${sliceInfo.mesId + 1} 楼新建分支</h3>
         <p style="margin:0 0 4px;opacity:.82;font-size:.92em;">将基于「${esc(sourceFileName)}」截至第 ${sliceInfo.mesId + 1} 楼的对话创建新分支，原存档不受影响。</p>
-        <p style="margin:0;opacity:.7;font-size:.86em;">可直接输入自定义的分支名称（无需 .jsonl 后缀）。</p>`;
+        <p style="margin:0;opacity:.7;font-size:.86em;">可自定义分支名称。</p>`;
 
     let rawName = '';
     if (typeof ctx.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
@@ -1495,8 +1495,7 @@ async function renameChatFromTimeline(fileName) {
 
     const promptHtml = `
         <h3 style="margin:0 0 8px;">输入存档的新名称</h3>
-        <p style="margin:0 0 4px;opacity:.82;font-size:.92em;">重命名后将在时间线分叉口与末端高亮标注新名称。</p>
-        <p style="margin:0;opacity:.7;font-size:.86em;">注意：请勿与其他存档重名（无需添加 .jsonl 后缀）。</p>`;
+        <p style="margin:0;opacity:.76;font-size:.9em;">请输入新的存档名称，不能与其他存档重名。</p>`;
 
     let rawNext = '';
     if (typeof ctx?.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
