@@ -11,9 +11,24 @@
  *      - 队列 > 50 项时提供「紧凑行 / 完整卡片」一键切换的虚拟列表、内嵌世界书批量开关、进度条、暂停与失败重试
  */
 
-import { esc, getCtx } from '../shelf/util.js';
+import { esc, getCtx, relTime } from '../shelf/util.js';
 import { syncModalOpenClass } from '../themes/palette.js';
 import { getPrefs } from '../shelf/prefs.js';
+import {
+    allocateUniqueWorldName,
+    buildCharacterMatchIndex,
+    compareIncomingCardVersion,
+    exportOldCharacterPng,
+    findMatchingOldCharacters,
+    getCharVersionInfo,
+    getLiveWorldNameLowerSet,
+    normalizeCharNameKey,
+    pauseTauriAgentImportQueue,
+    prepareActiveCharForReplace,
+    restoreActiveCharAfterReplace,
+    saveNewWorldInfoSafely,
+    updateExistingCharacter,
+} from '../shelf/char-update.js';
 
 const DROP_ID = 'st-drop-veil';
 const MODAL_ID = 'st-import-modal';
@@ -57,6 +72,8 @@ let queueSeq = 0;
 let activeTab = 'local'; // local | url
 let globalTagMode = 'none'; // none | existing | all
 let autoRenameConflicts = false;
+let batchBackupOld = true;
+let batchSettingsOpen = false;
 let urlSkipAuthorTags = true;
 
 // 按批次/弹窗生命周期锁定的模式标志（仅当 experimentalBatchImporter 为 true 时启用实验极速模式）
@@ -149,6 +166,7 @@ function extractCardMetaFromJson(json) {
     if (!json || typeof json !== 'object') {
         return {
             name: '',
+            characterVersion: '',
             characterBook: null,
             bookEntryCount: 0,
             embeddedWorldName: '',
@@ -158,6 +176,7 @@ function extractCardMetaFromJson(json) {
     }
     const d = json.data && typeof json.data === 'object' ? json.data : json;
     const name = String(d.name ?? json.name ?? '').trim();
+    const characterVersion = String(d.character_version ?? json.character_version ?? '').trim();
     const book = d.character_book && typeof d.character_book === 'object' ? d.character_book : null;
     const bookEntryCount = getBookEntryCount(book);
     const hasBook = bookEntryCount > 0;
@@ -166,6 +185,7 @@ function extractCardMetaFromJson(json) {
     const embeddedTags = normalizeTagList(d.tags ?? json.tags);
     return {
         name,
+        characterVersion,
         characterBook: hasBook ? book : null,
         bookEntryCount,
         embeddedWorldName,
@@ -490,6 +510,7 @@ function buildCharacterFields(cardMeta, fallbackName, { dropHeavyBook = false } 
         meta.linkedWorldName ||
         (hasCharacterBook ? `${meta.name || fallbackName} 的世界书` : '');
     return {
+        characterVersion: String(meta.characterVersion ?? '').trim(),
         hasCharacterBook,
         characterBook: dropHeavyBook ? null : meta.characterBook,
         bookEntryCount: meta.bookEntryCount,
@@ -499,6 +520,10 @@ function buildCharacterFields(cardMeta, fallbackName, { dropHeavyBook = false } 
         importWorldBook: hasCharacterBook,
         embeddedTags: meta.embeddedTags,
         selectedTags: new Set(),
+        backupOld: true,
+        updateTargetAvatar: '',
+        updateWorldMode: 'keep',
+        matchedChars: [],
     };
 }
 
@@ -513,6 +538,7 @@ async function inspectFileClassic(file) {
         const cardName = meta.name || stem;
         const details = [];
         details.push(ext === 'png' ? 'PNG 角色卡' : `${ext.toUpperCase()} 角色卡`);
+        if (meta.characterVersion) details.push(/^v/i.test(meta.characterVersion) ? meta.characterVersion : `v${meta.characterVersion}`);
         if (meta.bookEntryCount > 0) details.push(`内嵌世界书 ${meta.bookEntryCount} 条`);
         if (meta.embeddedTags.length > 0) details.push(`自带 ${meta.embeddedTags.length} 个标签`);
 
@@ -610,6 +636,7 @@ async function inspectFileFast(file, existingTagSet = null) {
         const cardName = meta.name || stem;
         const details = [];
         details.push(ext === 'png' ? 'PNG 角色卡' : `${ext.toUpperCase()} 角色卡`);
+        if (meta.characterVersion) details.push(/^v/i.test(meta.characterVersion) ? meta.characterVersion : `v${meta.characterVersion}`);
         if (meta.bookEntryCount > 0) details.push(`内嵌世界书 ${meta.bookEntryCount} 条`);
         if (meta.embeddedTags.length > 0) details.push(`自带 ${meta.embeddedTags.length} 个标签`);
 
@@ -750,8 +777,12 @@ function readNativeThemeNames() {
 
 async function collectExistingNames() {
     const ctx = getCtx();
+    const activeIdx = ctx?.characterId !== undefined && ctx?.characterId !== null ? Number(ctx.characterId) : -1;
+    const activeAvatar =
+        Number.isInteger(activeIdx) && activeIdx >= 0 ? String(ctx?.characters?.[activeIdx]?.avatar ?? '') : '';
+
     const sets = {
-        character: new Map(),
+        charIndex: buildCharacterMatchIndex(ctx?.characters, activeAvatar),
         worldinfo: new Set(),
         worldList: [],
         preset: new Set(),
@@ -759,12 +790,6 @@ async function collectExistingNames() {
         quickreply: new Set(),
         theme: new Set(),
     };
-
-    for (const ch of ctx?.characters ?? []) {
-        if (!ch) continue;
-        if (ch.name) sets.character.set(ch.name.trim().toLowerCase(), ch);
-        if (ch.avatar) sets.character.set(stripExt(ch.avatar).toLowerCase(), ch);
-    }
 
     try {
         const wiMod = await import('/scripts/world-info.js');
@@ -825,16 +850,71 @@ async function collectExistingNames() {
     return sets;
 }
 
+function isCharNameOccupiedInLibrary(nameKey) {
+    const idx = existingCache?.charIndex;
+    if (!idx || !nameKey) return false;
+    return idx.byName.has(nameKey) || idx.byAvatarStem.has(nameKey);
+}
+
+function resolveUpdateTargetChar(item) {
+    const idx = existingCache?.charIndex;
+    if (!idx || !item) return null;
+    if (item.updateTargetAvatar) {
+        const direct = idx.byAvatar.get(item.updateTargetAvatar);
+        if (direct) return direct;
+    }
+    if (Array.isArray(item.matchedChars) && item.matchedChars.length > 0) {
+        return item.matchedChars[0];
+    }
+    return item.conflict?.existingChar ?? null;
+}
+
+function enterUpdateMode(item, { backupOld = true, targetAvatar = '' } = {}) {
+    if (!item || item.type !== 'character' || item.status === 'ok') return false;
+    const idx = existingCache?.charIndex;
+    const target =
+        (targetAvatar && idx?.byAvatar?.get(targetAvatar)) ||
+        resolveUpdateTargetChar(item);
+    if (!target?.avatar) return false;
+
+    item.action = 'update';
+    item.updateTargetAvatar = target.avatar;
+    item.backupOld = Boolean(backupOld);
+
+    if (item.hasCharacterBook) {
+        // 开启备份时旧世界书会自动按时间改名备份，新世界书沿用原名，默认选用新版世界书；不备份时默认保留旧书更安全
+        const oldWorld = String(target?.data?.extensions?.world ?? '').trim();
+        item.updateWorldMode = item.backupOld || !oldWorld ? 'import-new' : 'keep';
+    } else {
+        item.updateWorldMode = 'keep';
+    }
+    return true;
+}
+
+function exitUpdateMode(item) {
+    if (!item) return;
+    if (item.action === 'update') item.action = 'import';
+    item.updateTargetAvatar = '';
+}
+
 function evaluateConflicts() {
     if (!existingCache) return;
     const batchSeen = new Map();
+    const updateTargetSeen = new Map();
 
     for (const item of queue) {
         if (item.status === 'ok' || item.status === 'running' || item.action === 'skip' || item.type === 'unknown') {
             item.conflict = null;
             continue;
         }
-        const key = `${item.type}:${item.targetName.trim().toLowerCase()}`;
+        if (item.type === 'character' && item.action === 'update') {
+            if (item.updateTargetAvatar) {
+                updateTargetSeen.set(item.updateTargetAvatar, (updateTargetSeen.get(item.updateTargetAvatar) ?? 0) + 1);
+            }
+            continue;
+        }
+        const norm = item.type === 'character' ? normalizeCharNameKey(item.targetName) : item.targetName.trim().toLowerCase();
+        const key = `${item.type}:${norm}`;
         batchSeen.set(key, (batchSeen.get(key) ?? 0) + 1);
     }
 
@@ -851,16 +931,83 @@ function evaluateConflicts() {
             continue;
         }
 
-        const dupInBatch = (batchSeen.get(`${item.type}:${lower}`) ?? 0) > 1;
-        let existsInST = false;
-        let existingChar = null;
-
         if (item.type === 'character') {
-            existingChar = existingCache.character.get(lower) ?? null;
-            existsInST = !!existingChar;
-        } else if (existingCache[item.type]?.has(lower)) {
-            existsInST = true;
+            const matchedChars = findMatchingOldCharacters(existingCache.charIndex, clean, stripExt(item.file?.name));
+            item.matchedChars = matchedChars;
+
+            if (item.action === 'update') {
+                let targetChar = item.updateTargetAvatar
+                    ? existingCache.charIndex?.byAvatar?.get(item.updateTargetAvatar) ?? null
+                    : null;
+                if (!targetChar && matchedChars.length > 0) {
+                    targetChar = matchedChars[0];
+                    item.updateTargetAvatar = targetChar.avatar;
+                }
+                if (!targetChar) {
+                    exitUpdateMode(item);
+                } else {
+                    const dupTarget = (updateTargetSeen.get(targetChar.avatar) ?? 0) > 1;
+                    if (dupTarget) {
+                        item.conflict = {
+                            kind: 'update-dup',
+                            blocking: true,
+                            existingChar: targetChar,
+                            matchedChars,
+                            reason: `列表中有多个文件指向同一张旧卡「${targetChar.name || clean}」，请取消多余项或改为另存新卡`,
+                        };
+                    } else {
+                        item.conflict = {
+                            kind: 'update',
+                            blocking: false,
+                            existingChar: targetChar,
+                            matchedChars,
+                            reason: item.backupOld
+                                ? `将先备份旧卡「${targetChar.name || clean}」再更新（保留聊天与收藏）`
+                                : `将直接替换旧卡「${targetChar.name || clean}」（不备份，保留聊天与收藏）`,
+                        };
+                    }
+                    continue;
+                }
+            }
+
+            const charNorm = normalizeCharNameKey(clean);
+            const dupInBatch = (batchSeen.get(`character:${charNorm}`) ?? 0) > 1;
+            if (dupInBatch) {
+                item.conflict = {
+                    kind: 'batch',
+                    blocking: false,
+                    existingChar: matchedChars[0] ?? null,
+                    matchedChars,
+                    reason:
+                        matchedChars.length > 0
+                            ? `队列内有同名卡且卡库已有「${matchedChars[0].name || clean}」，可选择更新旧卡或保留多份`
+                            : '队列中存在同名角色卡，直接导入将自动编号',
+                };
+            } else if (matchedChars.length > 0) {
+                const hit = matchedChars[0];
+                const verCmp = compareIncomingCardVersion(clean, item.characterVersion, hit);
+                const multiHint = matchedChars.length > 1 ? `（共 ${matchedChars.length} 个旧版，已选最新）` : '';
+                const verHint =
+                    verCmp.relation === 'newer' && verCmp.existingLabel && verCmp.incomingLabel
+                        ? `（${verCmp.existingLabel} → ${verCmp.incomingLabel}）`
+                        : verCmp.relation === 'older' && verCmp.existingLabel && verCmp.incomingLabel
+                          ? `（当前 ${verCmp.incomingLabel} 低于已有 ${verCmp.existingLabel}）`
+                          : '';
+                item.conflict = {
+                    kind: 'existing',
+                    blocking: false,
+                    existingChar: hit,
+                    matchedChars,
+                    reason: `已有同名角色「${hit.name || clean}」${verHint}${multiHint}，可选择更新旧卡或另存新卡`,
+                };
+            } else {
+                item.conflict = null;
+            }
+            continue;
         }
+
+        const dupInBatch = (batchSeen.get(`${item.type}:${lower}`) ?? 0) > 1;
+        const existsInST = Boolean(existingCache[item.type]?.has(lower));
 
         if (dupInBatch) {
             const isTheme = item.type === 'theme';
@@ -869,8 +1016,8 @@ function evaluateConflicts() {
                 blocking: isTheme,
                 reason: isTheme
                     ? `队列中存在同名 UI 主题「${clean}」，无法重复导入，请改名或跳过`
-                    : item.type === 'character'
-                      ? '队列中存在同名角色卡，直接导入将自动编号'
+                    : item.type === 'worldinfo'
+                      ? '队列中存在同名世界书，导入时将自动另存新名，不会互相覆盖'
                       : '与队列中另一项同名，直接导入可能互相覆盖',
             };
         } else if (existsInST) {
@@ -880,10 +1027,10 @@ function evaluateConflicts() {
                 blocking: isTheme,
                 reason: isTheme
                     ? `已存在同名 UI 主题「${clean}」，无法重复导入，请改名或跳过`
-                    : item.type === 'character'
-                      ? `库中已有「${clean}」，直接导入将自动编号保留两份`
+                    : item.type === 'worldinfo'
+                      ? `已有同名世界书「${clean}」，导入时将自动另存新名`
                       : `库中已有同名${TYPE_META[item.type].label}「${clean}」，直接导入将覆盖原项`,
-                existingChar,
+                existingChar: null,
             };
         } else {
             item.conflict = null;
@@ -894,20 +1041,24 @@ function evaluateConflicts() {
 function makeUniqueName(item) {
     const base = item.targetName.trim() || stripExt(item.file.name) || '未命名';
     const cleanBase = base.replace(/\s*\(\d+\)$/, '');
-    const occupied = new Set();
-    if (item.type === 'character') {
-        for (const k of existingCache?.character?.keys() ?? []) occupied.add(k);
-    } else {
-        for (const k of existingCache?.[item.type] ?? []) occupied.add(k);
-    }
+    const queueOccupied = new Set();
     for (const other of queue) {
         if (other.id !== item.id && other.status !== 'ok' && other.type === item.type) {
-            occupied.add(other.targetName.trim().toLowerCase());
+            const k = item.type === 'character' ? normalizeCharNameKey(other.targetName) : other.targetName.trim().toLowerCase();
+            if (k) queueOccupied.add(k);
         }
     }
+    const isOccupied = candidate => {
+        if (item.type === 'character') {
+            const k = normalizeCharNameKey(candidate);
+            return queueOccupied.has(k) || isCharNameOccupiedInLibrary(k);
+        }
+        const k = candidate.toLowerCase();
+        return queueOccupied.has(k) || Boolean(existingCache?.[item.type]?.has(k));
+    };
     for (let n = 2; n < 100000; n++) {
         const candidate = `${cleanBase} (${n})`;
-        if (!occupied.has(candidate.toLowerCase())) return candidate;
+        if (!isOccupied(candidate)) return candidate;
     }
     return `${cleanBase}_${Date.now().toString(36)}`;
 }
@@ -932,18 +1083,30 @@ function makeUniqueWorldName(baseName) {
 function batchAutoRenameConflicts() {
     if (!existingCache) return { renamedItems: 0, renamedWorlds: 0 };
 
-    const occupiedByType = new Map();
-    const getOccupied = type => {
-        if (!occupiedByType.has(type)) {
-            const s = new Set();
-            if (type === 'character') {
-                for (const k of existingCache.character?.keys() ?? []) s.add(k);
-            } else {
-                for (const k of existingCache[type] ?? []) s.add(k);
-            }
-            occupiedByType.set(type, s);
+    const batchAllocatedByType = new Map();
+    const getAllocated = type => {
+        let s = batchAllocatedByType.get(type);
+        if (!s) {
+            s = new Set();
+            batchAllocatedByType.set(type, s);
         }
-        return occupiedByType.get(type);
+        return s;
+    };
+
+    const isTaken = (type, candidate) => {
+        const alloc = getAllocated(type);
+        if (type === 'character') {
+            const k = normalizeCharNameKey(candidate);
+            return alloc.has(k) || isCharNameOccupiedInLibrary(k);
+        }
+        const k = candidate.toLowerCase();
+        return alloc.has(k) || Boolean(existingCache[type]?.has(k));
+    };
+
+    const markTaken = (type, name) => {
+        const alloc = getAllocated(type);
+        const k = type === 'character' ? normalizeCharNameKey(name) : name.toLowerCase();
+        if (k) alloc.add(k);
     };
 
     const occupiedWorlds = new Set(existingCache.worldinfo ?? []);
@@ -951,22 +1114,20 @@ function batchAutoRenameConflicts() {
     const nextWorldIdxByBase = new Map();
 
     const allocName = (type, rawBase) => {
-        const occupied = getOccupied(type);
         const cleanBase = String(rawBase ?? '').trim().replace(/\s*\(\d+\)$/, '') || '未命名';
         const key = `${type}:${cleanBase.toLowerCase()}`;
         let n = nextIdxByKey.get(key) ?? 2;
         while (n < 100000) {
             const candidate = `${cleanBase} (${n})`;
-            const lower = candidate.toLowerCase();
             n += 1;
-            if (!occupied.has(lower)) {
-                occupied.add(lower);
+            if (!isTaken(type, candidate)) {
+                markTaken(type, candidate);
                 nextIdxByKey.set(key, n);
                 return candidate;
             }
         }
         const fallback = `${cleanBase}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-        occupied.add(fallback.toLowerCase());
+        markTaken(type, fallback);
         return fallback;
     };
 
@@ -996,16 +1157,27 @@ function batchAutoRenameConflicts() {
         if (item.status === 'ok' || item.status === 'running' || item.action === 'skip' || item.type === 'unknown') {
             continue;
         }
-        const occupied = getOccupied(item.type);
-        const curName = item.targetName.trim() || stripExt(item.file.name) || '未命名';
-        const curLower = curName.toLowerCase();
+        // 已明确选择「更新旧卡」的角色卡不参与自动重命名，保持原位更新
+        if (item.type === 'character' && item.action === 'update') {
+            if (item.hasCharacterBook && item.updateWorldMode === 'import-new') {
+                const curWorld = String(item.targetWorldName ?? '').trim() || `${item.targetName} 的世界书`;
+                const wLower = curWorld.toLowerCase();
+                if (occupiedWorlds.has(wLower)) {
+                    item.targetWorldName = allocWorldName(curWorld);
+                    renamedWorlds += 1;
+                } else {
+                    occupiedWorlds.add(wLower);
+                }
+            }
+            continue;
+        }
 
-        if (!item.targetName.trim() || occupied.has(curLower)) {
+        const curName = item.targetName.trim() || stripExt(item.file.name) || '未命名';
+        if (!item.targetName.trim() || isTaken(item.type, curName)) {
             item.targetName = allocName(item.type, curName);
-            if (item.action === 'overwrite') item.action = 'import';
             renamedItems += 1;
         } else {
-            occupied.add(curLower);
+            markTaken(item.type, curName);
         }
 
         if (item.type === 'character' && item.hasCharacterBook && item.importWorldBook) {
@@ -1146,13 +1318,62 @@ function runSerializedThemeImport(task) {
     return next;
 }
 
-async function importOneItemClassic(item) {
+function recordImportedCharInCache(avatar, name, fullChar = null) {
+    const idx = existingCache?.charIndex;
+    if (!idx || !avatar) return;
+    const ch = fullChar || { avatar, name };
+    idx.byAvatar.set(avatar, ch);
+    const nameKey = normalizeCharNameKey(name);
+    if (nameKey) {
+        let bucket = idx.byName.get(nameKey);
+        if (!bucket) {
+            bucket = [];
+            idx.byName.set(nameKey, bucket);
+        }
+        const existingPos = bucket.findIndex(c => c?.avatar === avatar);
+        if (existingPos >= 0) bucket[existingPos] = ch;
+        else bucket.push(ch);
+    }
+    const stemKey = normalizeCharNameKey(stripExt(avatar));
+    if (stemKey && !idx.byAvatarStem.has(stemKey)) {
+        idx.byAvatarStem.set(stemKey, ch);
+    }
+}
+
+async function importStandaloneWorldSafely(raw, targetName, { reservedWorlds = null, updateList = true } = {}) {
+    const wiMod = await import('/scripts/world-info.js');
+    if (raw && raw.entries && !Array.isArray(raw.entries) && typeof raw.entries === 'object') {
+        const finalName = await saveNewWorldInfoSafely(targetName, structuredClone(raw), {
+            wiMod,
+            reservedWorlds,
+            updateList,
+        });
+        existingCache?.worldinfo?.add(finalName.toLowerCase());
+        return finalName;
+    }
+
+    const liveOccupied = await getLiveWorldNameLowerSet(wiMod);
+    if (reservedWorlds instanceof Set) {
+        for (const n of reservedWorlds) liveOccupied.add(String(n).toLowerCase());
+    }
+    const finalName = allocateUniqueWorldName(targetName, liveOccupied);
+    if (reservedWorlds instanceof Set) reservedWorlds.add(finalName.toLowerCase());
+
+    const renamedFile = new File([JSON.stringify(raw)], `${finalName}.json`, { type: 'application/json' });
+    await wiMod.importWorldInfo(renamedFile);
+    if (updateList) {
+        await wiMod.updateWorldInfoList?.();
+    }
+    existingCache?.worldinfo?.add(finalName.toLowerCase());
+    return finalName;
+}
+
+async function importOneItemClassic(item, reservedWorlds = null) {
     const ctx = getCtx();
     const targetName = item.targetName.trim();
-    const isOverwrite = item.action === 'overwrite';
+    const isUpdate = item.type === 'character' && item.action === 'update';
 
     if (item.type === 'character') {
-        const headers = ctx.getRequestHeaders({ omitContentType: true });
         let uploadFile = item.file;
         const format = item.ext;
         const desiredWorldName = String(item.targetWorldName ?? '').trim();
@@ -1161,7 +1382,7 @@ async function importOneItemClassic(item) {
             const cloned = structuredClone(item.json);
             if (cloned.data && typeof cloned.data === 'object') {
                 cloned.data.name = targetName;
-                if (!item.hasCharacterBook && desiredWorldName !== item.originalWorldName) {
+                if (!isUpdate && !item.hasCharacterBook && desiredWorldName !== item.originalWorldName) {
                     cloned.data.extensions = cloned.data.extensions || {};
                     cloned.data.extensions.world = desiredWorldName;
                 }
@@ -1172,14 +1393,54 @@ async function importOneItemClassic(item) {
             });
         }
 
+        if (isUpdate) {
+            const targetChar = resolveUpdateTargetChar(item);
+            if (!targetChar?.avatar) {
+                throw new Error('未找到对应的旧角色卡，请取消更新或重新扫描');
+            }
+            const worldPolicy = item.hasCharacterBook
+                ? item.updateWorldMode === 'import-new'
+                    ? 'import-new'
+                    : 'keep'
+                : desiredWorldName && desiredWorldName !== item.originalWorldName
+                  ? 'bind-existing'
+                  : 'keep';
+
+            const outcome = await updateExistingCharacter({
+                targetChar,
+                file: uploadFile,
+                fileExt: format,
+                targetName,
+                originalName: item.originalName,
+                backupOld: Boolean(item.backupOld),
+                worldPolicy,
+                desiredWorldName,
+                embeddedBook: item.characterBook || null,
+                skipCharListRefresh: false,
+                skipActiveSessionManage: true,
+                reservedWorlds,
+            });
+
+            const importedChar = (ctx.characters ?? []).find(c => c?.avatar === outcome.avatar);
+            recordImportedCharInCache(outcome.avatar, targetName, importedChar);
+            if (outcome.worldName && outcome.worldAction === 'created') {
+                existingCache?.worldinfo?.add(outcome.worldName.toLowerCase());
+            }
+
+            const notes = [...outcome.notes];
+            const wantedTags = [...(item.selectedTags ?? [])];
+            if (wantedTags.length > 0) {
+                const addedCount = await attachSelectedTagsToCharClassic(outcome.avatar, wantedTags);
+                if (addedCount > 0) notes.push(`附加 ${addedCount} 个标签`);
+            }
+            return `已更新角色卡「${targetName}」${notes.length ? `（${notes.join(' · ')}）` : ''}`;
+        }
+
+        const headers = ctx.getRequestHeaders({ omitContentType: true });
         const formData = new FormData();
         formData.append('avatar', uploadFile);
         formData.append('file_type', format);
         formData.append('user_name', ctx.name1 ?? 'User');
-
-        if (isOverwrite && item.conflict?.existingChar?.avatar) {
-            formData.append('preserved_name', item.conflict.existingChar.avatar);
-        }
 
         const res = await fetch('/api/characters/import', {
             method: 'POST',
@@ -1194,34 +1455,22 @@ async function importOneItemClassic(item) {
         let finalAvatar = `${data.file_name}.png`;
 
         if (format !== 'json' && targetName !== item.originalName) {
-            if (!isOverwrite) {
-                try {
-                    const renRes = await fetch('/api/characters/rename', {
-                        method: 'POST',
-                        headers: ctx.getRequestHeaders(),
-                        body: JSON.stringify({
-                            avatar_url: finalAvatar,
-                            new_name: targetName,
-                        }),
-                    });
-                    if (renRes.ok) {
-                        const renData = await renRes.json();
-                        if (renData?.avatar) finalAvatar = renData.avatar;
-                    } else {
-                        throw new Error('rename fallback');
-                    }
-                } catch {
-                    await fetch('/api/characters/merge-attributes', {
-                        method: 'POST',
-                        headers: ctx.getRequestHeaders(),
-                        body: JSON.stringify({
-                            avatar: finalAvatar,
-                            name: targetName,
-                            data: { name: targetName },
-                        }),
-                    });
+            try {
+                const renRes = await fetch('/api/characters/rename', {
+                    method: 'POST',
+                    headers: ctx.getRequestHeaders(),
+                    body: JSON.stringify({
+                        avatar_url: finalAvatar,
+                        new_name: targetName,
+                    }),
+                });
+                if (renRes.ok) {
+                    const renData = await renRes.json();
+                    if (renData?.avatar) finalAvatar = renData.avatar;
+                } else {
+                    throw new Error('rename fallback');
                 }
-            } else {
+            } catch {
                 await fetch('/api/characters/merge-attributes', {
                     method: 'POST',
                     headers: ctx.getRequestHeaders(),
@@ -1236,34 +1485,47 @@ async function importOneItemClassic(item) {
 
         await ctx.getCharacters?.();
         const importedChar = (ctx.characters ?? []).find(c => c?.avatar === finalAvatar);
-        if (existingCache?.character) {
-            existingCache.character.set(targetName.toLowerCase(), importedChar || { avatar: finalAvatar, name: targetName });
-            existingCache.character.set(stripExt(finalAvatar).toLowerCase(), importedChar || { avatar: finalAvatar, name: targetName });
-        }
+        recordImportedCharInCache(finalAvatar, targetName, importedChar);
         const notes = [];
 
         const embeddedBook = item.characterBook || importedChar?.data?.character_book || null;
         const hasBook = getBookEntryCount(embeddedBook) > 0;
+        const ttLorebook = data?.lorebook;
 
         if (hasBook && item.importWorldBook) {
             const wiMod = await import('/scripts/world-info.js');
-            const finalWorldName = desiredWorldName || `${targetName} 的世界书`;
-            const converted =
-                typeof wiMod.convertCharacterBook === 'function'
-                    ? wiMod.convertCharacterBook(embeddedBook)
-                    : { entries: {} };
-            await wiMod.saveWorldInfo(finalWorldName, converted, true);
-            await wiMod.updateWorldInfoList?.();
-            existingCache?.worldinfo?.add(finalWorldName.toLowerCase());
+            if (ttLorebook?.status === 'linked' && ttLorebook.world) {
+                if (typeof wiMod.completeCharacterLorebookAdoption === 'function') {
+                    await wiMod.completeCharacterLorebookAdoption(finalAvatar, ttLorebook, {
+                        skipPopup: true,
+                        notify: false,
+                    });
+                }
+                existingCache?.worldinfo?.add(ttLorebook.world.toLowerCase());
+                notes.push(`世界书「${ttLorebook.world}」`);
+            } else {
+                const baseWorldName = desiredWorldName || `${targetName} 的世界书`;
+                const converted =
+                    typeof wiMod.convertCharacterBook === 'function'
+                        ? wiMod.convertCharacterBook(embeddedBook)
+                        : { entries: {} };
+                const finalWorldName = await saveNewWorldInfoSafely(baseWorldName, converted, {
+                    wiMod,
+                    reservedWorlds,
+                    updateList: true,
+                });
+                existingCache?.worldinfo?.add(finalWorldName.toLowerCase());
 
-            await fetch('/api/characters/merge-attributes', {
-                method: 'POST',
-                headers: ctx.getRequestHeaders(),
-                body: JSON.stringify({
-                    avatar: finalAvatar,
-                    data: { extensions: { world: finalWorldName } },
-                }),
-            });
+                await fetch('/api/characters/merge-attributes', {
+                    method: 'POST',
+                    headers: ctx.getRequestHeaders(),
+                    body: JSON.stringify({
+                        avatar: finalAvatar,
+                        data: { extensions: { world: finalWorldName } },
+                    }),
+                });
+                notes.push(`世界书「${finalWorldName}」`);
+            }
 
             try {
                 const { accountStorage } = await import('/scripts/util/AccountStorage.js');
@@ -1271,7 +1533,6 @@ async function importOneItemClassic(item) {
             } catch {
                 /* 忽略 */
             }
-            notes.push(`世界书「${finalWorldName}」`);
         } else if (!hasBook && desiredWorldName !== item.originalWorldName) {
             await fetch('/api/characters/merge-attributes', {
                 method: 'POST',
@@ -1283,6 +1544,16 @@ async function importOneItemClassic(item) {
             });
             if (desiredWorldName) notes.push(`绑定「${desiredWorldName}」`);
         } else if (hasBook && !item.importWorldBook) {
+            if (ttLorebook?.status === 'linked' && ttLorebook.world) {
+                await fetch('/api/characters/merge-attributes', {
+                    method: 'POST',
+                    headers: ctx.getRequestHeaders(),
+                    body: JSON.stringify({
+                        avatar: finalAvatar,
+                        data: { extensions: { world: '' } },
+                    }),
+                });
+            }
             try {
                 const { accountStorage } = await import('/scripts/util/AccountStorage.js');
                 accountStorage.setItem(`AlertWI_${finalAvatar}`, 'true');
@@ -1304,17 +1575,13 @@ async function importOneItemClassic(item) {
     }
 
     if (item.type === 'worldinfo') {
-        const wiMod = await import('/scripts/world-info.js');
-        const raw = item.json;
-        if (raw && raw.entries && !Array.isArray(raw.entries) && typeof raw.entries === 'object') {
-            await wiMod.saveWorldInfo(targetName, structuredClone(raw), true);
-            await wiMod.updateWorldInfoList?.();
-            return `已导入世界书「${targetName}」`;
-        }
-        const renamedFile = new File([JSON.stringify(raw)], `${targetName}.json`, { type: 'application/json' });
-        await wiMod.importWorldInfo(renamedFile);
-        await wiMod.updateWorldInfoList?.();
-        return `已导入世界书「${targetName}」`;
+        const finalName = await importStandaloneWorldSafely(item.json, targetName, {
+            reservedWorlds,
+            updateList: true,
+        });
+        return finalName !== targetName
+            ? `已另存世界书「${finalName}」（未覆盖原书）`
+            : `已导入世界书「${finalName}」`;
     }
 
     if (item.type === 'preset') {
@@ -1336,13 +1603,7 @@ async function importOneItemClassic(item) {
             const name = items.length === 1 ? targetName : String(script.scriptName || `${targetName} #${i + 1}`);
             script.scriptName = name;
             script.id = typeof ctx.uuidv4 === 'function' ? ctx.uuidv4() : `rx-${Date.now()}-${i}`;
-
-            const existingIdx = list.findIndex(r => r?.scriptName?.toLowerCase() === name.toLowerCase());
-            if (existingIdx >= 0 && isOverwrite) {
-                list[existingIdx] = script;
-            } else {
-                list.push(script);
-            }
+            list.push(script);
         }
         ctx.saveSettingsDebounced?.();
         return `已导入正则「${targetName}」`;
@@ -1354,13 +1615,7 @@ async function importOneItemClassic(item) {
         const data = structuredClone(item.json);
         data.name = targetName;
         const newSet = QuickReplySet.from(data);
-
-        const existingIdx = QuickReplySet.list.findIndex(s => s?.name?.toLowerCase() === targetName.toLowerCase());
-        if (existingIdx >= 0 && isOverwrite) {
-            QuickReplySet.list[existingIdx] = newSet;
-        } else {
-            QuickReplySet.list.push(newSet);
-        }
+        QuickReplySet.list.push(newSet);
         await newSet.save();
         return `已导入快速回复「${targetName}」`;
     }
@@ -1456,10 +1711,9 @@ async function importThemeObject(targetName, themeData) {
 async function importOneItemFast(item, batchState) {
     const ctx = getCtx();
     const targetName = item.targetName.trim();
-    const isOverwrite = item.action === 'overwrite';
+    const isUpdate = item.type === 'character' && item.action === 'update';
 
     if (item.type === 'character') {
-        const headers = ctx.getRequestHeaders({ omitContentType: true });
         let uploadFile = item.file;
         const format = item.ext;
         const desiredWorldName = String(item.targetWorldName ?? '').trim();
@@ -1469,7 +1723,7 @@ async function importOneItemFast(item, batchState) {
             jsonData = await readJsonFile(item.file);
             if (jsonData.data && typeof jsonData.data === 'object') {
                 jsonData.data.name = targetName;
-                if (!item.hasCharacterBook && desiredWorldName !== item.originalWorldName) {
+                if (!isUpdate && !item.hasCharacterBook && desiredWorldName !== item.originalWorldName) {
                     jsonData.data.extensions = jsonData.data.extensions || {};
                     jsonData.data.extensions.world = desiredWorldName;
                 }
@@ -1480,14 +1734,71 @@ async function importOneItemFast(item, batchState) {
             });
         }
 
+        if (isUpdate) {
+            const targetChar = resolveUpdateTargetChar(item);
+            if (!targetChar?.avatar) {
+                throw new Error('未找到对应的旧角色卡，请取消更新或重新扫描');
+            }
+            const worldPolicy = item.hasCharacterBook
+                ? item.updateWorldMode === 'import-new'
+                    ? 'import-new'
+                    : 'keep'
+                : desiredWorldName && desiredWorldName !== item.originalWorldName
+                  ? 'bind-existing'
+                  : 'keep';
+
+            let embeddedBook = null;
+            if (item.hasCharacterBook && worldPolicy === 'import-new') {
+                if (jsonData) {
+                    const d = jsonData.data && typeof jsonData.data === 'object' ? jsonData.data : jsonData;
+                    embeddedBook = d?.character_book ?? null;
+                } else if (format === 'png') {
+                    const freshMeta = await extractPngCardMetaSlice(item.file);
+                    embeddedBook = freshMeta.characterBook;
+                }
+            }
+            jsonData = null;
+
+            const outcome = await updateExistingCharacter({
+                targetChar,
+                file: uploadFile,
+                fileExt: format,
+                targetName,
+                originalName: item.originalName,
+                backupOld: Boolean(item.backupOld),
+                worldPolicy,
+                desiredWorldName,
+                embeddedBook,
+                skipCharListRefresh: true,
+                skipActiveSessionManage: true,
+                reservedWorlds: batchState.reservedWorlds,
+            });
+            uploadFile = null;
+            embeddedBook = null;
+            batchState.touchedChars = true;
+            if (outcome.worldListTouched) batchState.touchedWorlds = true;
+            if (outcome.worldName && outcome.worldAction === 'created') {
+                existingCache?.worldinfo?.add(outcome.worldName.toLowerCase());
+            }
+            recordImportedCharInCache(outcome.avatar, targetName);
+
+            const notes = [...outcome.notes];
+            const wantedTags = item.selectedTags?.size > 0 ? [...item.selectedTags] : [];
+            if (wantedTags.length > 0) {
+                const addedCount = attachSelectedTagsInBatch(outcome.avatar, wantedTags, batchState.tagCtx);
+                if (addedCount > 0) {
+                    batchState.touchedSettings = true;
+                    notes.push(`附加 ${addedCount} 个标签`);
+                }
+            }
+            return `已更新角色卡「${targetName}」${notes.length ? `（${notes.join(' · ')}）` : ''}`;
+        }
+
+        const headers = ctx.getRequestHeaders({ omitContentType: true });
         const formData = new FormData();
         formData.append('avatar', uploadFile);
         formData.append('file_type', format);
         formData.append('user_name', ctx.name1 ?? 'User');
-
-        if (isOverwrite && item.conflict?.existingChar?.avatar) {
-            formData.append('preserved_name', item.conflict.existingChar.avatar);
-        }
 
         const res = await fetch('/api/characters/import', {
             method: 'POST',
@@ -1504,34 +1815,22 @@ async function importOneItemFast(item, batchState) {
         batchState.touchedChars = true;
 
         if (format !== 'json' && targetName !== item.originalName) {
-            if (!isOverwrite) {
-                try {
-                    const renRes = await fetch('/api/characters/rename', {
-                        method: 'POST',
-                        headers: ctx.getRequestHeaders(),
-                        body: JSON.stringify({
-                            avatar_url: finalAvatar,
-                            new_name: targetName,
-                        }),
-                    });
-                    if (renRes.ok) {
-                        const renData = await renRes.json();
-                        if (renData?.avatar) finalAvatar = renData.avatar;
-                    } else {
-                        throw new Error('rename fallback');
-                    }
-                } catch {
-                    await fetch('/api/characters/merge-attributes', {
-                        method: 'POST',
-                        headers: ctx.getRequestHeaders(),
-                        body: JSON.stringify({
-                            avatar: finalAvatar,
-                            name: targetName,
-                            data: { name: targetName },
-                        }),
-                    });
+            try {
+                const renRes = await fetch('/api/characters/rename', {
+                    method: 'POST',
+                    headers: ctx.getRequestHeaders(),
+                    body: JSON.stringify({
+                        avatar_url: finalAvatar,
+                        new_name: targetName,
+                    }),
+                });
+                if (renRes.ok) {
+                    const renData = await renRes.json();
+                    if (renData?.avatar) finalAvatar = renData.avatar;
+                } else {
+                    throw new Error('rename fallback');
                 }
-            } else {
+            } catch {
                 await fetch('/api/characters/merge-attributes', {
                     method: 'POST',
                     headers: ctx.getRequestHeaders(),
@@ -1544,15 +1843,12 @@ async function importOneItemFast(item, batchState) {
             }
         }
 
-        if (existingCache?.character) {
-            const stub = { avatar: finalAvatar, name: targetName };
-            existingCache.character.set(targetName.toLowerCase(), stub);
-            existingCache.character.set(stripExt(finalAvatar).toLowerCase(), stub);
-        }
+        recordImportedCharInCache(finalAvatar, targetName);
         const notes = [];
+        const ttLorebook = data?.lorebook;
 
         let embeddedBook = null;
-        if (item.hasCharacterBook && item.importWorldBook) {
+        if (item.hasCharacterBook && item.importWorldBook && !(ttLorebook?.status === 'linked' && ttLorebook.world)) {
             if (jsonData) {
                 const d = jsonData.data && typeof jsonData.data === 'object' ? jsonData.data : jsonData;
                 embeddedBook = d?.character_book ?? null;
@@ -1563,27 +1859,38 @@ async function importOneItemFast(item, batchState) {
         }
         jsonData = null;
 
-        const hasBook = getBookEntryCount(embeddedBook) > 0;
-        if (hasBook && item.importWorldBook) {
+        if (item.hasCharacterBook && item.importWorldBook) {
             const wiMod = await import('/scripts/world-info.js');
-            const finalWorldName = desiredWorldName || `${targetName} 的世界书`;
-            const converted =
-                typeof wiMod.convertCharacterBook === 'function'
-                    ? wiMod.convertCharacterBook(embeddedBook)
-                    : { entries: {} };
-            embeddedBook = null;
-            await wiMod.saveWorldInfo(finalWorldName, converted, true);
-            batchState.touchedWorlds = true;
-            existingCache?.worldinfo?.add(finalWorldName.toLowerCase());
+            if (ttLorebook?.status === 'linked' && ttLorebook.world) {
+                batchState.touchedWorlds = true;
+                existingCache?.worldinfo?.add(ttLorebook.world.toLowerCase());
+                batchState.reservedWorlds?.add(ttLorebook.world.toLowerCase());
+                notes.push(`世界书「${ttLorebook.world}」`);
+            } else if (getBookEntryCount(embeddedBook) > 0) {
+                const baseWorldName = desiredWorldName || `${targetName} 的世界书`;
+                const converted =
+                    typeof wiMod.convertCharacterBook === 'function'
+                        ? wiMod.convertCharacterBook(embeddedBook)
+                        : { entries: {} };
+                embeddedBook = null;
+                const finalWorldName = await saveNewWorldInfoSafely(baseWorldName, converted, {
+                    wiMod,
+                    reservedWorlds: batchState.reservedWorlds,
+                    updateList: false,
+                });
+                batchState.touchedWorlds = true;
+                existingCache?.worldinfo?.add(finalWorldName.toLowerCase());
 
-            await fetch('/api/characters/merge-attributes', {
-                method: 'POST',
-                headers: ctx.getRequestHeaders(),
-                body: JSON.stringify({
-                    avatar: finalAvatar,
-                    data: { extensions: { world: finalWorldName } },
-                }),
-            });
+                await fetch('/api/characters/merge-attributes', {
+                    method: 'POST',
+                    headers: ctx.getRequestHeaders(),
+                    body: JSON.stringify({
+                        avatar: finalAvatar,
+                        data: { extensions: { world: finalWorldName } },
+                    }),
+                });
+                notes.push(`世界书「${finalWorldName}」`);
+            }
 
             try {
                 const { accountStorage } = await import('/scripts/util/AccountStorage.js');
@@ -1591,7 +1898,6 @@ async function importOneItemFast(item, batchState) {
             } catch {
                 /* 忽略 */
             }
-            notes.push(`世界书「${finalWorldName}」`);
         } else {
             embeddedBook = null;
             if (!item.hasCharacterBook && desiredWorldName !== item.originalWorldName) {
@@ -1605,6 +1911,17 @@ async function importOneItemFast(item, batchState) {
                 });
                 if (desiredWorldName) notes.push(`绑定「${desiredWorldName}」`);
             } else if (item.hasCharacterBook && !item.importWorldBook) {
+                if (ttLorebook?.status === 'linked' && ttLorebook.world) {
+                    batchState.touchedWorlds = true;
+                    await fetch('/api/characters/merge-attributes', {
+                        method: 'POST',
+                        headers: ctx.getRequestHeaders(),
+                        body: JSON.stringify({
+                            avatar: finalAvatar,
+                            data: { extensions: { world: '' } },
+                        }),
+                    });
+                }
                 try {
                     const { accountStorage } = await import('/scripts/util/AccountStorage.js');
                     accountStorage.setItem(`AlertWI_${finalAvatar}`, 'true');
@@ -1629,17 +1946,15 @@ async function importOneItemFast(item, batchState) {
     }
 
     if (item.type === 'worldinfo') {
-        const wiMod = await import('/scripts/world-info.js');
         const raw = await readJsonFile(item.file);
-        if (raw && raw.entries && !Array.isArray(raw.entries) && typeof raw.entries === 'object') {
-            await wiMod.saveWorldInfo(targetName, raw, true);
-        } else {
-            const renamedFile = new File([JSON.stringify(raw)], `${targetName}.json`, { type: 'application/json' });
-            await wiMod.importWorldInfo(renamedFile);
-        }
+        const finalName = await importStandaloneWorldSafely(raw, targetName, {
+            reservedWorlds: batchState.reservedWorlds,
+            updateList: false,
+        });
         batchState.touchedWorlds = true;
-        existingCache?.worldinfo?.add(targetName.toLowerCase());
-        return `已导入世界书「${targetName}」`;
+        return finalName !== targetName
+            ? `已另存世界书「${finalName}」（未覆盖原书）`
+            : `已导入世界书「${finalName}」`;
     }
 
     if (item.type === 'preset') {
@@ -1665,10 +1980,7 @@ async function importOneItemFast(item, batchState) {
             const name = items.length === 1 ? targetName : String(script.scriptName || `${targetName} #${i + 1}`);
             script.scriptName = name;
             script.id = typeof ctx.uuidv4 === 'function' ? ctx.uuidv4() : `rx-${Date.now()}-${i}`;
-
-            const existingIdx = list.findIndex(r => r?.scriptName?.toLowerCase() === name.toLowerCase());
-            if (existingIdx >= 0 && isOverwrite) list[existingIdx] = script;
-            else list.push(script);
+            list.push(script);
             existingCache?.regex?.add(name.toLowerCase());
         }
         batchState.touchedSettings = true;
@@ -1681,10 +1993,7 @@ async function importOneItemFast(item, batchState) {
         const data = await readJsonFile(item.file);
         data.name = targetName;
         const newSet = QuickReplySet.from(data);
-
-        const existingIdx = QuickReplySet.list.findIndex(s => s?.name?.toLowerCase() === targetName.toLowerCase());
-        if (existingIdx >= 0 && isOverwrite) QuickReplySet.list[existingIdx] = newSet;
-        else QuickReplySet.list.push(newSet);
+        QuickReplySet.list.push(newSet);
         await newSet.save();
         existingCache?.quickreply?.add(targetName.toLowerCase());
         return `已导入快速回复「${targetName}」`;
@@ -1711,35 +2020,156 @@ function syncWorldDatalist() {
     dl.innerHTML = list.map(w => `<option value="${esc(w)}"></option>`).join('');
 }
 
+function formatOldCharOptionLabel(ch, { isLatest = false } = {}) {
+    const name = String(ch?.name || stripExt(ch?.avatar || '') || '未命名').trim();
+    const stem = stripExt(ch?.avatar || '');
+    const verInfo = getCharVersionInfo(ch);
+    const last = ch?.date_last_chat ? relTime(ch.date_last_chat) : '';
+    const parts = [name];
+    if (verInfo.displayVersion && !name.toLowerCase().includes(verInfo.displayVersion.slice(1).toLowerCase())) {
+        parts.push(verInfo.displayVersion);
+    }
+    if (isLatest) parts.push('· 最新');
+    if (stem && stem !== name) parts.push(`(${stem})`);
+    if (last) parts.push(`· ${last}聊过`);
+    return parts.join(' ');
+}
+
 function renderCharacterExtraHtml(item, existingTagSet) {
     if (item.type !== 'character' || item.status === 'ok') return '';
     const isSkipped = item.action === 'skip';
+    const isUpdate = item.action === 'update';
     const disabled = importing || isSkipped;
 
     const wName = String(item.targetWorldName ?? '');
     const worldExists = Boolean(wName.trim() && existingCache?.worldinfo?.has(wName.trim().toLowerCase()));
-    let worldRowHtml = '';
+    const matches = Array.isArray(item.matchedChars) ? item.matchedChars : [];
+    const targetChar = resolveUpdateTargetChar(item);
+    const hasMatch = matches.length > 0 || Boolean(isUpdate && targetChar);
 
-    if (item.hasCharacterBook) {
-        worldRowHtml = `
+    let modeSwitchHtml = '';
+    if (hasMatch && !isSkipped) {
+        const hitName = String(targetChar?.name || item.targetName || '').trim();
+        const verCmp = targetChar ? compareIncomingCardVersion(item.targetName, item.characterVersion, targetChar) : null;
+        const isOlder = verCmp?.relation === 'older';
+        const isNewer = verCmp?.relation === 'newer';
+        const multiHint = matches.length > 1 ? ` · ${matches.length}版` : '';
+
+        let verBadgeHtml = '';
+        if (isNewer && verCmp.incomingLabel && verCmp.existingLabel) {
+            verBadgeHtml = `<span class="st-imp-ver-badge is-newer">${esc(verCmp.existingLabel)} → ${esc(verCmp.incomingLabel)}</span>`;
+        } else if (isNewer && verCmp.incomingLabel) {
+            verBadgeHtml = `<span class="st-imp-ver-badge is-newer">新版 ${esc(verCmp.incomingLabel)}</span>`;
+        } else if (isOlder) {
+            const label = verCmp.existingLabel ? `低于 ${verCmp.existingLabel}` : '版本较旧';
+            verBadgeHtml = `<span class="st-imp-ver-badge is-older">${esc(label)}</span>`;
+        }
+
+        modeSwitchHtml = `
+            <div class="st-imp-mode-wrap">
+                <div class="st-imp-mode-head">
+                    <span class="st-imp-mode-match">
+                        <i class="fa-solid fa-arrows-rotate"></i>
+                        <span>已有「<strong>${esc(hitName)}</strong>」${multiHint}</span>
+                    </span>
+                    ${verBadgeHtml}
+                </div>
+                <div class="st-imp-mode-cards">
+                    <button type="button" class="st-imp-mode-card${isUpdate ? ' is-active' : ''}" data-act="enter-update" data-id="${item.id}"${disabled ? ' disabled' : ''}>
+                        <div class="st-imp-mode-t">
+                            <span class="st-imp-mode-radio" aria-hidden="true"></span>
+                            <strong>更新旧卡</strong>
+                            ${isOlder ? '' : '<em class="st-imp-mode-tag">推荐</em>'}
+                        </div>
+                        <div class="st-imp-mode-s">保留聊天与收藏</div>
+                    </button>
+                    <button type="button" class="st-imp-mode-card${!isUpdate ? ' is-active' : ''}" data-act="exit-update" data-id="${item.id}"${disabled ? ' disabled' : ''}>
+                        <div class="st-imp-mode-t">
+                            <span class="st-imp-mode-radio" aria-hidden="true"></span>
+                            <strong>另存新卡</strong>
+                            ${isOlder ? '<em class="st-imp-mode-tag">推荐</em>' : ''}
+                        </div>
+                        <div class="st-imp-mode-s">不动旧卡，新建</div>
+                    </button>
+                </div>
+            </div>`;
+    }
+
+    let bodyHtml = '';
+
+    if (isUpdate) {
+        const targetList = matches.length > 0 ? matches : targetChar ? [targetChar] : [];
+        const oldWorld = String(targetChar?.data?.extensions?.world ?? '').trim();
+        const targetSelectorHtml =
+            targetList.length > 1
+                ? `<div class="st-imp-update-head">
+                       <div class="st-imp-update-target">
+                           <span>替换目标：</span>
+                           <select class="st-imp-target-sel" data-field="update-target" data-id="${item.id}"${disabled ? ' disabled' : ''}>
+                               ${targetList
+                                   .map(
+                                       (c, idx) =>
+                                           `<option value="${esc(c.avatar)}"${c.avatar === item.updateTargetAvatar ? ' selected' : ''}>${esc(formatOldCharOptionLabel(c, { isLatest: idx === 0 && targetList.length > 1 }))}</option>`,
+                                   )
+                                   .join('')}
+                           </select>
+                       </div>
+                   </div>`
+                : '';
+
+        const updateWorldHtml = item.hasCharacterBook
+            ? `<div class="st-imp-update-world-box">
+                   <div class="st-imp-update-world">
+                       <span class="st-imp-rename-lab">世界书（${item.bookEntryCount} 条）</span>
+                       <div class="st-seg st-imp-uw-seg">
+                           <button type="button" data-act="set-update-world" data-mode="import-new" data-id="${item.id}" class="${item.updateWorldMode === 'import-new' ? 'is-active' : ''}"${disabled ? ' disabled' : ''}>用新版</button>
+                           <button type="button" data-act="set-update-world" data-mode="keep" data-id="${item.id}" class="${item.updateWorldMode !== 'import-new' ? 'is-active' : ''}"${disabled ? ' disabled' : ''}>留旧书</button>
+                       </div>
+                   </div>
+               </div>`
+            : `<div class="st-imp-rename-row">
+                   <label class="st-imp-rename-lab">世界书</label>
+                   <input type="text" class="st-imp-world-input" list="${WORLD_DATALIST_ID}" data-id="${item.id}" value="${esc(wName)}" placeholder="${
+                       oldWorld ? `保持「${esc(oldWorld)}」` : '留空保持原绑定…'
+                   }"${disabled ? ' disabled' : ''}>
+               </div>`;
+
+        bodyHtml = `
+            <div class="st-imp-update-box${item.backupOld ? '' : ' is-direct'}">
+                ${targetSelectorHtml}
+                <div class="st-imp-update-opt">
+                    <div class="st-imp-update-opt-main">
+                        <label class="st-imp-chk">
+                            <input type="checkbox" data-field="update-backup" data-id="${item.id}"${item.backupOld ? ' checked' : ''}${disabled ? ' disabled' : ''}>
+                            <span>备份旧版</span>
+                        </label>
+                        <button type="button" class="st-imp-link-btn" data-act="export-old-char" data-id="${item.id}"${disabled ? ' disabled' : ''} title="将旧版角色卡 PNG 导出到本地">
+                            <i class="fa-solid fa-download"></i> 导出旧卡
+                        </button>
+                    </div>
+                    ${item.backupOld ? '' : '<span class="st-imp-update-hint is-direct">不备份，确认后直接替换原卡</span>'}
+                </div>
+                ${updateWorldHtml}
+            </div>`;
+    } else if (item.hasCharacterBook) {
+        bodyHtml = `
             <div class="st-imp-subrow">
                 <label class="st-imp-chk">
                     <input type="checkbox" data-field="import-world" data-id="${item.id}"${item.importWorldBook ? ' checked' : ''}${disabled ? ' disabled' : ''}>
-                    <span>导入内嵌世界书（${item.bookEntryCount} 条）并绑定</span>
+                    <span>导入世界书（${item.bookEntryCount} 条）</span>
                 </label>
                 <div class="st-imp-world-edit">
                     <label class="st-imp-rename-lab">世界书名</label>
                     <input type="text" class="st-imp-world-input" data-id="${item.id}" value="${esc(wName)}" placeholder="输入世界书名称…"${disabled || !item.importWorldBook ? ' disabled' : ''}>
                     ${
                         worldExists && item.importWorldBook && !disabled
-                            ? `<span class="st-imp-world-note" title="书库中已有同名世界书，直接导入将覆盖">同名将覆盖</span>
-                               <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename-world" data-id="${item.id}">自动改名</button>`
+                            ? `<span class="st-imp-world-note is-safe">同名将自动另存新名，不覆盖旧书</span>`
                             : ''
                     }
                 </div>
             </div>`;
     } else {
-        worldRowHtml = `
+        bodyHtml = `
             <div class="st-imp-rename-row">
                 <label class="st-imp-rename-lab">绑定世界书</label>
                 <input type="text" class="st-imp-world-input" list="${WORLD_DATALIST_ID}" data-id="${item.id}" value="${esc(wName)}" placeholder="留空不修改，或选择已有世界书…"${disabled ? ' disabled' : ''}>
@@ -1770,7 +2200,7 @@ function renderCharacterExtraHtml(item, existingTagSet) {
                 <div class="st-imp-tags-head">
                     <label class="st-imp-chk">
                         <input type="checkbox" data-field="toggle-all-tags" data-id="${item.id}"${allChecked ? ' checked' : ''}${disabled ? ' disabled' : ''}>
-                        <span>导入作者自带标签（已选 ${checkedCount} / ${tags.length}）</span>
+                        <span>作者标签（${checkedCount}/${tags.length}）</span>
                     </label>
                     ${
                         checkedCount > 0
@@ -1782,15 +2212,16 @@ function renderCharacterExtraHtml(item, existingTagSet) {
             </div>`;
     }
 
-    return worldRowHtml + tagsRowHtml;
+    return modeSwitchHtml + bodyHtml + tagsRowHtml;
 }
 
-function buildStateHtml(item, { willOverwrite, hasConflict }) {
+function buildStateHtml(item, { hasConflict }) {
     if (item.status === 'ok') {
-        return `<span class="st-imp-state is-ok"><i class="fa-solid fa-circle-check"></i> ${esc(item.message || '已导入')}</span>`;
+        return `<span class="st-imp-state is-ok"><i class="fa-solid fa-circle-check"></i> ${esc(item.message || '已完成')}</span>`;
     }
     if (item.status === 'running') {
-        return `<span class="st-imp-state is-run"><i class="fa-solid fa-spinner fa-spin"></i> 导入中</span>`;
+        const runText = item.action === 'update' ? '更新中' : '导入中';
+        return `<span class="st-imp-state is-run"><i class="fa-solid fa-spinner fa-spin"></i> ${runText}</span>`;
     }
     if (item.status === 'error') {
         return `<span class="st-imp-state is-err" title="${esc(item.message || '失败')}"><i class="fa-solid fa-triangle-exclamation"></i> ${esc(item.message || '失败')}</span>`;
@@ -1799,16 +2230,56 @@ function buildStateHtml(item, { willOverwrite, hasConflict }) {
         return `<span class="st-imp-state is-skip">已跳过</span>`;
     }
     if (item.conflict?.blocking) {
-        const blockText = item.conflict.kind === 'empty' ? '名称为空' : '同名冲突';
+        const blockText =
+            item.conflict.kind === 'empty'
+                ? '名称为空'
+                : item.conflict.kind === 'update-dup'
+                  ? '更新目标重复'
+                  : '同名冲突';
         return `<span class="st-imp-state is-err"><i class="fa-solid fa-circle-exclamation"></i> ${blockText}</span>`;
     }
-    if (willOverwrite) {
-        return `<span class="st-imp-state is-warn">将覆盖原项</span>`;
+    if (item.type === 'character' && item.action === 'update') {
+        return item.backupOld
+            ? `<span class="st-imp-state is-update"><i class="fa-solid fa-arrows-rotate"></i> 将备份更新</span>`
+            : `<span class="st-imp-state is-warn"><i class="fa-solid fa-triangle-exclamation"></i> 将直接替换</span>`;
     }
     if (hasConflict) {
+        if (item.type === 'character' && item.matchedChars?.length > 0) {
+            return `<span class="st-imp-state is-notice"><i class="fa-solid fa-arrows-rotate"></i> 可更新旧卡</span>`;
+        }
         return `<span class="st-imp-state is-notice"><i class="fa-solid fa-circle-info"></i> 同名提示</span>`;
     }
     return `<span class="st-imp-state is-ready"><i class="fa-solid fa-circle-check"></i> 可导入</span>`;
+}
+
+function buildConflictBarHtml(item) {
+    const isDone = item.status === 'ok';
+    const isSkipped = item.action === 'skip';
+    const hasConflict = !!item.conflict && !isSkipped && !isDone;
+    if (!hasConflict || item.status === 'running') return '';
+
+    // 匹配到同名旧卡的角色卡已在卡片顶部展示清晰的「更新已有旧卡 / 作为新卡另存」模式选择卡，
+    // 仅在阻塞错误（名称为空、多个项指向同一旧卡、UI 主题冲突）或非角色卡冲突时展示提示条，消除重复与干扰。
+    const hasCharModeCards =
+        item.type === 'character' && ((item.matchedChars?.length ?? 0) > 0 || item.action === 'update');
+    if (hasCharModeCards && !item.conflict.blocking) return '';
+
+    return `<div class="st-imp-warnbar${item.conflict.blocking ? ' is-blocking' : ''}">
+        <span class="st-imp-warntxt">
+            <i class="fa-solid ${item.conflict.blocking ? 'fa-circle-exclamation' : 'fa-circle-info'}"></i>
+            ${esc(item.conflict.reason)}
+        </span>
+        <div class="st-imp-warnacts">
+            ${
+                item.conflict.kind === 'update-dup'
+                    ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="exit-update" data-id="${item.id}">改为新卡</button>`
+                    : item.conflict.kind !== 'empty'
+                      ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${item.id}">自动改名</button>`
+                      : ''
+            }
+            <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-skip" data-id="${item.id}">跳过</button>
+        </div>
+    </div>`;
 }
 
 function buildFullItemRowHtml(item, existingTagSet, { allowCollapseBtn = false } = {}) {
@@ -1816,8 +2287,14 @@ function buildFullItemRowHtml(item, existingTagSet, { allowCollapseBtn = false }
     const isDone = item.status === 'ok';
     const isError = item.status === 'error';
     const isSkipped = item.action === 'skip';
+    const isUpdate = item.type === 'character' && item.action === 'update' && !isDone;
     const hasConflict = !!item.conflict && !isSkipped && !isDone;
-    const willOverwrite = hasConflict && item.conflict.kind === 'existing' && item.action === 'overwrite';
+    const showInlineAutoRename =
+        !isUpdate &&
+        !isSkipped &&
+        item.type === 'character' &&
+        hasConflict &&
+        item.conflict.kind !== 'empty';
 
     if (isDone) {
         return `
@@ -1825,7 +2302,7 @@ function buildFullItemRowHtml(item, existingTagSet, { allowCollapseBtn = false }
                 <div class="st-imp-row-top">
                     <span class="st-imp-badge is-${meta.tone}"><i class="${meta.icon}"></i> ${meta.label}</span>
                     <span class="st-imp-file" title="${esc(item.file.name)}">${esc(item.targetName)}</span>
-                    <span class="st-imp-state is-ok"><i class="fa-solid fa-circle-check"></i> ${esc(item.message || '已导入')}</span>
+                    <span class="st-imp-state is-ok"><i class="fa-solid fa-circle-check"></i> ${esc(item.message || '已完成')}</span>
                     <button type="button" class="st-icon-btn st-imp-rm" data-act="remove" data-id="${item.id}" title="移出队列"${importing ? ' disabled' : ''}>
                         <i class="fa-solid fa-xmark"></i>
                     </button>
@@ -1833,7 +2310,7 @@ function buildFullItemRowHtml(item, existingTagSet, { allowCollapseBtn = false }
             </div>`;
     }
 
-    const statusHtml = buildStateHtml(item, { willOverwrite, hasConflict });
+    const statusHtml = buildStateHtml(item, { hasConflict });
 
     const typeOptions =
         item.ext === 'json'
@@ -1848,58 +2325,47 @@ function buildFullItemRowHtml(item, existingTagSet, { allowCollapseBtn = false }
                </select>`
             : `<span class="st-imp-badge is-${meta.tone}"><i class="${meta.icon}"></i> ${meta.label}</span>`;
 
-    const conflictBar =
-        hasConflict && item.status !== 'running'
-            ? `<div class="st-imp-warnbar${item.conflict.blocking ? ' is-blocking' : ''}">
-                   <span class="st-imp-warntxt">
-                       <i class="fa-solid ${item.conflict.blocking ? 'fa-circle-exclamation' : 'fa-circle-info'}"></i>
-                       ${esc(item.conflict.reason)}
-                   </span>
-                   <div class="st-imp-warnacts">
-                       ${
-                           item.conflict.kind !== 'empty'
-                               ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${item.id}">自动改名</button>`
-                               : ''
-                       }
-                       ${
-                           item.conflict.kind === 'existing' && item.type === 'character'
-                               ? `<button type="button" class="st-btn ${willOverwrite ? 'st-btn-danger' : 'st-btn-ghost'} st-btn-xs" data-act="toggle-overwrite" data-id="${item.id}">
-                                      ${willOverwrite ? '取消覆盖' : '覆盖原卡'}
-                                  </button>`
-                               : ''
-                       }
-                       <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-skip" data-id="${item.id}">跳过</button>
-                   </div>
-               </div>`
-            : '';
-
-    const nameLab = item.type === 'character' ? '角色卡名' : item.type === 'theme' ? '主题名称' : '导入名称';
+    const conflictBar = buildConflictBarHtml(item);
+    const displayTitle = String(item.targetName || item.originalName || item.file?.name || '未命名').trim();
+    const nameLab = item.type === 'theme' ? '主题名' : '名称';
+    const metaSub = item.detail || '';
 
     return `
-        <div class="st-imp-row${hasConflict && item.conflict.blocking ? ' is-conflict' : ''}${isError ? ' is-error' : ''}${isSkipped ? ' is-skipped' : ''}" data-row-id="${item.id}">
+        <div class="st-imp-row${isUpdate ? ' is-updating' : ''}${hasConflict && item.conflict.blocking ? ' is-conflict' : ''}${isError ? ' is-error' : ''}${isSkipped ? ' is-skipped' : ''}" data-row-id="${item.id}">
             <div class="st-imp-row-main">
-                <div class="st-imp-row-top">
-                    ${typeOptions}
-                    <span class="st-imp-file" title="${esc(item.file.name)}">${esc(item.file.name)}</span>
-                    <span class="st-imp-detail">${esc(item.detail)}</span>
-                    ${statusHtml}
-                    ${
-                        allowCollapseBtn && !isError && !item.conflict?.blocking
-                            ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-expand" data-id="${item.id}">收起</button>`
-                            : ''
-                    }
-                    <button type="button" class="st-icon-btn st-imp-rm" data-act="remove" data-id="${item.id}" title="移出队列"${importing ? ' disabled' : ''}>
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
+                <div class="st-imp-row-head">
+                    <div class="st-imp-row-top">
+                        ${typeOptions}
+                        <span class="st-imp-file" title="${esc(item.file.name)}">${esc(displayTitle)}</span>
+                        ${statusHtml}
+                        ${
+                            allowCollapseBtn && !isError && !item.conflict?.blocking
+                                ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-expand" data-id="${item.id}">收起</button>`
+                                : ''
+                        }
+                        <button type="button" class="st-icon-btn st-imp-rm" data-act="remove" data-id="${item.id}" title="移出队列"${importing ? ' disabled' : ''}>
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                    ${metaSub ? `<div class="st-imp-row-sub" title="${esc(item.file.name)}">${esc(metaSub)}</div>` : ''}
                 </div>
+                ${item.type === 'character' ? renderCharacterExtraHtml(item, existingTagSet) : ''}
                 <div class="st-imp-rename-row">
                     <label class="st-imp-rename-lab">${nameLab}</label>
                     <input type="text" class="st-imp-name-input" data-id="${item.id}" value="${esc(item.targetName)}" placeholder="输入名称…"${importing || isSkipped ? ' disabled' : ''}>
-                    <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-skip" data-id="${item.id}"${importing ? ' disabled' : ''}>
-                        ${isSkipped ? '恢复导入' : '跳过'}
-                    </button>
+                    ${
+                        showInlineAutoRename
+                            ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${item.id}"${importing ? ' disabled' : ''} title="为新卡追加编号避免同名">自动命名</button>`
+                            : ''
+                    }
+                    ${
+                        queue.length > 1 || isSkipped
+                            ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-skip" data-id="${item.id}"${importing ? ' disabled' : ''}>
+                                   ${isSkipped ? '恢复' : '跳过'}
+                               </button>`
+                            : ''
+                    }
                 </div>
-                ${renderCharacterExtraHtml(item, existingTagSet)}
                 ${conflictBar}
             </div>
         </div>`;
@@ -1910,35 +2376,37 @@ function buildCompactRowHtml(item) {
     const isDone = item.status === 'ok';
     const isError = item.status === 'error';
     const isSkipped = item.action === 'skip';
+    const isUpdate = item.type === 'character' && item.action === 'update' && !isDone;
     const hasConflict = !!item.conflict && !isSkipped && !isDone;
-    const willOverwrite = hasConflict && item.conflict.kind === 'existing' && item.action === 'overwrite';
-    const stateHtml = buildStateHtml(item, { willOverwrite, hasConflict });
+    const stateHtml = buildStateHtml(item, { hasConflict });
 
     if (isDone) return buildFullItemRowHtml(item, new Set(), { allowCollapseBtn: false });
 
-    const wiBtn = item.hasCharacterBook
-        ? `<button type="button" class="st-imp-wi-pill${item.importWorldBook ? ' is-on' : ''}" data-act="toggle-world-inline" data-id="${item.id}"${importing || isSkipped ? ' disabled' : ''} title="点击切换是否导入内嵌世界书">
-               <i class="fa-solid fa-book-atlas"></i> ${item.bookEntryCount} 条
-           </button>`
-        : '';
+    const wiBtn =
+        item.hasCharacterBook && !isUpdate
+            ? `<button type="button" class="st-imp-wi-pill${item.importWorldBook ? ' is-on' : ''}" data-act="toggle-world-inline" data-id="${item.id}"${importing || isSkipped ? ' disabled' : ''} title="点击切换是否导入内嵌世界书">
+                   <i class="fa-solid fa-book-atlas"></i> ${item.bookEntryCount} 条
+               </button>`
+            : '';
 
+    const canOfferUpdate = item.type === 'character' && ((item.matchedChars?.length ?? 0) > 0 || isUpdate);
     const quickConflict =
-        hasConflict && item.status !== 'running'
+        (hasConflict || isUpdate) && item.status !== 'running'
             ? `${
-                  item.conflict.kind !== 'empty'
-                      ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${item.id}" title="自动改名">改名</button>`
+                  canOfferUpdate
+                      ? `<button type="button" class="st-btn ${isUpdate ? 'st-btn-primary' : 'st-btn-ghost'} st-btn-xs" data-act="toggle-update" data-id="${item.id}">${
+                            isUpdate ? '改为新卡' : '更新旧卡'
+                        }</button>`
                       : ''
               }${
-                  item.conflict.kind === 'existing' && item.type === 'character'
-                      ? `<button type="button" class="st-btn ${willOverwrite ? 'st-btn-danger' : 'st-btn-ghost'} st-btn-xs" data-act="toggle-overwrite" data-id="${item.id}">${
-                            willOverwrite ? '不覆盖' : '覆盖'
-                        }</button>`
+                  !isUpdate && item.conflict && item.conflict.kind !== 'empty'
+                      ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${item.id}" title="自动改名">改名</button>`
                       : ''
               }`
             : '';
 
     return `
-        <div class="st-imp-row is-compact${hasConflict && item.conflict.blocking ? ' is-conflict' : ''}${isError ? ' is-error' : ''}${isSkipped ? ' is-skipped' : ''}" data-row-id="${item.id}">
+        <div class="st-imp-row is-compact${isUpdate ? ' is-updating' : ''}${hasConflict && item.conflict.blocking ? ' is-conflict' : ''}${isError ? ' is-error' : ''}${isSkipped ? ' is-skipped' : ''}" data-row-id="${item.id}">
             <div class="st-imp-row-top">
                 <span class="st-imp-badge is-${meta.tone}"><i class="${meta.icon}"></i> ${meta.label}</span>
                 <span class="st-imp-file" title="${esc(item.file.name)} → ${esc(item.targetName)}">${esc(item.targetName)}</span>
@@ -1952,6 +2420,221 @@ function buildCompactRowHtml(item) {
                 </button>
             </div>
         </div>`;
+}
+
+function buildBatchControlsHtml(stats, { busy = false, showCompactToggle = false, isCompactNow = false } = {}) {
+    if (queue.length <= 1) return '';
+
+    const pendingItems = queue.filter(i => i.status !== 'ok' && i.action !== 'skip' && i.type !== 'unknown');
+    let matchedCount = 0;
+    let updatingCount = 0;
+    let backupOnCount = 0;
+    let pendingTaggedCount = 0;
+    let nonUpdateConflictCount = 0;
+
+    for (let i = 0; i < pendingItems.length; i++) {
+        const it = pendingItems[i];
+        const isChar = it.type === 'character';
+        const isUpdate = isChar && it.action === 'update';
+        const hasMatch = isChar && ((it.matchedChars?.length ?? 0) > 0 || Boolean(it.updateTargetAvatar));
+        if (hasMatch) {
+            matchedCount += 1;
+            if (isUpdate) {
+                updatingCount += 1;
+                if (it.backupOld) backupOnCount += 1;
+            }
+        }
+        if (isChar && (it.embeddedTags?.length ?? 0) > 0) {
+            pendingTaggedCount += 1;
+        }
+        if (it.conflict && !isUpdate) {
+            nonUpdateConflictCount += 1;
+        }
+    }
+
+    const savingNewCount = Math.max(0, matchedCount - updatingCount);
+    const directReplaceCount = Math.max(0, updatingCount - backupOnCount);
+    const backupChecked = updatingCount > 0 ? backupOnCount === updatingCount : batchBackupOld;
+
+    const hasWorldSetting = stats.pendingWorldBooks >= 2;
+    const hasTagSetting = pendingTaggedCount >= 2;
+    const hasRenameSetting = nonUpdateConflictCount > 0 || autoRenameConflicts || matchedCount > 0;
+    const hasListSetting = stats.ok > 0 || showCompactToggle || queue.length >= 4;
+    const hasAnyBatchSetting =
+        matchedCount > 0 || hasRenameSetting || hasWorldSetting || hasTagSetting || hasListSetting;
+
+    // 折叠态微缩状态摘要（不展开也能一眼看到当前生效策略）
+    const briefParts = [];
+    if (matchedCount > 0) briefParts.push(backupChecked ? '备份' : '不备份');
+    if (hasWorldSetting) briefParts.push(stats.pendingWorldBooksOn > 0 ? '含世界书' : '不含世界书');
+    if (hasTagSetting) {
+        briefParts.push(globalTagMode === 'all' ? '全部标签' : globalTagMode === 'existing' ? '已有标签' : '不导标签');
+    }
+    const briefHtml =
+        briefParts.length > 0 ? `<span class="st-imp-bset-brief">${esc(briefParts.join('·'))}</span>` : '';
+
+    // 1. 顶部筛选 + 批量设置折叠入口（单行）
+    const showFilterPills = queue.length >= 3 || stats.ok > 0 || stats.error > 0 || stats.conflict > 0;
+    const conflictPillLabel = matchedCount > 0 && matchedCount === stats.conflict ? '可更新' : '可更新/同名';
+    const topBarHtml =
+        showFilterPills || hasAnyBatchSetting
+            ? `<div class="st-imp-qfilters">
+                   <div class="st-imp-qfilter-pills">
+                       ${
+                           showFilterPills
+                               ? `<button type="button" class="st-imp-qf-btn${queueFilter === 'all' ? ' is-active' : ''}" data-qfilter="all">全部 (${stats.total})</button>
+                                  <button type="button" class="st-imp-qf-btn${queueFilter === 'pending' ? ' is-active' : ''}" data-qfilter="pending">待处理 (${stats.pending})</button>
+                                  ${
+                                      stats.conflict > 0 || queueFilter === 'conflict'
+                                          ? `<button type="button" class="st-imp-qf-btn${queueFilter === 'conflict' ? ' is-active' : ''}" data-qfilter="conflict">${conflictPillLabel} (${stats.conflict})</button>`
+                                          : ''
+                                  }
+                                  ${
+                                      stats.error > 0 || queueFilter === 'error'
+                                          ? `<button type="button" class="st-imp-qf-btn${queueFilter === 'error' ? ' is-active' : ''}${stats.error > 0 ? ' has-err' : ''}" data-qfilter="error">失败 (${stats.error})</button>`
+                                          : ''
+                                  }`
+                               : ''
+                       }
+                   </div>
+                   ${
+                       hasAnyBatchSetting
+                           ? `<button type="button" class="st-imp-bset-toggle${batchSettingsOpen ? ' is-open' : ''}${!backupChecked && updatingCount > 0 ? ' is-warn' : ''}" data-act="toggle-batch-settings" aria-expanded="${batchSettingsOpen ? 'true' : 'false'}">
+                                  <i class="fa-solid fa-sliders"></i>
+                                  <span>批量设置</span>
+                                  ${briefHtml}
+                                  <i class="fa-solid fa-chevron-${batchSettingsOpen ? 'up' : 'down'} st-imp-bset-caret"></i>
+                              </button>`
+                           : ''
+                   }
+               </div>`
+            : '';
+
+    // 2. 命中可更新旧卡时的超紧凑单行预设条（使用次级分段控件，绝不用主色实心大按钮防误触）
+    let quickMatchHtml = '';
+    if (matchedCount > 0) {
+        let statusText = '';
+        if (updatingCount === matchedCount) {
+            statusText =
+                directReplaceCount > 0
+                    ? `${matchedCount} 张旧卡 · 将不备份替换`
+                    : `${matchedCount} 张旧卡 · 将全部备份更新`;
+        } else if (updatingCount === 0) {
+            statusText = `${matchedCount} 张旧卡 · 当前全部另存`;
+        } else {
+            statusText = `${matchedCount} 张旧卡（${updatingCount} 更新 / ${savingNewCount} 另存）`;
+        }
+
+        quickMatchHtml = `
+            <div class="st-imp-qmatch-bar${directReplaceCount > 0 ? ' is-warn' : ''}">
+                <span class="st-imp-qmatch-txt">
+                    <i class="fa-solid ${directReplaceCount > 0 ? 'fa-triangle-exclamation' : 'fa-arrows-rotate'}"></i>
+                    <span>${esc(statusText)}</span>
+                </span>
+                <div class="st-seg st-imp-qmatch-seg" role="group" aria-label="批量预设旧卡处理方式">
+                    <button type="button" data-act="batch-update-all" class="${updatingCount === matchedCount ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部更新</button>
+                    <button type="button" data-act="batch-update-cancel" class="${updatingCount === 0 ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部另存</button>
+                </div>
+            </div>`;
+    }
+
+    // 3. 可折叠「批量设置」面板（每项附 1 行直白说明）
+    let panelHtml = '';
+    if (batchSettingsOpen && hasAnyBatchSetting) {
+        const rows = [];
+
+        if (matchedCount > 0) {
+            rows.push(`
+                <div class="st-imp-bset-row">
+                    <div class="st-imp-bset-info">
+                        <strong>更新前备份旧版</strong>
+                        <span>自动将旧卡和旧世界书备份至「备份」分类</span>
+                    </div>
+                    <label class="st-imp-chk st-imp-bset-chk">
+                        <input type="checkbox" data-field="batch-update-backup"${backupChecked ? ' checked' : ''}${busy ? ' disabled' : ''}>
+                        <span>${backupChecked ? '已开启' : '不备份'}</span>
+                    </label>
+                </div>`);
+        }
+
+        if (hasRenameSetting) {
+            rows.push(`
+                <div class="st-imp-bset-row">
+                    <div class="st-imp-bset-info">
+                        <strong>新卡重名自动编号</strong>
+                        <span>新卡重名时自动追加编号，不影响旧卡更新</span>
+                    </div>
+                    <label class="st-imp-chk st-imp-bset-chk">
+                        <input type="checkbox" data-field="auto-rename-mode"${autoRenameConflicts ? ' checked' : ''}${busy ? ' disabled' : ''}>
+                        <span>${autoRenameConflicts ? '已开启' : '关闭'}</span>
+                    </label>
+                </div>`);
+        }
+
+        if (hasWorldSetting) {
+            rows.push(`
+                <div class="st-imp-bset-row">
+                    <div class="st-imp-bset-info">
+                        <strong>内嵌世界书（已选 ${stats.pendingWorldBooksOn}/${stats.pendingWorldBooks}）</strong>
+                        <span>新导入角色卡时一并导入内置世界书，重名自动另存</span>
+                    </div>
+                    <div class="st-seg st-imp-bset-seg">
+                        <button type="button" data-act="batch-world-on" class="${stats.pendingWorldBooksOn === stats.pendingWorldBooks ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部导入</button>
+                        <button type="button" data-act="batch-world-off" class="${stats.pendingWorldBooksOn === 0 ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部不导入</button>
+                    </div>
+                </div>`);
+        }
+
+        if (hasTagSetting) {
+            rows.push(`
+                <div class="st-imp-bset-row">
+                    <div class="st-imp-bset-info">
+                        <strong>作者自带标签</strong>
+                        <span>选择是否导入角色卡自带的标签</span>
+                    </div>
+                    <div class="st-seg st-imp-bset-seg">
+                        <button type="button" data-gtag-mode="none" class="${globalTagMode === 'none' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>不导入</button>
+                        <button type="button" data-gtag-mode="existing" class="${globalTagMode === 'existing' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>仅已有</button>
+                        <button type="button" data-gtag-mode="all" class="${globalTagMode === 'all' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部</button>
+                    </div>
+                </div>`);
+        }
+
+        if (hasListSetting) {
+            rows.push(`
+                <div class="st-imp-bset-row">
+                    <div class="st-imp-bset-info">
+                        <strong>列表显示</strong>
+                        <span>隐藏已完成项或切换列表样式</span>
+                    </div>
+                    <div class="st-imp-bset-listops">
+                        <label class="st-imp-chk">
+                            <input type="checkbox" data-field="hide-done"${hideDoneInQueue ? ' checked' : ''}>
+                            <span>隐藏已完成</span>
+                        </label>
+                        ${
+                            showCompactToggle
+                                ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-full-view">
+                                       <i class="fa-solid ${isCompactNow ? 'fa-expand' : 'fa-compress'}"></i>
+                                       <span>${isCompactNow ? '完整卡片' : '紧凑列表'}</span>
+                                   </button>`
+                                : ''
+                        }
+                    </div>
+                </div>`);
+        }
+
+        panelHtml = `
+            <div class="st-imp-bset-panel">
+                ${rows.join('')}
+                <div class="st-imp-bset-note">
+                    <i class="fa-solid fa-circle-info"></i>
+                    <span>修改后需点击底部确认按钮才会开始导入</span>
+                </div>
+            </div>`;
+    }
+
+    return topBarHtml + quickMatchHtml + panelHtml;
 }
 
 function renderClassicHeroHtml() {
@@ -1992,7 +2675,10 @@ function updateFooterClassic() {
     const blockingItems = pendingItems.filter(i => i.conflict?.blocking);
     const blockingEmpty = blockingItems.filter(i => i.conflict?.kind === 'empty');
     const blockingConflict = blockingItems.filter(i => i.conflict?.kind !== 'empty');
-    const noticeCount = pendingItems.filter(i => i.conflict && !i.conflict.blocking && i.action !== 'overwrite').length;
+    const updateItems = pendingItems.filter(i => i.type === 'character' && i.action === 'update');
+    const updateDirectCount = updateItems.filter(i => !i.backupOld).length;
+    const newImportCount = pendingItems.length - updateItems.length;
+    const noticeCount = pendingItems.filter(i => i.conflict && !i.conflict.blocking && i.action !== 'update').length;
 
     if (queue.length === 0) {
         summaryEl.textContent = '支持拖入或选择单个 / 多个文件';
@@ -2003,7 +2689,7 @@ function updateFooterClassic() {
     }
 
     if (!importing && pendingItems.length === 0 && doneItems.length > 0) {
-        summaryEl.textContent = `导入完成：成功 ${doneItems.length} 项${skippedItems.length ? `，已跳过 ${skippedItems.length} 项` : ''}`;
+        summaryEl.textContent = `处理完成：成功 ${doneItems.length} 项${skippedItems.length ? `，已跳过 ${skippedItems.length} 项` : ''}`;
         footBtns.innerHTML = `
             <button type="button" class="st-btn st-btn-ghost" data-act="clear-queue">清空并继续添加</button>
             <button type="button" class="st-btn st-btn-primary" data-act="close">完成并关闭</button>`;
@@ -2011,14 +2697,23 @@ function updateFooterClassic() {
     }
 
     if (importing) {
-        summaryEl.textContent = `正在导入（已完成 ${doneItems.length} / ${doneItems.length + pendingItems.length}）…`;
+        summaryEl.textContent = `正在处理（已完成 ${doneItems.length} / ${doneItems.length + pendingItems.length}）…`;
     } else if (blockingItems.length > 0) {
         const reasons = [];
-        if (blockingConflict.length > 0) reasons.push(`${blockingConflict.length} 项同名冲突`);
+        if (blockingConflict.length > 0) reasons.push(`${blockingConflict.length} 项冲突`);
         if (blockingEmpty.length > 0) reasons.push(`${blockingEmpty.length} 项名称为空`);
-        summaryEl.textContent = `存在 ${reasons.join('、')}，请改名或跳过后再导入`;
+        summaryEl.textContent = `存在 ${reasons.join('、')}，请调整或跳过后再继续`;
     } else {
-        const parts = [`准备导入 ${pendingItems.length} 项`];
+        const parts = [];
+        if (newImportCount > 0) parts.push(`新导入 ${newImportCount} 项`);
+        if (updateItems.length > 0) {
+            parts.push(
+                updateDirectCount > 0
+                    ? `更新 ${updateItems.length} 张旧卡（含 ${updateDirectCount} 张直接替换）`
+                    : `备份并更新 ${updateItems.length} 张旧卡`,
+            );
+        }
+        if (parts.length === 0) parts.push(`准备导入 ${pendingItems.length} 项`);
         if (doneItems.length > 0) parts.push(`已完成 ${doneItems.length} 项`);
         if (errorItems.length > 0) parts.push(`失败 ${errorItems.length} 项`);
         if (noticeCount > 0) parts.push(`${noticeCount} 项有同名提示`);
@@ -2026,11 +2721,16 @@ function updateFooterClassic() {
     }
 
     const disabled = importing || pendingItems.length === 0 || blockingItems.length > 0;
+    summaryEl.classList.toggle('is-warn', !importing && updateDirectCount > 0);
     const btnText = importing
-        ? '正在导入…'
+        ? '正在处理…'
         : errorItems.length > 0 && pendingItems.length === errorItems.length
           ? `重试失败项（${errorItems.length}）`
-          : `确认导入（${pendingItems.length}）`;
+          : updateItems.length > 0 && newImportCount === 0
+            ? `确认更新（${updateItems.length}）`
+            : updateItems.length > 0
+              ? `确认导入并更新（${pendingItems.length}）`
+              : `确认导入（${pendingItems.length}）`;
 
     footBtns.innerHTML = `
         <button type="button" class="st-btn st-btn-ghost" data-act="close"${importing ? ' disabled' : ''}>${doneItems.length > 0 ? '关闭' : '取消'}</button>
@@ -2051,71 +2751,50 @@ function renderModalClassic() {
     listEl.style.paddingTop = '';
     listEl.style.paddingBottom = '';
 
-    if (controlsEl) {
-        controlsEl.hidden = true;
-        controlsEl.innerHTML = '';
-    }
-
     const isUrlTab = activeTab === 'url';
+    modal.classList.toggle('has-queue', !isUrlTab && queue.length > 0);
     listEl.hidden = isUrlTab;
     footEl.hidden = isUrlTab;
     urlPane.hidden = !isUrlTab;
 
     if (isUrlTab) {
+        if (controlsEl) {
+            controlsEl.hidden = true;
+            controlsEl.innerHTML = '';
+        }
         renderUrlLog();
         return;
     }
 
     if (queue.length === 0) {
+        if (controlsEl) {
+            controlsEl.hidden = true;
+            controlsEl.innerHTML = '';
+        }
         listEl.innerHTML = renderClassicHeroHtml();
         updateFooterClassic();
         return;
     }
 
+    const stats = getQueueStatsFast();
+    const barsHtml = buildBatchControlsHtml(stats, { busy: importing, showCompactToggle: false, isCompactNow: false });
+    if (controlsEl) {
+        controlsEl.hidden = !barsHtml;
+        controlsEl.innerHTML = barsHtml;
+    }
+
     const existingTagSet = getExistingTagLowerSet();
-    const hasPendingTaggedChars = queue.some(
-        i => i.status !== 'ok' && i.type === 'character' && (i.embeddedTags?.length ?? 0) > 0,
-    );
-
-    const pendingItems = queue.filter(i => i.status !== 'ok' && i.action !== 'skip' && i.type !== 'unknown');
-    const conflictItemCount = pendingItems.filter(i => Boolean(i.conflict)).length;
-    const conflictWorldCount = pendingItems.filter(
-        i =>
-            i.type === 'character' &&
-            i.hasCharacterBook &&
-            i.importWorldBook &&
-            i.targetWorldName?.trim() &&
-            existingCache?.worldinfo?.has(i.targetWorldName.trim().toLowerCase()),
-    ).length;
-    const totalRenameNeeded = conflictItemCount + conflictWorldCount;
-
-    const batchRenameBar =
-        pendingItems.length > 0
-            ? `<div class="st-imp-batch-bar">
-                   <label class="st-imp-chk" title="开启后，队列中及新加入的同名项将自动按 (2)、(3)… 编号改名">
-                       <input type="checkbox" data-field="auto-rename-mode"${autoRenameConflicts ? ' checked' : ''}${importing ? ' disabled' : ''}>
-                       <span>同名自动改名</span>
-                   </label>
-                   <button type="button" class="st-btn ${totalRenameNeeded > 0 ? 'st-btn-primary' : 'st-btn-ghost'} st-btn-xs" data-act="batch-auto-rename"${importing || totalRenameNeeded === 0 ? ' disabled' : ''}>
-                       <i class="fa-solid fa-wand-magic-sparkles"></i>
-                       <span>${totalRenameNeeded > 0 ? `一键自动改名 (${totalRenameNeeded})` : '无同名冲突'}</span>
-                   </button>
-               </div>`
-            : '';
-
-    const globalTagBar = hasPendingTaggedChars
-        ? `<div class="st-imp-gtag-bar">
-               <span class="st-imp-gtag-lab"><i class="fa-solid fa-tags"></i> 作者自带标签：</span>
-               <div class="st-seg st-imp-gtag-seg">
-                   <button type="button" data-gtag-mode="none" class="${globalTagMode === 'none' ? 'is-active' : ''}"${importing ? ' disabled' : ''}>不导入（推荐）</button>
-                   <button type="button" data-gtag-mode="existing" class="${globalTagMode === 'existing' ? 'is-active' : ''}"${importing ? ' disabled' : ''}>仅库中已有</button>
-                   <button type="button" data-gtag-mode="all" class="${globalTagMode === 'all' ? 'is-active' : ''}"${importing ? ' disabled' : ''}>全部导入</button>
-               </div>
-           </div>`
-        : '';
-
-    const rowsHtml = queue.map(item => buildFullItemRowHtml(item, existingTagSet)).join('');
-    listEl.innerHTML = batchRenameBar + globalTagBar + rowsHtml;
+    const visibleItems = getFilteredQueueFast();
+    if (visibleItems.length === 0) {
+        listEl.innerHTML = `
+            <div class="st-imp-empty-filter">
+                <i class="fa-regular fa-circle-check"></i>
+                <span>当前筛选下没有项目</span>
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-qfilter="all">查看全部（${queue.length}）</button>
+            </div>`;
+    } else {
+        listEl.innerHTML = visibleItems.map(item => buildFullItemRowHtml(item, existingTagSet)).join('');
+    }
     updateFooterClassic();
 }
 
@@ -2130,10 +2809,13 @@ function getQueueStatsFast() {
     let blockingConflict = 0;
     let blockingEmpty = 0;
     let notice = 0;
+    let updatingCount = 0;
+    let updateDirectCount = 0;
     let hasPendingTaggedChars = false;
     let pendingWorldBooks = 0;
     let pendingWorldBooksOn = 0;
     let conflictWorldCount = 0;
+    let renameNeededConflicts = 0;
     const worldSet = existingCache?.worldinfo;
 
     for (let i = 0; i < queue.length; i++) {
@@ -2149,16 +2831,23 @@ function getQueueStatsFast() {
         if (item.status === 'error') error += 1;
         pending += 1;
 
+        const isUpdate = item.type === 'character' && item.action === 'update';
+        if (isUpdate) {
+            updatingCount += 1;
+            if (!item.backupOld) updateDirectCount += 1;
+        }
+
         if (item.type === 'character') {
             if ((item.embeddedTags?.length ?? 0) > 0) hasPendingTaggedChars = true;
-            if (item.hasCharacterBook) {
+            if (item.hasCharacterBook && !isUpdate) {
                 pendingWorldBooks += 1;
                 if (item.importWorldBook) pendingWorldBooksOn += 1;
             }
+            const willWriteWorld = isUpdate ? item.updateWorldMode === 'import-new' : item.importWorldBook;
             if (
                 worldSet &&
                 item.hasCharacterBook &&
-                item.importWorldBook &&
+                willWriteWorld &&
                 item.targetWorldName?.trim() &&
                 worldSet.has(item.targetWorldName.trim().toLowerCase())
             ) {
@@ -2167,10 +2856,11 @@ function getQueueStatsFast() {
         }
         if (item.conflict) {
             conflict += 1;
+            if (!isUpdate) renameNeededConflicts += 1;
             if (item.conflict.blocking) {
                 if (item.conflict.kind === 'empty') blockingEmpty += 1;
                 else blockingConflict += 1;
-            } else if (item.action !== 'overwrite') {
+            } else if (!isUpdate) {
                 notice += 1;
             }
         }
@@ -2183,6 +2873,8 @@ function getQueueStatsFast() {
         skipped,
         pending,
         conflict,
+        updatingCount,
+        updateDirectCount,
         blockingTotal: blockingConflict + blockingEmpty,
         blockingConflict,
         blockingEmpty,
@@ -2190,7 +2882,7 @@ function getQueueStatsFast() {
         hasPendingTaggedChars,
         pendingWorldBooks,
         pendingWorldBooksOn,
-        totalRenameNeeded: conflict + conflictWorldCount,
+        totalRenameNeeded: renameNeededConflicts + conflictWorldCount,
     };
 }
 
@@ -2295,28 +2987,44 @@ function updateFooterFast(stats = null) {
     if (finishingBatch) {
         summaryEl.textContent = '正在刷新列表…';
     } else if (importing) {
-        summaryEl.textContent = `正在导入（成功 ${s.ok}，失败 ${s.error}，剩余 ${Math.max(0, batchTargetTotal - batchDoneTotal)}）…`;
+        summaryEl.textContent = `正在处理（成功 ${s.ok}，失败 ${s.error}，剩余 ${Math.max(0, batchTargetTotal - batchDoneTotal)}）…`;
     } else if (s.blockingTotal > 0) {
         const reasons = [];
-        if (s.blockingConflict > 0) reasons.push(`${s.blockingConflict} 项同名冲突`);
+        if (s.blockingConflict > 0) reasons.push(`${s.blockingConflict} 项冲突`);
         if (s.blockingEmpty > 0) reasons.push(`${s.blockingEmpty} 项名称为空`);
-        summaryEl.textContent = `存在 ${reasons.join('、')}，请改名或跳过后再导入`;
+        summaryEl.textContent = `存在 ${reasons.join('、')}，请调整或跳过后再继续`;
     } else {
-        const parts = [`准备导入 ${s.pending} 项`];
+        const newImportCount = Math.max(0, s.pending - s.updatingCount);
+        const parts = [];
+        if (newImportCount > 0) parts.push(`新导入 ${newImportCount} 项`);
+        if (s.updatingCount > 0) {
+            parts.push(
+                s.updateDirectCount > 0
+                    ? `更新 ${s.updatingCount} 张旧卡（含 ${s.updateDirectCount} 张直接替换）`
+                    : `备份并更新 ${s.updatingCount} 张旧卡`,
+            );
+        }
+        if (parts.length === 0) parts.push(`准备导入 ${s.pending} 项`);
         if (s.ok > 0) parts.push(`已完成 ${s.ok} 项`);
         if (s.error > 0) parts.push(`失败 ${s.error} 项`);
         if (s.notice > 0) parts.push(`${s.notice} 项有同名提示`);
         summaryEl.textContent = parts.join(' · ');
     }
 
+    const newImportCount = Math.max(0, s.pending - s.updatingCount);
     const disabled = busy || s.pending === 0 || s.blockingTotal > 0;
+    summaryEl.classList.toggle('is-warn', !busy && s.updateDirectCount > 0);
     const btnText = finishingBatch
         ? '正在刷新…'
         : importing
-          ? '正在导入…'
+          ? '正在处理…'
           : s.error > 0 && s.pending === s.error
             ? `重试失败项（${s.error}）`
-            : `确认导入（${s.pending}）`;
+            : s.updatingCount > 0 && newImportCount === 0
+              ? `确认更新（${s.updatingCount}）`
+              : s.updatingCount > 0
+                ? `确认导入并更新（${s.pending}）`
+                : `确认导入（${s.pending}）`;
 
     const leftBtn = importing
         ? `<button type="button" class="st-btn st-btn-danger" data-act="cancel-import"${cancelImportRequested ? ' disabled' : ''}>${
@@ -2334,82 +3042,35 @@ function renderControlsFast(stats = null) {
     const controlsEl = modal.querySelector('.st-imp-controls');
     if (!controlsEl) return;
 
-    if (activeTab === 'url' || (queue.length === 0 && !scanning)) {
+    const isUrlTab = activeTab === 'url';
+    modal.classList.toggle('has-queue', !isUrlTab && (queue.length > 0 || scanning));
+
+    if (isUrlTab || (queue.length === 0 && !scanning)) {
+        controlsEl.hidden = true;
+        controlsEl.innerHTML = '';
+        return;
+    }
+
+    const s = stats || getQueueStatsFast();
+    const busy = scanning || importing || finishingBatch;
+    const canCompact = queue.length > COMPACT_THRESHOLD;
+    const isCompactNow = canCompact && !forceFullCardsInFast;
+
+    const showProgress = scanning || importing || finishingBatch || s.ok > 0 || s.error > 0;
+    const barsHtml = buildBatchControlsHtml(s, {
+        busy,
+        showCompactToggle: canCompact,
+        isCompactNow,
+    });
+
+    if (!showProgress && !barsHtml) {
         controlsEl.hidden = true;
         controlsEl.innerHTML = '';
         return;
     }
 
     controlsEl.hidden = false;
-    const s = stats || getQueueStatsFast();
-    const busy = scanning || importing || finishingBatch;
-
-    const batchRenameBar =
-        s.pending > 0
-            ? `<div class="st-imp-batch-bar">
-                   <label class="st-imp-chk" title="开启后，队列中及新加入的同名项将自动按 (2)、(3)… 编号改名">
-                       <input type="checkbox" data-field="auto-rename-mode"${autoRenameConflicts ? ' checked' : ''}${busy ? ' disabled' : ''}>
-                       <span>同名自动改名</span>
-                   </label>
-                   <button type="button" class="st-btn ${s.totalRenameNeeded > 0 ? 'st-btn-primary' : 'st-btn-ghost'} st-btn-xs" data-act="batch-auto-rename"${busy || s.totalRenameNeeded === 0 ? ' disabled' : ''}>
-                       <i class="fa-solid fa-wand-magic-sparkles"></i>
-                       <span>${s.totalRenameNeeded > 0 ? `一键自动改名 (${s.totalRenameNeeded})` : '无同名冲突'}</span>
-                   </button>
-               </div>`
-            : '';
-
-    const batchWorldBar =
-        s.pendingWorldBooks > 0
-            ? `<div class="st-imp-gtag-bar">
-                   <span class="st-imp-gtag-lab"><i class="fa-solid fa-book-atlas"></i> 内嵌世界书（已选 ${s.pendingWorldBooksOn}/${s.pendingWorldBooks}）：</span>
-                   <div class="st-seg st-imp-gtag-seg">
-                       <button type="button" data-act="batch-world-on" class="${s.pendingWorldBooksOn === s.pendingWorldBooks ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部导入并绑定</button>
-                       <button type="button" data-act="batch-world-off" class="${s.pendingWorldBooksOn === 0 ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部不导入</button>
-                   </div>
-               </div>`
-            : '';
-
-    const globalTagBar = s.hasPendingTaggedChars
-        ? `<div class="st-imp-gtag-bar">
-               <span class="st-imp-gtag-lab"><i class="fa-solid fa-tags"></i> 作者自带标签：</span>
-               <div class="st-seg st-imp-gtag-seg">
-                   <button type="button" data-gtag-mode="none" class="${globalTagMode === 'none' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>不导入（推荐）</button>
-                   <button type="button" data-gtag-mode="existing" class="${globalTagMode === 'existing' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>仅库中已有</button>
-                   <button type="button" data-gtag-mode="all" class="${globalTagMode === 'all' ? 'is-active' : ''}"${busy ? ' disabled' : ''}>全部导入</button>
-               </div>
-           </div>`
-        : '';
-
-    const canCompact = queue.length > COMPACT_THRESHOLD;
-    const isCompactNow = canCompact && !forceFullCardsInFast;
-    const filterBar =
-        queue.length > 0
-            ? `<div class="st-imp-qfilters">
-                   <div class="st-imp-qfilter-pills">
-                       <button type="button" class="st-imp-qf-btn${queueFilter === 'all' ? ' is-active' : ''}" data-qfilter="all">全部 (${s.total})</button>
-                       <button type="button" class="st-imp-qf-btn${queueFilter === 'pending' ? ' is-active' : ''}" data-qfilter="pending">待导入 (${s.pending})</button>
-                       <button type="button" class="st-imp-qf-btn${queueFilter === 'conflict' ? ' is-active' : ''}" data-qfilter="conflict">冲突 (${s.conflict})</button>
-                       <button type="button" class="st-imp-qf-btn${queueFilter === 'error' ? ' is-active' : ''}${s.error > 0 ? ' has-err' : ''}" data-qfilter="error">失败 (${s.error})</button>
-                   </div>
-                   <div class="st-imp-qfilter-right">
-                       ${
-                           canCompact
-                               ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-full-view" title="切换紧凑列表或完整卡片视图">
-                                      <i class="fa-solid ${isCompactNow ? 'fa-expand' : 'fa-compress'}"></i>
-                                      <span>${isCompactNow ? '完整卡片视图' : '紧凑列表视图'}</span>
-                                  </button>`
-                               : ''
-                       }
-                       <label class="st-imp-chk st-imp-hide-done">
-                           <input type="checkbox" data-field="hide-done"${hideDoneInQueue ? ' checked' : ''}>
-                           <span>隐藏已完成</span>
-                       </label>
-                   </div>
-               </div>`
-            : '';
-
-    controlsEl.innerHTML =
-        `<div class="st-imp-progress" hidden></div>` + batchRenameBar + batchWorldBar + globalTagBar + filterBar;
+    controlsEl.innerHTML = `<div class="st-imp-progress" hidden></div>` + barsHtml;
     renderProgressBarFast(s);
 }
 
@@ -2439,9 +3100,12 @@ function estimateRowHeight(item, compactMode) {
     const isExpanded = !compactMode || expandedIds.has(item.id) || Boolean(item.conflict?.blocking) || item.status === 'error';
     if (!isExpanded) return 56;
     let h = 104;
-    if (item.type === 'character') h += item.hasCharacterBook ? 76 : 44;
+    if (item.type === 'character') {
+        if (item.action === 'update') h += item.hasCharacterBook ? 168 : 124;
+        else h += item.hasCharacterBook ? 76 : 44;
+    }
     if (item.embeddedTags?.length > 0) h += 68;
-    if (item.conflict) h += 44;
+    if (item.conflict && item.action !== 'update') h += 44;
     return h;
 }
 
@@ -2597,26 +3261,30 @@ function patchMountedRowDom(item) {
     const isError = item.status === 'error';
     const isRunning = item.status === 'running';
     const isSkipped = item.action === 'skip';
+    const isUpdate = item.type === 'character' && item.action === 'update' && !isDone;
     const hasConflict = !!item.conflict && !isSkipped && !isDone;
-    const willOverwrite = hasConflict && item.conflict.kind === 'existing' && item.action === 'overwrite';
 
     targetRow.classList.toggle('is-done', isDone);
     targetRow.classList.toggle('is-error', isError);
+    targetRow.classList.toggle('is-updating', isUpdate);
     targetRow.classList.toggle('is-conflict', hasConflict && Boolean(item.conflict?.blocking));
 
     const stateEl = targetRow.querySelector('.st-imp-state');
     if (stateEl) {
-        stateEl.outerHTML = buildStateHtml(item, { willOverwrite, hasConflict });
+        stateEl.outerHTML = buildStateHtml(item, { hasConflict });
     }
     if (isDone) {
-        targetRow.classList.remove('is-compact');
+        targetRow.classList.remove('is-compact', 'is-updating');
         const fileEl = targetRow.querySelector('.st-imp-file');
         if (fileEl) fileEl.textContent = item.targetName;
         targetRow.querySelector('.st-imp-detail')?.remove();
         targetRow.querySelector('.st-imp-wi-pill')?.remove();
         targetRow.querySelector('[data-act="toggle-expand"]')?.remove();
         targetRow.querySelector('[data-act="toggle-skip"]')?.remove();
+        targetRow.querySelector('[data-act="toggle-update"]')?.remove();
         targetRow.querySelector('.st-imp-rename-row')?.remove();
+        targetRow.querySelector('.st-imp-mode-wrap')?.remove();
+        targetRow.querySelector('.st-imp-update-box')?.remove();
         targetRow.querySelector('.st-imp-subrow')?.remove();
         targetRow.querySelector('.st-imp-tags-box')?.remove();
         targetRow.querySelector('.st-imp-warnbar')?.remove();
@@ -2817,6 +3485,20 @@ async function runUrlImport() {
 /* 添加文件 + 执行导入分流                                             */
 /* ------------------------------------------------------------------ */
 
+function autoSelectSingleMatchedUpdate() {
+    // 单文件导入命中旧卡且非降级旧版本时，直接预选「更新已有旧卡（备份旧版）」，零多余点击
+    if (queue.length !== 1) return;
+    const only = queue[0];
+    if (only.status !== 'pending' || only.type !== 'character' || only.action !== 'import') return;
+    evaluateConflicts();
+    if ((only.matchedChars?.length ?? 0) > 0) {
+        const cmp = compareIncomingCardVersion(only.targetName, only.characterVersion, only.matchedChars[0]);
+        if (cmp.relation !== 'older') {
+            enterUpdateMode(only, { backupOld: true });
+        }
+    }
+}
+
 async function addFiles(fileList) {
     const files = [...(fileList ?? [])];
     if (files.length === 0 || scanning || importing) return;
@@ -2834,6 +3516,7 @@ async function addFiles(fileList) {
         existingCache = await collectExistingNames();
         const parsed = await Promise.all(files.map(inspectFileClassic));
         queue.push(...parsed);
+        autoSelectSingleMatchedUpdate();
         if (autoRenameConflicts) {
             evaluateConflicts();
             batchAutoRenameConflicts();
@@ -2872,6 +3555,7 @@ async function addFiles(fileList) {
         for (let i = 0; i < results.length; i++) {
             if (results[i]) queue.push(results[i]);
         }
+        autoSelectSingleMatchedUpdate();
         if (autoRenameConflicts) {
             evaluateConflicts();
             batchAutoRenameConflicts();
@@ -2896,33 +3580,54 @@ async function runImportQueueClassic() {
         return;
     }
 
+    const updatingAvatars = targets
+        .filter(i => i.type === 'character' && i.action === 'update' && i.updateTargetAvatar)
+        .map(i => i.updateTargetAvatar);
+
+    let activeSession = { wasActive: false, avatar: '', chatFile: '', releaseGuard: null };
+    if (updatingAvatars.length > 0) {
+        try {
+            activeSession = await prepareActiveCharForReplace(updatingAvatars);
+        } catch (err) {
+            globalThis.toastr?.error?.(err?.message || '当前无法更新角色卡');
+            return;
+        }
+    }
+
+    const resumeAgentQueue = await pauseTauriAgentImportQueue();
+    const reservedWorlds = new Set();
+
     importing = true;
     renderModal();
 
     let okCount = 0;
-    for (const item of targets) {
-        item.status = 'running';
-        item.message = '';
-        renderModal();
-        try {
-            item.message = await importOneItemClassic(item);
-            item.status = 'ok';
-            item.conflict = null;
-            okCount += 1;
-        } catch (err) {
-            log('导入失败:', item.file.name, err);
-            item.status = 'error';
-            item.message = err?.message || '导入失败';
+    try {
+        for (const item of targets) {
+            item.status = 'running';
+            item.message = '';
+            renderModal();
+            try {
+                item.message = await importOneItemClassic(item, reservedWorlds);
+                item.status = 'ok';
+                item.conflict = null;
+                okCount += 1;
+            } catch (err) {
+                log('导入失败:', item.file.name, err);
+                item.status = 'error';
+                item.message = err?.message || '导入失败';
+            }
+            renderModal();
         }
+    } finally {
+        await restoreActiveCharAfterReplace(activeSession, { refreshCharacters: true });
+        resumeAgentQueue();
+        existingCache = await collectExistingNames();
+        importing = false;
         renderModal();
-    }
 
-    existingCache = await collectExistingNames();
-    importing = false;
-    renderModal();
-
-    if (okCount > 0) {
-        onImportedCb?.();
+        if (okCount > 0) {
+            onImportedCb?.();
+        }
     }
 }
 
@@ -2937,6 +3642,22 @@ async function runImportQueueFast() {
         return;
     }
 
+    const updatingAvatars = targets
+        .filter(i => i.type === 'character' && i.action === 'update' && i.updateTargetAvatar)
+        .map(i => i.updateTargetAvatar);
+
+    let activeSession = { wasActive: false, avatar: '', chatFile: '', releaseGuard: null };
+    if (updatingAvatars.length > 0) {
+        try {
+            activeSession = await prepareActiveCharForReplace(updatingAvatars);
+        } catch (err) {
+            globalThis.toastr?.error?.(err?.message || '当前无法更新角色卡');
+            return;
+        }
+    }
+
+    const resumeAgentQueue = await pauseTauriAgentImportQueue();
+
     importing = true;
     cancelImportRequested = false;
     finishingBatch = false;
@@ -2949,6 +3670,7 @@ async function runImportQueueFast() {
         touchedChars: false,
         touchedWorlds: false,
         touchedSettings: false,
+        reservedWorlds: new Set(),
         tagCtx: createTagBatchContext(ctx),
     };
 
@@ -3018,6 +3740,8 @@ async function runImportQueueFast() {
             existingCache = await collectExistingNames();
         }
     } finally {
+        await restoreActiveCharAfterReplace(activeSession, { refreshCharacters: !batchState.touchedChars });
+        resumeAgentQueue();
         window.clearTimeout(progressTimer);
         progressTimer = 0;
         finishingBatch = false;
@@ -3256,7 +3980,7 @@ export function mountImporter({ onImported } = {}) {
                     <button type="button" class="st-btn st-btn-primary" data-act="confirm" disabled>确认导入</button>
                 </div>
             </footer>
-            <input type="file" class="st-imp-file-input" multiple accept=".png,.json,.yaml,.yml,.charx" hidden>
+            <input type="file" class="st-imp-file-input" multiple accept=".png,.json,.yaml,.yml,.charx,.byaf" hidden>
             <datalist id="${WORLD_DATALIST_ID}"></datalist>
         </div>`;
     document.body.appendChild(modal);
@@ -3300,7 +4024,7 @@ export function mountImporter({ onImported } = {}) {
             return;
         }
         const qfBtn = event.target.closest('[data-qfilter]');
-        if (qfBtn && sessionFastMode) {
+        if (qfBtn) {
             queueFilter = qfBtn.dataset.qfilter || 'all';
             renderModal();
             return;
@@ -3349,6 +4073,11 @@ export function mountImporter({ onImported } = {}) {
             void runImportQueue();
             return;
         }
+        if (act === 'toggle-batch-settings') {
+            batchSettingsOpen = !batchSettingsOpen;
+            renderModal({ preserveScroll: sessionFastMode });
+            return;
+        }
         if (act === 'toggle-full-view') {
             forceFullCardsInFast = !forceFullCardsInFast;
             vImp.heightCache.clear();
@@ -3374,8 +4103,58 @@ export function mountImporter({ onImported } = {}) {
                 vImp.heightCache.clear();
                 expandedIds.clear();
                 queueFilter = 'all';
+                batchSettingsOpen = false;
                 forceFullCardsInFast = false;
                 renderModal();
+            }
+            return;
+        }
+        if (act === 'batch-update-all') {
+            if (!importing && !scanning) {
+                evaluateConflicts();
+                const usedAvatars = new Set();
+                for (const it of queue) {
+                    if (it.status !== 'ok' && it.type === 'character' && it.action === 'update' && it.updateTargetAvatar) {
+                        usedAvatars.add(it.updateTargetAvatar);
+                    }
+                }
+                let switched = 0;
+                for (const it of queue) {
+                    if (it.status === 'ok' || it.action === 'skip' || it.action === 'update' || it.type !== 'character') {
+                        continue;
+                    }
+                    const cand = (it.matchedChars ?? []).find(c => c?.avatar && !usedAvatars.has(c.avatar));
+                    if (cand && enterUpdateMode(it, { backupOld: batchBackupOld, targetAvatar: cand.avatar })) {
+                        usedAvatars.add(cand.avatar);
+                        vImp.heightCache.delete(it.id);
+                        switched += 1;
+                    }
+                }
+                renderModal({ preserveScroll: sessionFastMode });
+                if (switched > 0) {
+                    globalThis.toastr?.info?.(
+                        batchBackupOld
+                            ? `已将 ${switched} 张旧卡设为「备份并更新」，点击确认后生效`
+                            : `已将 ${switched} 张旧卡设为「直接替换（不备份）」，点击确认后生效`,
+                    );
+                }
+            }
+            return;
+        }
+        if (act === 'batch-update-cancel') {
+            if (!importing && !scanning) {
+                let changed = 0;
+                for (const it of queue) {
+                    if (it.status !== 'ok' && it.type === 'character' && it.action === 'update') {
+                        exitUpdateMode(it);
+                        vImp.heightCache.delete(it.id);
+                        changed += 1;
+                    }
+                }
+                renderModal({ preserveScroll: sessionFastMode });
+                if (changed > 0) {
+                    globalThis.toastr?.info?.(`已将 ${changed} 项设为「另存新卡」，点击确认后生效`);
+                }
             }
             return;
         }
@@ -3415,16 +4194,53 @@ export function mountImporter({ onImported } = {}) {
             renderModal({ preserveScroll: sessionFastMode });
         } else if (act === 'auto-rename') {
             item.targetName = makeUniqueName(item);
-            if (item.action === 'overwrite') item.action = 'import';
+            exitUpdateMode(item);
+            vImp.heightCache.delete(id);
             renderModal({ preserveScroll: sessionFastMode });
         } else if (act === 'auto-rename-world') {
             item.targetWorldName = makeUniqueWorldName(item.targetWorldName || item.targetName);
             renderModal({ preserveScroll: sessionFastMode });
-        } else if (act === 'toggle-overwrite') {
-            item.action = item.action === 'overwrite' ? 'import' : 'overwrite';
-            renderModal({ preserveScroll: sessionFastMode });
+        } else if (act === 'enter-update') {
+            if (!importing && enterUpdateMode(item, { backupOld: true })) {
+                vImp.heightCache.delete(id);
+                renderModal({ preserveScroll: sessionFastMode });
+            }
+        } else if (act === 'exit-update') {
+            if (!importing) {
+                exitUpdateMode(item);
+                vImp.heightCache.delete(id);
+                renderModal({ preserveScroll: sessionFastMode });
+            }
+        } else if (act === 'toggle-update') {
+            if (!importing) {
+                if (item.action === 'update') exitUpdateMode(item);
+                else enterUpdateMode(item, { backupOld: true });
+                vImp.heightCache.delete(id);
+                renderModal({ preserveScroll: sessionFastMode });
+            }
+        } else if (act === 'set-update-world') {
+            if (!importing && item.action === 'update') {
+                item.updateWorldMode = el.dataset.mode === 'import-new' ? 'import-new' : 'keep';
+                vImp.heightCache.delete(id);
+                renderModal({ preserveScroll: sessionFastMode });
+            }
+        } else if (act === 'export-old-char') {
+            const targetChar = resolveUpdateTargetChar(item);
+            if (!targetChar) return;
+            try {
+                const filename = await exportOldCharacterPng(targetChar);
+                globalThis.toastr?.success?.(`已导出旧版角色卡：${filename}`);
+            } catch (err) {
+                globalThis.toastr?.error?.(err?.message || '导出旧版角色卡失败');
+            }
         } else if (act === 'toggle-skip') {
-            item.action = item.action === 'skip' ? 'import' : 'skip';
+            if (item.action === 'skip') {
+                item.action = 'import';
+            } else {
+                exitUpdateMode(item);
+                item.action = 'skip';
+            }
+            vImp.heightCache.delete(id);
             renderModal({ preserveScroll: sessionFastMode });
         } else if (act === 'toggle-tag') {
             const tagName = el.dataset.tagName;
@@ -3444,14 +4260,28 @@ export function mountImporter({ onImported } = {}) {
         if (nameInput) {
             const item = resolveItemById(nameInput.dataset.id);
             if (!item) return;
+            const prevMatched = (item.matchedChars?.length ?? 0) > 0;
             item.targetName = nameInput.value;
-            if (item.action === 'overwrite') item.action = 'import';
             if (item.status === 'error') {
                 item.status = 'pending';
                 item.message = '';
             }
 
             evaluateConflicts();
+            const nextMatched = (item.matchedChars?.length ?? 0) > 0;
+            if (item.type === 'character' && prevMatched !== nextMatched) {
+                const selStart = nameInput.selectionStart;
+                const selEnd = nameInput.selectionEnd;
+                renderModal({ preserveScroll: sessionFastMode });
+                const freshInput = modal?.querySelector(`.st-imp-name-input[data-id="${CSS.escape(item.id)}"]`);
+                if (freshInput instanceof HTMLInputElement) {
+                    freshInput.focus();
+                    if (typeof selStart === 'number' && typeof selEnd === 'number') {
+                        freshInput.setSelectionRange(selStart, selEnd);
+                    }
+                }
+                return;
+            }
             const rowHost = vImp.active && vImp.vrowsEl ? vImp.vrowsEl : listEl;
             for (const row of rowHost.children) {
                 const rid = row.dataset?.rowId;
@@ -3460,42 +4290,27 @@ export function mountImporter({ onImported } = {}) {
                 if (!qItem || qItem.status === 'ok' || qItem.status === 'running') continue;
                 const hasConflict = !!qItem.conflict && qItem.action !== 'skip';
                 const isBlocking = Boolean(qItem.conflict?.blocking);
-                const willOverwrite = hasConflict && qItem.conflict.kind === 'existing' && qItem.action === 'overwrite';
                 row.classList.toggle('is-conflict', hasConflict && isBlocking);
+
+                const titleEl = row.querySelector('.st-imp-file');
+                if (titleEl && rid === item.id) {
+                    titleEl.textContent = item.targetName.trim() || item.originalName || item.file?.name || '未命名';
+                }
 
                 const stateEl = row.querySelector('.st-imp-state');
                 if (stateEl && qItem.status === 'pending') {
-                    stateEl.outerHTML = buildStateHtml(qItem, { willOverwrite, hasConflict });
+                    stateEl.outerHTML = buildStateHtml(qItem, { hasConflict });
                 }
 
                 const existingBar = row.querySelector('.st-imp-warnbar');
                 if (!row.classList.contains('is-compact')) {
-                    if (!hasConflict) {
+                    const barHtml = buildConflictBarHtml(qItem);
+                    if (!barHtml) {
                         existingBar?.remove();
+                    } else if (existingBar) {
+                        existingBar.outerHTML = barHtml;
                     } else {
-                        const barHtml = `<div class="st-imp-warnbar${isBlocking ? ' is-blocking' : ''}">
-                            <span class="st-imp-warntxt">
-                                <i class="fa-solid ${isBlocking ? 'fa-circle-exclamation' : 'fa-circle-info'}"></i>
-                                ${esc(qItem.conflict.reason)}
-                            </span>
-                            <div class="st-imp-warnacts">
-                                ${
-                                    qItem.conflict.kind !== 'empty'
-                                        ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="auto-rename" data-id="${qItem.id}">自动改名</button>`
-                                        : ''
-                                }
-                                ${
-                                    qItem.conflict.kind === 'existing' && qItem.type === 'character'
-                                        ? `<button type="button" class="st-btn ${willOverwrite ? 'st-btn-danger' : 'st-btn-ghost'} st-btn-xs" data-act="toggle-overwrite" data-id="${qItem.id}">
-                                               ${willOverwrite ? '取消覆盖' : '覆盖原卡'}
-                                           </button>`
-                                        : ''
-                                }
-                                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-skip" data-id="${qItem.id}">跳过</button>
-                            </div>
-                        </div>`;
-                        if (existingBar) existingBar.outerHTML = barHtml;
-                        else row.querySelector('.st-imp-row-main')?.insertAdjacentHTML('beforeend', barHtml);
+                        row.querySelector('.st-imp-row-main')?.insertAdjacentHTML('beforeend', barHtml);
                     }
                 }
             }
@@ -3525,9 +4340,20 @@ export function mountImporter({ onImported } = {}) {
 
         const fieldEl = event.target.closest('[data-field]');
         if (fieldEl) {
-            if (fieldEl.dataset.field === 'hide-done' && sessionFastMode) {
+            if (fieldEl.dataset.field === 'hide-done') {
                 hideDoneInQueue = Boolean(fieldEl.checked);
                 renderModal();
+                return;
+            }
+            if (fieldEl.dataset.field === 'batch-update-backup') {
+                const nextBackup = Boolean(fieldEl.checked);
+                batchBackupOld = nextBackup;
+                for (const it of queue) {
+                    if (it.status !== 'ok' && it.type === 'character' && it.action === 'update') {
+                        it.backupOld = nextBackup;
+                    }
+                }
+                renderModal({ preserveScroll: sessionFastMode });
                 return;
             }
             if (fieldEl.dataset.field === 'auto-rename-mode') {
@@ -3547,7 +4373,21 @@ export function mountImporter({ onImported } = {}) {
             }
             const item = resolveItemById(fieldEl.dataset.id);
             if (!item) return;
-            if (fieldEl.dataset.field === 'import-world') {
+            if (fieldEl.dataset.field === 'update-backup') {
+                item.backupOld = Boolean(fieldEl.checked);
+                renderModal({ preserveScroll: sessionFastMode });
+            } else if (fieldEl.dataset.field === 'update-target') {
+                const nextAvatar = String(fieldEl.value ?? '').trim();
+                if (nextAvatar) {
+                    item.updateTargetAvatar = nextAvatar;
+                    const nextTarget = existingCache?.charIndex?.byAvatar?.get(nextAvatar);
+                    if (item.hasCharacterBook && nextTarget) {
+                        const oldWorld = String(nextTarget?.data?.extensions?.world ?? '').trim();
+                        item.updateWorldMode = oldWorld ? 'keep' : item.importWorldBook ? 'import-new' : 'keep';
+                    }
+                }
+                renderModal({ preserveScroll: sessionFastMode });
+            } else if (fieldEl.dataset.field === 'import-world') {
                 item.importWorldBook = fieldEl.checked;
                 vImp.heightCache.delete(item.id);
                 renderModal({ preserveScroll: sessionFastMode });

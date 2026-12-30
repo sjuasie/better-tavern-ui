@@ -279,7 +279,7 @@ export default {
     category: 'minimal',
     surfaceStyle: 'flat',
     iconSet: 'default',
-    description: '清爽克制的纯色书架与设置页，内置多套明暗配色，聊天页保持当前主题',
+    description: '简洁纯色风格，内置多套明暗配色，仅美化书架与设置页',
     optionsTitle: '极简配色',
     preview: {
         bg: '#eff1f5',
@@ -319,7 +319,7 @@ export default {
             type: 'color',
             key: 'accent',
             label: '强调色',
-            desc: '自定义按钮、选中态与高亮强调色，自动校准可读对比度',
+            desc: '自定义按钮与高亮颜色',
         },
     ],
     getLabel(options) {

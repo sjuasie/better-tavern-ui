@@ -11,7 +11,16 @@
  *   4. 所有常规设置表单与原生角色页统一限制内容最大宽度（920px），世界书双层工作室与 TT 助手保持宽屏自适应。
  */
 
-import { esc, getCtx, isTauriTavern, isDomNode, isHtmlElement, isHtmlTag } from '../shelf/util.js';
+import {
+    esc,
+    getCtx,
+    isTauriTavern,
+    isDomNode,
+    isHtmlElement,
+    isHtmlTag,
+    positionAnchoredPopover,
+    resetAnchoredPopover,
+} from '../shelf/util.js';
 import { syncPopupSkinState } from '../themes/palette.js';
 import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
 import {
@@ -227,6 +236,16 @@ function isMobileFullscreen() {
 
 function syncMobileFullscreenState() {
     document.body.classList.toggle('st-mob-fullscreen', isMobileFullscreen());
+    if (state.els?.mobMoreMenu && !state.els.mobMoreMenu.hidden && state.els.mobMoreBtn) {
+        positionAnchoredPopover(state.els.mobMoreMenu, state.els.mobMoreBtn, {
+            align: 'end',
+            preferSide: 'bottom',
+            gap: 6,
+            margin: 8,
+            safeBottom: 66,
+            maxHeight: 360,
+        });
+    }
 }
 
 function preloadTauriDrawers() {
@@ -557,6 +576,18 @@ function setMobMoreMenuOpen(open) {
     els.mobMoreMenu.hidden = !next;
     els.mobMoreBtn.classList.toggle('is-open', next);
     els.mobMoreBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+    if (next) {
+        positionAnchoredPopover(els.mobMoreMenu, els.mobMoreBtn, {
+            align: 'end',
+            preferSide: 'bottom',
+            gap: 6,
+            margin: 8,
+            safeBottom: 66,
+            maxHeight: 360,
+        });
+    } else {
+        resetAnchoredPopover(els.mobMoreMenu);
+    }
 }
 
 function syncMobMoreWrapState() {
@@ -1769,10 +1800,10 @@ function syncOrganizeControls() {
     }
     if (els.orgHint) {
         els.orgHint.textContent = state.subQuery.trim()
-            ? '清空筛选后可按住拖动排序'
+            ? '清空搜索后可拖动排序'
             : isFavMod
-              ? '按住条目拖动排序，点击减号移出收藏'
-              : '按住条目拖动排序（子项在组内排序）';
+              ? '按住拖动排序，点击减号移出收藏'
+              : '按住拖动可调整顺序';
     }
 }
 
@@ -2509,7 +2540,7 @@ function buildFavPickerCatalog() {
     }
     if (quick.topbar.length > 0) {
         quickGroups.push({
-            title: '第三方顶栏插件',
+            title: '顶栏插件',
             items: quick.topbar.map(t => ({
                 moduleId: 'st-quick-topbar',
                 itemKey: `qt:topbar:${t.key}`,
@@ -2528,8 +2559,8 @@ function buildFavPickerCatalog() {
             {
                 moduleId: 'st-ui-settings',
                 itemKey: 'mod:st-ui-settings',
-                label: '界面设置（完整页）',
-                subLabel: '主题、书架、布局与实验项',
+                label: '界面设置',
+                subLabel: '主题、书架与阅读布局',
                 icon: 'fa-solid fa-gear',
                 kind: 'module',
             },
@@ -2557,7 +2588,7 @@ function buildFavPickerCatalog() {
                         moduleId: 'st-ui-settings',
                         itemKey: it.key,
                         label: it.label,
-                        subLabel: it.kind === 'anchor-sub' ? '二级子项' : '设置卡片',
+                        subLabel: it.kind === 'anchor-sub' ? '子分组' : '界面设置',
                         icon: 'fa-solid fa-gear',
                         kind: it.kind,
                         parentKey: it.parentKey || '',
@@ -2589,7 +2620,7 @@ function buildFavPickerCatalog() {
                         moduleId: m.id,
                         itemKey: it.key,
                         label: it.label,
-                        subLabel: it.kind === 'anchor-sub' ? '二级子项' : m.label,
+                        subLabel: it.kind === 'anchor-sub' ? `${m.label} · 子分组` : m.label,
                         icon: info.icon,
                         kind: it.kind,
                         parentKey: it.parentKey || '',
@@ -2690,7 +2721,7 @@ function renderFavoritesPickerStage() {
             <div class="st-ws-fp-head">
                 <div class="st-ws-fp-head-text">
                     <h3>选择要收藏的设置项与工具</h3>
-                    <p>勾选后立即加入左侧「收藏」列表，随时直达；不需要时可在「界面设置」关闭收藏栏。</p>
+                    <p>勾选常用项加入收藏列表，方便快速打开。</p>
                 </div>
                 <input type="search" class="st-ws-fp-search" placeholder="搜索可收藏的设置、扩展或工具…" value="${esc(state.favPickerQuery)}" autocomplete="off" spellcheck="false">
             </div>
@@ -2798,7 +2829,7 @@ function showFavMissingCard(fav) {
         stage.appendChild(box);
     }
     box.innerHTML = `
-        <p>当前未找到「${esc(fav.label)}」，所属扩展可能未启用或当前模式下暂不显示。</p>
+        <p>暂未找到「${esc(fav.label)}」，对应功能可能未开启。</p>
         <div class="st-ws-fav-empty-acts">
             <button type="button" class="st-btn st-btn-ghost" data-act="fav-goto-mod" data-mod-id="${esc(fav.moduleId)}" data-item-key="${esc(fav.itemKey)}">
                 <i class="${esc(modInfo.icon)}"></i><span>前往${esc(modInfo.title)}</span>

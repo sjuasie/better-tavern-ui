@@ -23,9 +23,17 @@ import {
     getCharacterTags,
     getEmbeddedCharacterTags,
     deleteCharactersSilently,
+    positionAnchoredPopover,
+    resetAnchoredPopover,
 } from './util.js';
 import { syncModalOpenClass } from '../themes/palette.js';
 import { deleteWorldBooksSilentlyLazy } from '../ui/lazy-loader.js';
+import {
+    beginCharacterReplaceGuard,
+    saveNewWorldInfoSafely,
+    updateExistingCharacter,
+    updateExistingCharacterFromUrl,
+} from './char-update.js';
 import {
     getCharStats,
     formatWordCount,
@@ -34,6 +42,7 @@ import {
     computeChatWordStats,
     removeChatFromStats,
     renameChatInStats,
+    renameCharInStats,
 } from './stats.js';
 
 const DETAIL_ID = 'st-detail';
@@ -56,9 +65,13 @@ let chatsLoading = false;
 let statsComputing = false;
 let chatFilterQuery = '';
 let openPopover = null; // 'tags' | 'export' | 'more' | null
+let openPopoverAnchor = null;
+let detailResizeHandler = null;
 let tagSearchQuery = '';
 let deleteConfirmOpen = false;
 let deleteBusy = false;
+let renameState = null; // { name: string, renameChats: boolean, busy: boolean, error: string }
+let replaceState = null; // { mode: 'file' | 'url', file: File | null, url: string, backupOld: boolean, worldPolicy: 'keep' | 'import-new', busy: boolean }
 let avatarViewerOpen = false;
 let avatarUploading = false;
 let deletingChatFile = null;
@@ -633,46 +646,305 @@ async function duplicateCurrentChar() {
     }
 }
 
-async function renameCurrentChar() {
+function renderRenameOverlay() {
+    const ch = getChar();
+    if (!refs?.renOverlay) return;
+    if (!renameState || !ch) {
+        refs.renOverlay.hidden = true;
+        refs.renOverlay.innerHTML = '';
+        return;
+    }
+
+    const busy = Boolean(renameState.busy);
+    refs.renOverlay.hidden = false;
+    refs.renOverlay.innerHTML = `
+        <div class="st-del-dialog st-ren-dialog" role="dialog" aria-label="重命名角色卡">
+            <header class="st-del-head">
+                <i class="fa-solid fa-pen"></i>
+                <h4>重命名角色卡</h4>
+            </header>
+            <div class="st-del-body">
+                <div class="st-ren-field">
+                    <label class="st-ren-label" for="st-ren-name-input">新角色名称</label>
+                    <input type="text" id="st-ren-name-input" class="st-ren-input" name="ren-name" value="${esc(renameState.name)}" placeholder="输入新的角色名称" autocomplete="off" spellcheck="false"${busy ? ' disabled' : ''}>
+                    ${renameState.error ? `<div class="st-ren-err">${esc(renameState.error)}</div>` : ''}
+                </div>
+                <label class="st-del-opt">
+                    <input type="checkbox" name="ren-chats"${renameState.renameChats ? ' checked' : ''}${busy ? ' disabled' : ''}>
+                    <span>
+                        <strong>同步更新历史聊天中的角色名称</strong>
+                        <em>仅更新历史消息里的角色署名，不改动聊天内容与世界书。</em>
+                    </span>
+                </label>
+            </div>
+            <footer class="st-del-foot">
+                <button type="button" class="st-btn st-btn-ghost" data-ren-act="cancel"${busy ? ' disabled' : ''}>取消</button>
+                <button type="button" class="st-btn st-btn-primary" data-ren-act="confirm"${busy ? ' disabled' : ''}>
+                    ${busy ? '<i class="fa-solid fa-spinner fa-spin"></i> 重命名中…' : '<i class="fa-solid fa-check"></i> 确认重命名'}
+                </button>
+            </footer>
+        </div>`;
+
+    if (!busy) {
+        const input = refs.renOverlay.querySelector('input[name="ren-name"]');
+        if (input instanceof HTMLInputElement) {
+            requestAnimationFrame(() => {
+                input.focus();
+                input.select();
+            });
+        }
+    }
+}
+
+async function renamePastChatsForChar(ch, oldAvatar, newAvatar, newName) {
+    const ctx = getCtx();
+    if (!ctx || !ch) return { total: 0, failed: 0 };
+    const chats = await fetchCharacterChats(ch);
+    if (!Array.isArray(chats) || chats.length === 0) return { total: 0, failed: 0 };
+
+    const headers = typeof ctx.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+    let failed = 0;
+
+    for (const item of chats) {
+        const fileName = String(item?.fileName ?? '').replace(/\.jsonl$/i, '').trim();
+        if (!fileName) continue;
+        try {
+            const getRes = await fetch('/api/chats/get', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    ch_name: newName,
+                    file_name: fileName,
+                    avatar_url: newAvatar,
+                }),
+                cache: 'no-cache',
+            });
+            if (!getRes.ok) throw new Error(`HTTP ${getRes.status}`);
+            const currentChat = await getRes.json();
+            if (!Array.isArray(currentChat) || currentChat.length === 0) continue;
+
+            for (const msg of currentChat) {
+                if (!msg || typeof msg !== 'object') continue;
+                if ('chat_metadata' in msg && !('mes' in msg)) continue;
+                if (msg.is_user || msg.is_system || msg.extra?.type === 'narrator') continue;
+                if (msg.name !== undefined) {
+                    msg.name = newName;
+                }
+            }
+
+            if (ctx.eventSource?.emit && ctx.eventTypes?.CHARACTER_RENAMED_IN_PAST_CHAT) {
+                await ctx.eventSource.emit(ctx.eventTypes.CHARACTER_RENAMED_IN_PAST_CHAT, currentChat, oldAvatar, newAvatar);
+            }
+
+            const saveRes = await fetch('/api/chats/save', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    ch_name: newName,
+                    file_name: fileName,
+                    chat: currentChat,
+                    avatar_url: newAvatar,
+                }),
+                cache: 'no-cache',
+            });
+            if (!saveRes.ok) throw new Error(`HTTP ${saveRes.status}`);
+        } catch (err) {
+            failed += 1;
+            console.warn(`[BetterTavern UI] 更新历史聊天署名失败 (${fileName}):`, err);
+        }
+    }
+    return { total: chats.length, failed };
+}
+
+function openRenameDialog() {
+    const ch = getChar();
+    if (!ch) return;
+    setPopover(null);
+    renameState = {
+        name: String(ch.name ?? ''),
+        renameChats: false,
+        busy: false,
+        error: '',
+    };
+    renderRenameOverlay();
+}
+
+async function executeRenameCharacter() {
     const ch = getChar();
     const ctx = getCtx();
-    if (!ch || !ctx) return;
-    setPopover(null);
+    if (!ch || !ctx || !renameState || renameState.busy) return;
 
-    let nextName = '';
-    if (typeof ctx.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
-        const res = await ctx.callGenericPopup(`重命名角色「${ch.name}」：`, ctx.POPUP_TYPE.INPUT, ch.name, {
-            okButton: '确认重命名',
-            cancelButton: '取消',
-        });
-        nextName = typeof res === 'string' ? res.trim() : '';
-    } else {
-        nextName = String(window.prompt('输入新角色名称：', ch.name) ?? '').trim();
+    const nextName = String(renameState.name ?? '').trim();
+    if (!nextName) {
+        renameState.error = '请输入新的角色名称';
+        renderRenameOverlay();
+        return;
     }
-    if (!nextName || nextName === ch.name) return;
+    if (nextName === ch.name) {
+        renameState = null;
+        renderRenameOverlay();
+        return;
+    }
 
+    const mod = await getScriptMod();
+    const wasActive = isCurrentActiveChar();
+    if (wasActive && (mod?.is_send_press || ctx?.streamingProcessor)) {
+        toast('warning', '当前正在生成回复，请等待完成后再重命名');
+        return;
+    }
+
+    renameState.busy = true;
+    renameState.error = '';
+    renderRenameOverlay();
+
+    const oldAvatar = ch.avatar;
+    const oldBase = getCharFileBase(ch);
+    const prevChatFile = wasActive ? String(getCtx()?.chatId || ch.chat || '').trim() : '';
+    const shouldRenameChats = Boolean(renameState.renameChats);
+
+    const endGuard = beginCharacterReplaceGuard();
     try {
+        await flushPendingSave();
+
         const headers = typeof ctx.getRequestHeaders === 'function'
             ? ctx.getRequestHeaders()
             : { 'Content-Type': 'application/json' };
         const res = await fetch('/api/characters/rename', {
             method: 'POST',
             headers,
-            body: JSON.stringify({ avatar_url: ch.avatar, new_name: nextName }),
+            body: JSON.stringify({ avatar_url: oldAvatar, new_name: nextName }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        const mod = await getScriptMod();
-        if (typeof mod.getCharacters === 'function') await mod.getCharacters();
-        const newIdx = (getCtx()?.characters ?? []).findIndex(c => c?.avatar === (data?.avatar || ch.avatar));
+        const newAvatar = String(data?.avatar || '').trim();
+        if (!newAvatar) throw new Error('未返回新的角色文件名');
+
+        const newBase = newAvatar.replace(/\.[^.]+$/, '');
+
+        // 1. 迁移标签映射（对齐原生 renameTagKey）
+        try {
+            const tagsMod = await getTagsMod();
+            if (typeof tagsMod?.renameTagKey === 'function') {
+                tagsMod.renameTagKey(oldAvatar, newAvatar);
+            }
+        } catch {
+            /* 回退下方兜底 */
+        }
+        if (oldAvatar !== newAvatar && ctx.tagMap && Object.prototype.hasOwnProperty.call(ctx.tagMap, oldAvatar)) {
+            if (!ctx.tagMap[newAvatar]) {
+                ctx.tagMap[newAvatar] = ctx.tagMap[oldAvatar];
+            }
+            delete ctx.tagMap[oldAvatar];
+            ctx.saveSettingsDebounced?.();
+        }
+
+        // 2. 迁移附加世界书（world_info.charLore）
+        try {
+            const wi = await getWiMod();
+            const charLore = wi?.world_info?.charLore?.find(x => x?.name === oldBase);
+            if (charLore && oldBase !== newBase) {
+                charLore.name = newBase;
+                ctx.saveSettingsDebounced?.();
+            }
+        } catch {
+            /* 忽略 */
+        }
+
+        // 3. 迁移角色绑定的作者注释（extensionSettings.note.chara）
+        try {
+            const charNote = ctx.extensionSettings?.note?.chara?.find(x => x?.name === oldBase);
+            if (charNote && oldBase !== newBase) {
+                charNote.name = newBase;
+                ctx.saveSettingsDebounced?.();
+            }
+        } catch {
+            /* 忽略 */
+        }
+
+        // 4. 迁移本插件游玩统计与上次阅读记忆
+        renameCharInStats(oldAvatar, newAvatar, nextName);
+
+        // 5. 通知酒馆及社区扩展角色已重命名
+        if (ctx.eventSource?.emit && ctx.eventTypes?.CHARACTER_RENAMED) {
+            try {
+                await ctx.eventSource.emit(ctx.eventTypes.CHARACTER_RENAMED, oldAvatar, newAvatar);
+            } catch {
+                /* 忽略单个监听器异常 */
+            }
+        }
+
+        // 6. 刷新角色列表，并在当前活跃角色被重命名时对齐原生状态与当前聊天
+        if (wasActive && typeof mod.setCharacterId === 'function') {
+            mod.setCharacterId(undefined);
+        }
+        if (typeof mod.getCharacters === 'function') {
+            await mod.getCharacters();
+        }
+
+        const newIdx = (getCtx()?.characters ?? []).findIndex(c => c?.avatar === newAvatar);
         if (newIdx >= 0) currentIdx = newIdx;
+
+        if (wasActive && newIdx >= 0 && typeof mod.selectCharacterById === 'function') {
+            await mod.selectCharacterById(newIdx);
+            const curChatNow = String(getCtx()?.chatId || '').trim();
+            if (prevChatFile && curChatNow !== prevChatFile && typeof mod.openCharacterChat === 'function') {
+                await mod.openCharacterChat(prevChatFile);
+            }
+        }
+
+        // 7. 同步群聊成员引用
+        try {
+            const groupMod = await import('/scripts/group-chats.js');
+            if (typeof groupMod?.renameGroupMember === 'function') {
+                await groupMod.renameGroupMember(oldAvatar, newAvatar, nextName);
+            }
+        } catch {
+            /* 忽略 */
+        }
+
+        // 8. 可选：同步更新历史聊天中的角色署名
+        const renamedChar = getChar();
+        let chatSyncResult = null;
+        if (shouldRenameChats && renamedChar) {
+            chatSyncResult = await renamePastChatsForChar(renamedChar, oldAvatar, newAvatar, nextName);
+            if (wasActive && typeof mod.reloadCurrentChat === 'function') {
+                await mod.reloadCurrentChat();
+            }
+        }
+
+        bumpAvatarVersion(newAvatar);
+        renameState = null;
+        renderRenameOverlay();
         renderHead();
         renderBody();
+        if (renamedChar) void loadChatsForCurrent(renamedChar);
         notifyChanged();
-        toast('success', `已重命名为「${nextName}」`);
+
+        if (chatSyncResult) {
+            if (chatSyncResult.failed > 0) {
+                toast('warning', `已重命名为「${nextName}」，有 ${chatSyncResult.failed} 条历史聊天署名更新失败`);
+            } else {
+                toast('success', `已重命名为「${nextName}」并更新历史聊天署名`);
+            }
+        } else {
+            toast('success', `已重命名为「${nextName}」`);
+        }
     } catch (err) {
-        toast('error', `重命名失败：${err.message}`);
+        if (renameState) {
+            renameState.busy = false;
+            renameState.error = `重命名失败：${err?.message || err}`;
+            renderRenameOverlay();
+        }
+        toast('error', `重命名失败：${err?.message || err}`);
+    } finally {
+        endGuard();
     }
+}
+
+async function renameCurrentChar() {
+    openRenameDialog();
 }
 
 function refreshNativeAvatarImages(avatarKey, ver) {
@@ -813,60 +1085,206 @@ function replaceCharAvatar() {
     input.click();
 }
 
+function renderReplaceOverlay() {
+    const ch = getChar();
+    if (!refs?.repOverlay) return;
+    if (!replaceState || !ch) {
+        refs.repOverlay.hidden = true;
+        refs.repOverlay.innerHTML = '';
+        return;
+    }
+
+    const f = getField(ch);
+    const isUrl = replaceState.mode === 'url';
+    const busy = Boolean(replaceState.busy);
+    const oldWorld = String(f.world || '').trim();
+
+    refs.repOverlay.hidden = false;
+    refs.repOverlay.innerHTML = `
+        <div class="st-del-card st-rep-card" role="dialog" aria-label="确认更新角色卡">
+            <div class="st-del-head">
+                <span class="st-del-ico st-rep-ico"><i class="fa-solid fa-arrows-rotate"></i></span>
+                <div class="st-del-head-txt">
+                    <h4>更新角色卡「${esc(f.name)}」</h4>
+                    <p>${
+                        isUrl
+                            ? '输入新版角色卡链接。聊天记录、标签、收藏与聊天世界书均会自动保留。'
+                            : `将使用 <strong>${esc(replaceState.file?.name || '')}</strong> 更新此卡。聊天记录、标签、收藏与聊天世界书均会自动保留。`
+                    }</p>
+                </div>
+            </div>
+
+            <div class="st-del-opts">
+                ${
+                    isUrl
+                        ? `<div class="st-del-group">
+                               <div class="st-del-group-head">
+                                   <span><i class="fa-solid fa-link"></i> 角色卡链接</span>
+                               </div>
+                               <input type="url" class="st-rep-url-input" name="rep-url" value="${esc(replaceState.url)}" placeholder="https://..." spellcheck="false"${busy ? ' disabled' : ''}>
+                           </div>`
+                        : ''
+                }
+
+                <div class="st-del-group">
+                    <div class="st-del-group-head">
+                        <span><i class="fa-solid fa-shield-halved"></i> 旧版备份</span>
+                        <em>推荐开启</em>
+                    </div>
+                    <label class="st-del-opt${replaceState.backupOld ? ' is-checked' : ''}">
+                        <input type="checkbox" name="rep-backup"${replaceState.backupOld ? ' checked' : ''}${busy ? ' disabled' : ''}>
+                        <div>
+                            <span class="st-del-opt-t">备份旧版到「备份」标签</span>
+                            <span class="st-del-opt-s">${
+                                replaceState.backupOld
+                                    ? '旧卡与旧世界书会自动归档到「备份」标签'
+                                    : '不备份旧版，确认后直接替换原卡'
+                            }</span>
+                        </div>
+                    </label>
+                </div>
+
+                <div class="st-del-group">
+                    <div class="st-del-group-head">
+                        <span><i class="fa-solid fa-book-atlas"></i> 世界书处理</span>
+                        <em>不覆盖旧书</em>
+                    </div>
+                    <label class="st-del-opt${replaceState.worldPolicy !== 'import-new' ? ' is-checked' : ''}">
+                        <input type="radio" name="rep-world" value="keep"${replaceState.worldPolicy !== 'import-new' ? ' checked' : ''}${busy ? ' disabled' : ''}>
+                        <div>
+                            <span class="st-del-opt-t">保留旧卡原有世界书绑定</span>
+                            <span class="st-del-opt-s">${
+                                oldWorld ? `继续绑定「${esc(oldWorld)}」，不改动书内条目` : '保持当前无绑定状态'
+                            }</span>
+                        </div>
+                    </label>
+                    <label class="st-del-opt${replaceState.worldPolicy === 'import-new' ? ' is-checked' : ''}">
+                        <input type="radio" name="rep-world" value="import-new"${replaceState.worldPolicy === 'import-new' ? ' checked' : ''}${busy ? ' disabled' : ''}>
+                        <div>
+                            <span class="st-del-opt-t">使用新版内嵌世界书</span>
+                            <span class="st-del-opt-s">${
+                                replaceState.backupOld && oldWorld
+                                    ? `备份旧世界书「${esc(oldWorld)}」至「备份」分组，并启用新版世界书`
+                                    : '导入新版内嵌世界书并绑定，重名时自动另存'
+                            }</span>
+                        </div>
+                    </label>
+                </div>
+            </div>
+
+            <div class="st-del-acts">
+                <button type="button" class="st-btn st-btn-ghost" data-rep-act="cancel"${busy ? ' disabled' : ''}>取消</button>
+                <button type="button" class="st-btn st-btn-primary" data-rep-act="confirm"${busy ? ' disabled' : ''}>
+                    <i class="fa-solid ${busy ? 'fa-spinner fa-spin' : 'fa-arrows-rotate'}"></i>
+                    ${busy ? '正在更新…' : replaceState.backupOld ? '备份旧版并更新' : '直接替换更新'}
+                </button>
+            </div>
+        </div>`;
+
+    if (isUrl && !busy) {
+        const inp = refs.repOverlay.querySelector('.st-rep-url-input');
+        if (inp instanceof HTMLInputElement) {
+            inp.focus();
+            inp.select();
+        }
+    }
+}
+
+async function executeReplaceCharacter() {
+    const ch = getChar();
+    if (!ch || !replaceState || replaceState.busy) return;
+
+    const isUrl = replaceState.mode === 'url';
+    if (isUrl) {
+        const urlEl = refs.repOverlay?.querySelector('.st-rep-url-input');
+        const nextUrl = String(urlEl?.value ?? replaceState.url ?? '').trim();
+        if (!nextUrl) {
+            toast('warning', '请输入有效的角色卡链接');
+            return;
+        }
+        replaceState.url = nextUrl;
+    }
+
+    await flushPendingSave();
+
+    const targetAvatar = ch.avatar;
+    const oldDisplayName = ch.name || targetAvatar;
+    replaceState.busy = true;
+    renderReplaceOverlay();
+
+    try {
+        const outcome = isUrl
+            ? await updateExistingCharacterFromUrl({
+                  targetChar: ch,
+                  url: replaceState.url,
+                  backupOld: Boolean(replaceState.backupOld),
+                  worldPolicy: replaceState.worldPolicy,
+              })
+            : await updateExistingCharacter({
+                  targetChar: ch,
+                  file: replaceState.file,
+                  backupOld: Boolean(replaceState.backupOld),
+                  worldPolicy: replaceState.worldPolicy,
+              });
+
+        const chars = getCtx()?.characters ?? [];
+        const newIdx = chars.findIndex(c => c?.avatar === outcome.avatar);
+        if (newIdx >= 0) currentIdx = newIdx;
+
+        replaceState = null;
+        renderReplaceOverlay();
+        renderHead();
+        renderBody();
+        notifyChanged();
+
+        const updatedName = getChar()?.name || oldDisplayName;
+        const suffix = outcome.notes?.length ? `（${outcome.notes.join(' · ')}）` : '';
+        toast('success', `已更新角色卡「${updatedName}」${suffix}`);
+    } catch (err) {
+        if (replaceState) {
+            replaceState.busy = false;
+            renderReplaceOverlay();
+        }
+        toast('error', `更新角色卡失败：${err?.message || err}`);
+    }
+}
+
 async function replaceCharWithFile() {
     const ch = getChar();
     if (!ch) return;
     setPopover(null);
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.png,.json,.charx,.yaml,.yml';
-    input.addEventListener('change', async () => {
+    input.accept = '.png,.json,.charx,.yaml,.yml,.byaf';
+    input.addEventListener('change', () => {
         const file = input.files?.[0];
         if (!file) return;
-        try {
-            const mod = await getScriptMod();
-            const map = new Map([[file, ch.avatar]]);
-            await mod.processDroppedFiles([file], map);
-            if (typeof mod.getCharacters === 'function') await mod.getCharacters();
-            renderHead();
-            renderBody();
-            notifyChanged();
-            toast('success', `已用新文件替换「${ch.name}」`);
-        } catch (err) {
-            toast('error', `替换角色卡失败：${err.message}`);
-        }
+        replaceState = {
+            mode: 'file',
+            file,
+            url: '',
+            backupOld: true,
+            worldPolicy: 'import-new',
+            busy: false,
+        };
+        renderReplaceOverlay();
     });
     input.click();
 }
 
 async function replaceCharWithUrl() {
     const ch = getChar();
-    const ctx = getCtx();
-    if (!ch || !ctx) return;
+    if (!ch) return;
     setPopover(null);
-    const existingUrl = getCharSourceUrl(ch);
-    let url = '';
-    if (typeof ctx.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
-        const res = await ctx.callGenericPopup('输入用于替换或更新此角色卡的链接（保留现有聊天记录）：', ctx.POPUP_TYPE.INPUT, existingUrl, {
-            okButton: '替换更新',
-            cancelButton: '取消',
-        });
-        url = typeof res === 'string' ? res.trim() : '';
-    } else {
-        url = String(window.prompt('输入角色卡 URL：', existingUrl) ?? '').trim();
-    }
-    if (!url) return;
-
-    try {
-        const mod = await getScriptMod();
-        await mod.importFromExternalUrl(url, { preserveFileName: ch.avatar });
-        if (typeof mod.getCharacters === 'function') await mod.getCharacters();
-        renderHead();
-        renderBody();
-        notifyChanged();
-    } catch (err) {
-        toast('error', `通过 URL 替换失败：${err.message}`);
-    }
+    replaceState = {
+        mode: 'url',
+        file: null,
+        url: getCharSourceUrl(ch),
+        backupOld: true,
+        worldPolicy: 'import-new',
+        busy: false,
+    };
+    renderReplaceOverlay();
 }
 
 function getCharSourceUrl(ch) {
@@ -909,39 +1327,25 @@ async function importEmbeddedLore() {
     setPopover(null);
     try {
         const wi = await getWiMod();
-        const bookName = String(book.name || `${ch.name} 内嵌世界书`).trim();
-        const existingNames = Array.isArray(wi.world_names) ? wi.world_names : [];
-        if (existingNames.includes(bookName)) {
-            let confirmed = false;
-            if (typeof ctx?.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
-                const res = await ctx.callGenericPopup(
-                    `<p style="margin:0 0 6px;">已存在同名世界书 <strong>${esc(bookName)}</strong>。</p><p style="margin:0;opacity:.75;">继续导入将覆盖同名世界书并绑定到当前角色，确定继续吗？</p>`,
-                    ctx.POPUP_TYPE.CONFIRM,
-                    '',
-                    { okButton: '覆盖并绑定', cancelButton: '取消' },
-                );
-                const affirmative = ctx.POPUP_RESULT?.AFFIRMATIVE ?? 1;
-                confirmed = res === affirmative || res === true;
-            } else {
-                confirmed = window.confirm(`已存在同名世界书「${bookName}」，是否覆盖并绑定到当前角色？`);
-            }
-            if (!confirmed) return;
-        }
+        const rawBookName = String(book.name || `${ch.name} 内嵌世界书`).trim();
         const normalizedBook = Array.isArray(book.entries)
             ? book
             : { ...book, entries: Object.values(book.entries) };
         const converted = typeof wi.convertCharacterBook === 'function' ? wi.convertCharacterBook(normalizedBook) : { entries: {} };
         if (typeof wi.saveWorldInfo === 'function') {
-            await wi.saveWorldInfo(bookName, converted, true);
-            await wi.updateWorldInfoList?.();
-            await setPrimaryWorld(bookName, { silent: true });
+            const finalBookName = await saveNewWorldInfoSafely(rawBookName, converted, {
+                wiMod: wi,
+                updateList: true,
+            });
+            await setPrimaryWorld(finalBookName, { silent: true });
             try {
                 const { accountStorage } = await import('/scripts/util/AccountStorage.js');
                 accountStorage.setItem(`AlertWI_${ch.avatar}`, 'true');
             } catch {
                 /* 忽略 */
             }
-            toast('success', `已导入内嵌世界书「${bookName}」并绑定为主世界书`);
+            const note = finalBookName !== rawBookName ? '（重名已自动另存）' : '';
+            toast('success', `已导入内嵌世界书「${finalBookName}」并绑定为主世界书${note}`);
         }
     } catch (err) {
         toast('error', `导入内嵌世界书失败：${err.message}`);
@@ -1259,50 +1663,50 @@ async function executeDeleteCharacter() {
 /* 头部 Popover（标签选择/新建、导出、更多原生功能）                      */
 /* ------------------------------------------------------------------ */
 
-function positionHeaderPopover(popEl, anchorEl) {
-    if (!(popEl instanceof HTMLElement) || !(anchorEl instanceof HTMLElement)) return;
-    const rect = anchorEl.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const popRect = popEl.getBoundingClientRect();
-    const popW = Math.min(Math.max(popRect.width || 184, 168), vw - 16);
-    const popH = Math.min(popRect.height || 180, Math.round(vh * 0.56));
-    let left = rect.left;
-    if (left + popW > vw - 8) left = Math.max(8, rect.right - popW);
-    left = Math.max(8, Math.min(vw - popW - 8, left));
-    let top = rect.bottom + 6;
-    if (top + popH > vh - 12 && rect.top - popH - 6 >= 8) {
-        top = rect.top - popH - 6;
-    }
-    popEl.style.left = `${Math.round(left)}px`;
-    popEl.style.top = `${Math.round(Math.max(8, top))}px`;
-    popEl.style.right = 'auto';
-    popEl.style.bottom = 'auto';
+function positionActivePopover() {
+    if (!refs || !openPopover) return;
+    const popEl =
+        openPopover === 'tags'
+            ? refs.tagPop
+            : openPopover === 'export'
+              ? refs.exportPop
+              : openPopover === 'more'
+                ? refs.morePop
+                : null;
+    if (!popEl || popEl.hidden) return;
+    const anchor =
+        (openPopoverAnchor?.isConnected ? openPopoverAnchor : null) ||
+        refs.head?.querySelector(`[data-head-act="${openPopover}"]`) ||
+        (openPopover === 'tags' ? refs.tags : null);
+    if (!anchor) return;
+    const isMob = window.innerWidth <= 768;
+    const align = openPopover === 'more' ? 'end' : 'start';
+    positionAnchoredPopover(popEl, anchor, {
+        align,
+        preferSide: 'bottom',
+        gap: 6,
+        margin: 8,
+        maxHeight: isMob ? 380 : 420,
+        boundsEl: refs.modal,
+    });
 }
 
 function setPopover(name, anchorEl = null) {
     openPopover = name;
+    openPopoverAnchor = name ? anchorEl : null;
     if (!refs) return;
     refs.tagPop.hidden = name !== 'tags';
     refs.exportPop.hidden = name !== 'export';
     refs.morePop.hidden = name !== 'more';
+    if (!name) {
+        resetAnchoredPopover(refs.tagPop);
+        resetAnchoredPopover(refs.exportPop);
+        resetAnchoredPopover(refs.morePop);
+        return;
+    }
     if (name === 'tags') renderTagPopover();
     if (name === 'more') renderMorePopover();
-
-    const activePop = name === 'export' ? refs.exportPop : name === 'more' ? refs.morePop : null;
-    if (activePop) {
-        if (window.innerWidth <= 768) {
-            const trigger =
-                anchorEl ||
-                refs.head?.querySelector(`[data-head-act="${name}"]`);
-            positionHeaderPopover(activePop, trigger);
-        } else {
-            activePop.style.removeProperty('left');
-            activePop.style.removeProperty('top');
-            activePop.style.removeProperty('right');
-            activePop.style.removeProperty('bottom');
-        }
-    }
+    positionActivePopover();
 }
 
 function renderTagPopover() {
@@ -1358,6 +1762,7 @@ function renderTagPopover() {
             void createAndAttachTag(tagSearchQuery.trim());
         }
     });
+    positionActivePopover();
 }
 
 function renderMorePopover() {
@@ -1383,8 +1788,8 @@ function renderMorePopover() {
         <button type="button" data-more-act="rename"><i class="fa-solid fa-pen"></i>重命名角色卡</button>
         <button type="button" data-more-act="duplicate"><i class="fa-regular fa-clone"></i>复制角色卡</button>
         <div class="st-pop-sep"></div>
-        <button type="button" data-more-act="replace-file"><i class="fa-solid fa-file-arrow-up"></i>替换 / 更新（本地文件）</button>
-        <button type="button" data-more-act="replace-url"><i class="fa-solid fa-link"></i>替换 / 更新（外部链接）</button>
+        <button type="button" data-more-act="replace-file"><i class="fa-solid fa-file-arrow-up"></i>从文件更新角色卡</button>
+        <button type="button" data-more-act="replace-url"><i class="fa-solid fa-link"></i>从链接更新角色卡</button>
         <button type="button" data-more-act="convert-persona"><i class="fa-solid fa-user-plus"></i>转换为用户设定</button>
         <button type="button" data-more-act="import-tags"><i class="fa-solid fa-tags"></i>导入内嵌标签${embedTagCount > 0 ? `（${embedTagCount}）` : ''}</button>
         ${hasEmbedLore ? `<button type="button" data-more-act="import-lore"><i class="fa-solid fa-book-bookmark"></i>导入内嵌世界书</button>` : ''}
@@ -1454,7 +1859,7 @@ function renderStatsCard(ch) {
                     <span><i class="st-r-dot is-user"></i>用户 ${userPct}%（${esc(formatWordCount(st.userChars) || '0字')}）</span>
                 </div>
             </div>`
-                    : `<div class="st-ratio-empty">点击右上角「扫描统计」或进入对话后，将自动汇总角色/用户消息字数与占比。</div>`
+                    : `<div class="st-ratio-empty">点击「扫描统计」或进入对话后，将自动统计字数。</div>`
             }
         </div>`;
 }
@@ -1486,8 +1891,7 @@ async function renameSingleChat(fileName) {
 
     const promptHtml = `
         <h3 style="margin:0 0 8px;">输入聊天的新名称：</h3>
-        <p style="margin:0 0 4px;opacity:.82;font-size:.92em;">注意：与其他聊天记录重名会导致失败。</p>
-        <p style="margin:0;opacity:.72;font-size:.88em;">此举会将此聊天与标记为“检查点”的聊天解绑（无需添加 .jsonl 后缀）。</p>`;
+        <p style="margin:0;opacity:.76;font-size:.9em;">不能与其他存档重名；重命名后将解除检查点关联。</p>`;
 
     let rawNext = '';
     if (typeof ctx?.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
@@ -1497,7 +1901,7 @@ async function renameSingleChat(fileName) {
         });
         rawNext = typeof res === 'string' ? res : '';
     } else {
-        rawNext = String(window.prompt('输入聊天的新名称（无需添加 .jsonl 后缀）：', oldStem) ?? '');
+        rawNext = String(window.prompt('输入聊天的新名称：', oldStem) ?? '');
     }
 
     const nextStem = rawNext.trim().replace(/\.jsonl$/i, '').trim();
@@ -1627,7 +2031,7 @@ async function deleteSingleChat(fileName) {
     const isLatest = cleanStem === String(ch.chat ?? '').replace(/\.jsonl$/i, '').trim();
     const promptHtml = `
         <p style="margin:0 0 6px;">确定要删除聊天记录 <strong>${esc(cleanStem)}</strong> 吗？</p>
-        <p style="margin:0;opacity:.72;">${isLatest ? '这是该角色当前的默认最新存档，删除后酒馆会自动切换到下一条存档或新建空白对话，此操作不可撤销。' : '删除后该聊天记录文件将被永久移除，此操作不可撤销。'}</p>`;
+        <p style="margin:0;opacity:.72;">${isLatest ? '这是当前最新存档，删除后将自动切换至其他存档或新建对话，且无法恢复。' : '删除后该聊天记录将永久移除，无法恢复。'}</p>`;
 
     let confirmed = false;
     if (typeof ctx?.callGenericPopup === 'function' && ctx.POPUP_TYPE) {
@@ -1700,7 +2104,7 @@ function tabChats(ch) {
     if (chatsLoading) {
         listHtml = `<div class="st-d-empty st-chats-loading"><i class="fa-solid fa-spinner fa-spin"></i> 正在加载历史聊天与分支…</div>`;
     } else if (filtered.length === 0) {
-        listHtml = `<div class="st-d-empty">${cachedChats.length === 0 ? '该角色还没有保存的聊天记录，点击下方「进入最新对话」自动新建。' : '没有匹配的聊天记录。'}</div>`;
+        listHtml = `<div class="st-d-empty">${cachedChats.length === 0 ? '还没有聊天记录，点击「进入最新对话」开始聊天。' : '没有匹配的聊天记录。'}</div>`;
     } else {
         listHtml = filtered
             .map(item => {
@@ -2232,12 +2636,16 @@ export async function open(idx, { tab = 'chats' } = {}) {
     tagSearchQuery = '';
     deleteConfirmOpen = false;
     deleteBusy = false;
+    renameState = null;
+    replaceState = null;
     avatarViewerOpen = false;
     avatarUploading = false;
     deletingChatFile = null;
     renamingChatFile = null;
     setPopover(null);
     renderDeleteOverlay();
+    renderRenameOverlay();
+    renderReplaceOverlay();
     renderAvatarOverlay();
 
     root.classList.add('is-open');
@@ -2286,12 +2694,16 @@ export function close() {
     setPopover(null);
     deleteConfirmOpen = false;
     deleteBusy = false;
+    renameState = null;
+    replaceState = null;
     avatarViewerOpen = false;
     avatarUploading = false;
     deletingChatFile = null;
     renamingChatFile = null;
     hydratingAvatar = null;
     renderDeleteOverlay();
+    renderRenameOverlay();
+    renderReplaceOverlay();
     renderAvatarOverlay();
     root.classList.remove('is-open');
     root.setAttribute('aria-hidden', 'true');
@@ -2304,6 +2716,16 @@ export function handleBack() {
     if (avatarViewerOpen) {
         avatarViewerOpen = false;
         renderAvatarOverlay();
+        return true;
+    }
+    if (renameState && !renameState.busy) {
+        renameState = null;
+        renderRenameOverlay();
+        return true;
+    }
+    if (replaceState && !replaceState.busy) {
+        replaceState = null;
+        renderReplaceOverlay();
         return true;
     }
     if (deleteConfirmOpen && !deleteBusy) {
@@ -2356,7 +2778,12 @@ export function mount({
                     <div class="st-d-cover"></div>
                     <div class="st-d-id">
                         <div class="st-d-title-row">
-                            <h3 class="st-d-name"></h3>
+                            <div class="st-d-title-main">
+                                <h3 class="st-d-name"></h3>
+                                <button type="button" class="st-icon-btn st-d-rename-btn" data-head-act="rename" title="重命名角色卡" aria-label="重命名角色卡">
+                                    <i class="fa-solid fa-pen"></i>
+                                </button>
+                            </div>
                             <button type="button" class="st-icon-btn st-d-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
                         </div>
                         <div class="st-d-sub"></div>
@@ -2415,6 +2842,8 @@ export function mount({
             </footer>
 
             <div class="st-del-overlay" hidden></div>
+            <div class="st-del-overlay st-ren-overlay" hidden></div>
+            <div class="st-del-overlay st-rep-overlay" hidden></div>
         </div>
         <div class="st-d-avatar-overlay" hidden></div>`;
 
@@ -2436,7 +2865,9 @@ export function mount({
         tabs: [...root.querySelectorAll('.st-d-tab')],
         openBtn: root.querySelector('[data-act="open-chat"]'),
         saveStatusEl: root.querySelector('.st-d-save-status'),
-        delOverlay: root.querySelector('.st-del-overlay'),
+        delOverlay: root.querySelector('.st-del-overlay:not(.st-rep-overlay):not(.st-ren-overlay)'),
+        renOverlay: root.querySelector('.st-ren-overlay'),
+        repOverlay: root.querySelector('.st-rep-overlay'),
         avatarOverlay: root.querySelector('.st-d-avatar-overlay'),
     };
 
@@ -2461,6 +2892,11 @@ export function mount({
         setPopover(null);
     });
 
+    detailResizeHandler = () => {
+        if (openPopover && isOpen()) positionActivePopover();
+    };
+    window.addEventListener('resize', detailResizeHandler, { passive: true });
+
     /* 头部快捷按钮与标签操作 */
     root.querySelector('.st-d-head').addEventListener('click', event => {
         const avatarAct = event.target.closest('[data-avatar-act]')?.dataset.avatarAct;
@@ -2484,6 +2920,7 @@ export function mount({
         }
 
         const headAct = event.target.closest('[data-head-act]')?.dataset.headAct;
+        if (headAct === 'rename') return void renameCurrentChar();
         if (headAct === 'fav') return void toggleFavorite();
         if (headAct === 'world-tab') {
             setPopover(null);
@@ -2604,6 +3041,84 @@ export function mount({
             renderDeleteOverlay();
         } else if (act === 'confirm') {
             void executeDeleteCharacter();
+        }
+    });
+
+    /* 重命名角色卡弹窗事件 */
+    refs.renOverlay.addEventListener('input', event => {
+        if (!renameState || renameState.busy) return;
+        if (event.target.matches('input[name="ren-name"]')) {
+            renameState.name = event.target.value;
+            if (renameState.error) {
+                renameState.error = '';
+                const errEl = refs.renOverlay.querySelector('.st-ren-err');
+                if (errEl) errEl.remove();
+            }
+        }
+    });
+
+    refs.renOverlay.addEventListener('change', event => {
+        if (!renameState || renameState.busy) return;
+        if (event.target.matches('input[name="ren-chats"]')) {
+            renameState.renameChats = Boolean(event.target.checked);
+        }
+    });
+
+    refs.renOverlay.addEventListener('keydown', event => {
+        if (!renameState || renameState.busy) return;
+        if (event.key === 'Enter' && event.target.matches('input[name="ren-name"]')) {
+            event.preventDefault();
+            void executeRenameCharacter();
+        }
+    });
+
+    refs.renOverlay.addEventListener('click', event => {
+        if (event.target === refs.renOverlay && renameState && !renameState.busy) {
+            renameState = null;
+            renderRenameOverlay();
+            return;
+        }
+        const act = event.target.closest('[data-ren-act]')?.dataset.renAct;
+        if (act === 'cancel' && renameState && !renameState.busy) {
+            renameState = null;
+            renderRenameOverlay();
+        } else if (act === 'confirm') {
+            void executeRenameCharacter();
+        }
+    });
+
+    /* 确认更新角色卡弹窗事件 */
+    refs.repOverlay.addEventListener('change', event => {
+        if (!replaceState || replaceState.busy) return;
+        const target = event.target;
+        if (target.matches('input[name="rep-backup"]')) {
+            replaceState.backupOld = Boolean(target.checked);
+            renderReplaceOverlay();
+        } else if (target.matches('input[name="rep-world"]')) {
+            replaceState.worldPolicy = target.value === 'import-new' ? 'import-new' : 'keep';
+            renderReplaceOverlay();
+        }
+    });
+
+    refs.repOverlay.addEventListener('input', event => {
+        if (!replaceState || replaceState.busy) return;
+        if (event.target.matches('input[name="rep-url"]')) {
+            replaceState.url = event.target.value;
+        }
+    });
+
+    refs.repOverlay.addEventListener('click', event => {
+        if (event.target === refs.repOverlay && replaceState && !replaceState.busy) {
+            replaceState = null;
+            renderReplaceOverlay();
+            return;
+        }
+        const act = event.target.closest('[data-rep-act]')?.dataset.repAct;
+        if (act === 'cancel' && replaceState && !replaceState.busy) {
+            replaceState = null;
+            renderReplaceOverlay();
+        } else if (act === 'confirm') {
+            void executeReplaceCharacter();
         }
     });
 
@@ -2812,6 +3327,12 @@ export function mount({
 }
 
 export function unmount() {
+    if (detailResizeHandler) {
+        window.removeEventListener('resize', detailResizeHandler);
+        detailResizeHandler = null;
+    }
+    openPopover = null;
+    openPopoverAnchor = null;
     root?.remove();
     root = null;
     syncModalOpenClass();

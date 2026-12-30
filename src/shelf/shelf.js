@@ -8,7 +8,7 @@
  *   3. 卡面信息清晰分层：封面显示标题 + 真实标签；底部信息条显示最近时间 + 字数/游玩时长 + 可点击世界书直达。
  */
 
-import { getPrefs, onPrefsChange, setPref, SHELF_MOB_TOOLBAR_MODES } from './prefs.js';
+import { getPref, getPrefs, onPrefsChange, setPref, SHELF_MOB_TOOLBAR_MODES } from './prefs.js';
 import {
     esc,
     coverUrl,
@@ -22,6 +22,8 @@ import {
     getCharacterTags,
     collectShelfTags,
     deleteCharactersSilently,
+    positionAnchoredPopover,
+    resetAnchoredPopover,
 } from './util.js';
 import { syncPopupSkinState } from '../themes/palette.js';
 import {
@@ -35,7 +37,16 @@ import {
     onStatsChange,
 } from './stats.js';
 import { applyBenchDiversifyIfEnabled } from './bench-diversify.js';
-import { setChromeMode, closeActiveWorkspace, dismissStaleThirdPartyOverlays } from '../ui/chrome.js';
+import { saveNewWorldInfoSafely } from './char-update.js';
+import { isBackupTagName } from './sync-store.js';
+import {
+    setChromeMode,
+    closeActiveWorkspace,
+    dismissStaleThirdPartyOverlays,
+    notifyMobileRailScroll,
+    resetMobileRailScroll,
+    setMobileRailHidden,
+} from '../ui/chrome.js';
 import { getUpdateState, onUpdateStateChange, openUpdateModal } from '../ui/updater.js';
 import { getSkinById, getNextSkinId, resolveSkinOptions } from '../themes/registry.js';
 import { bindSwipeDrawer } from '../ui/swipe-drawer.js';
@@ -128,6 +139,8 @@ const state = {
     lastVisibleRows: [],
     lastVisibleAvatars: [],
     hasVisibleWorldSlot: false,
+    hiddenSummary: { count: 0, tags: [], hasQuery: false },
+    hiddenJumpTimer: 0,
     searchFilterTimer: 0,
     resizeRafId: 0,
     unsubUpdater: null,
@@ -279,7 +292,9 @@ function getEffectiveCardWidth(prefs) {
 }
 
 function setMobileSideOpen(open) {
-    state.els?.shelf?.classList.toggle('is-side-open', !!open);
+    const next = Boolean(open);
+    state.els?.shelf?.classList.toggle('is-side-open', next);
+    if (next) setMobileRailHidden(false);
 }
 
 /* ------------------------------------------------------------------ */
@@ -515,6 +530,71 @@ function rowHasAnyTag(rowTags, selectedNames) {
     return false;
 }
 
+function getHiddenTagSet(prefs = getPrefs()) {
+    return new Set(Array.isArray(prefs?.hiddenTags) ? prefs.hiddenTags : []);
+}
+
+function isRowHiddenByTags(row, hiddenTagSet, selectedTags = state.selectedFilterTags) {
+    if (!hiddenTagSet || hiddenTagSet.size === 0 || !row?.tags?.length) return false;
+    let hitHidden = false;
+    for (let i = 0; i < row.tags.length; i++) {
+        const name = row.tags[i].name;
+        if (!hiddenTagSet.has(name)) continue;
+        if (selectedTags && selectedTags.has(name)) return false;
+        hitHidden = true;
+    }
+    return hitHidden;
+}
+
+function toggleHiddenTag(tagName, forceHidden = null) {
+    if (!tagName) return;
+    const cur = getPref('hiddenTags');
+    const exists = cur.includes(tagName);
+    const nextHidden = forceHidden === null ? !exists : Boolean(forceHidden);
+    if (nextHidden === exists) return;
+    const next = nextHidden ? [...cur, tagName] : cur.filter(n => n !== tagName);
+    setPref('hiddenTags', next);
+    const label = tagName.replace(/\u200B/g, '');
+    toast('info', nextHidden ? `已在首页隐藏标签「${label}」` : `已取消隐藏标签「${label}」`);
+    if (state.tagMgrOpen) renderTagManager();
+}
+
+function formatHiddenTagSummary(hiddenTags) {
+    if (!Array.isArray(hiddenTags) || hiddenTags.length === 0) return '';
+    const clean = hiddenTags.map(t => t.name.replace(/\u200B/g, ''));
+    if (clean.length === 1) return `「${clean[0]}」`;
+    if (clean.length === 2) return `「${clean[0]}」「${clean[1]}」`;
+    return `「${clean[0]}」「${clean[1]}」等 ${clean.length} 个标签`;
+}
+
+function jumpToHiddenTagsInSidebar() {
+    const els = state.els;
+    if (!els) return;
+    const isMob = window.innerWidth <= MOB_BP_PX;
+    if (isMob) {
+        setMobileSideOpen(true);
+    }
+    const focusTarget = () => {
+        const target =
+            els.sideScroll?.querySelector('.st-col-hidden-tags') ||
+            els.sideScroll?.querySelector('.st-col-tags-zone');
+        if (!target) return;
+        target.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        target.classList.remove('is-jump-highlight');
+        void target.offsetWidth;
+        target.classList.add('is-jump-highlight');
+        window.clearTimeout(state.hiddenJumpTimer);
+        state.hiddenJumpTimer = window.setTimeout(() => {
+            target.classList.remove('is-jump-highlight');
+        }, 1600);
+    };
+    if (isMob) {
+        window.setTimeout(focusTarget, 120);
+    } else {
+        requestAnimationFrame(focusTarget);
+    }
+}
+
 function getVisibleRows(snap = getShelfSnap()) {
     const q = state.query.trim().toLowerCase();
     const hasTagFilter = state.selectedFilterTags.size > 0;
@@ -522,9 +602,12 @@ function getVisibleRows(snap = getShelfSnap()) {
     const isOrMode = state.tagFilterMode === 'or';
     const onlyFav = state.onlyFav;
     const onlyRecent = state.filter === 'recent';
+    const hiddenTagSet = getHiddenTagSet();
 
     const items = snap.items;
     const rows = [];
+    let hiddenCount = 0;
+    const hiddenTagCounts = new Map();
 
     for (let i = 0; i < items.length; i++) {
         const row = items[i];
@@ -538,8 +621,27 @@ function getVisibleRows(snap = getShelfSnap()) {
             if (!matched) continue;
         }
         if (q && !row.searchHaystack.includes(q)) continue;
+        if (hiddenTagSet.size > 0 && isRowHiddenByTags(row, hiddenTagSet, state.selectedFilterTags)) {
+            hiddenCount += 1;
+            for (let j = 0; j < row.tags.length; j++) {
+                const t = row.tags[j];
+                if (!hiddenTagSet.has(t.name)) continue;
+                const entry = hiddenTagCounts.get(t.name);
+                if (entry) {
+                    entry.count += 1;
+                } else {
+                    hiddenTagCounts.set(t.name, { count: 1, color: t.color || '' });
+                }
+            }
+            continue;
+        }
         rows.push(row);
     }
+
+    const hiddenTags = [...hiddenTagCounts.entries()]
+        .map(([name, info]) => ({ name, count: info.count, color: info.color }))
+        .sort((a, b) => b.count - a.count || zhCollator.compare(a.name, b.name));
+    state.hiddenSummary = { count: hiddenCount, tags: hiddenTags, hasQuery: Boolean(q) };
 
     const byNameAsc = (a, b) => zhCollator.compare(a.nameStr, b.nameStr);
     const byNameDesc = (a, b) => zhCollator.compare(b.nameStr, a.nameStr);
@@ -680,10 +782,30 @@ function renderSidebar(snap = getShelfSnap()) {
     const els = state.els;
     if (!els) return;
 
-    const totalCount = snap.totalCount;
-    const favCount = snap.favCount;
-    const recentCount = snap.recentCount;
+    const hiddenTagSet = getHiddenTagSet();
+    let totalCount = snap.totalCount;
+    let favCount = snap.favCount;
+    let recentCount = snap.recentCount;
+    if (hiddenTagSet.size > 0) {
+        totalCount = 0;
+        favCount = 0;
+        recentCount = 0;
+        for (let i = 0; i < snap.items.length; i++) {
+            const row = snap.items[i];
+            if (isRowHiddenByTags(row, hiddenTagSet, null)) continue;
+            totalCount += 1;
+            if (row.fav) favCount += 1;
+            if (row.lastChatTs > 0) recentCount += 1;
+        }
+    }
+
     const tagList = snap.tagList;
+    const visibleTagList = [];
+    const hiddenTagList = [];
+    for (const tag of tagList) {
+        if (hiddenTagSet.has(tag.name)) hiddenTagList.push(tag);
+        else visibleTagList.push(tag);
+    }
     getSelectedTagObjects(); // 清理已失效标签 ID
 
     els.shelf.classList.toggle('is-tag-selecting', state.tagSelectMode);
@@ -731,25 +853,29 @@ function renderSidebar(snap = getShelfSnap()) {
             </div>
             <div class="st-drag-tag-tip"><i class="fa-solid fa-tags"></i> ${dragCharCount > 1 ? `拖到下方标签，为 ${dragCharCount} 张角色卡添加标签` : '拖到下方标签或「新建」添加标签'}</div>`;
 
-    if (tagList.length > 0) {
-        html += `<div class="st-col-group">`;
-        for (const tag of tagList) {
-            const active = state.selectedFilterTags.has(tag.name);
-            const selected = state.tagSelectMode && state.selectedTagIds.has(tag.id);
-            html += `
-                <div class="st-shelf-item st-shelf-tag-item${active ? ' is-active' : ''}${selected ? ' is-tag-selected' : ''}" role="button" tabindex="0" draggable="true" data-tag="${esc(tag.name)}" data-tag-id="${esc(tag.id)}" data-drop-tag="${esc(tag.name)}" data-drop-tag-order="${esc(tag.id)}" title="${esc(tag.name)}">
-                    <span class="st-sel-chk st-tag-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
-                    <span class="st-tag-dot"${tag.color ? ` style="background:${esc(tag.color)}"` : ''}></span>
-                    <span class="st-shelf-item-name">${esc(tag.name)}</span>
-                    <span class="st-shelf-drop-badge">${tagDropText}</span>
-                    <span class="st-shelf-item-count">${tag.count}</span>
-                    <button type="button" class="st-tag-quick-del" data-quick-del-tag="${esc(tag.id)}" title="删除标签「${esc(tag.name)}」">
-                        <i class="fa-solid fa-trash-can"></i>
-                    </button>
-                </div>`;
-        }
-        html += `</div>`;
-    } else {
+    const renderTagRow = (tag, isHidden) => {
+        const active = state.selectedFilterTags.has(tag.name);
+        const isProtected = isBackupTagName(tag.name);
+        const selected = state.tagSelectMode && state.selectedTagIds.has(tag.id);
+        const cleanName = tag.name.replace(/\u200B/g, '');
+        const rowTitle = isHidden
+            ? `点击单独显示「${cleanName}」（已在首页隐藏）`
+            : isProtected
+              ? '自动备份标签（不可删除）'
+              : cleanName;
+        return `
+            <div class="st-shelf-item st-shelf-tag-item${active ? ' is-active' : ''}${selected ? ' is-tag-selected' : ''}${isProtected ? ' is-protected' : ''}${isHidden ? ' is-hidden-tag' : ''}" role="button" tabindex="0" draggable="true" data-tag="${esc(tag.name)}" data-tag-id="${esc(tag.id)}" data-drop-tag="${esc(tag.name)}" data-drop-tag-order="${esc(tag.id)}" title="${esc(rowTitle)}">
+                <span class="st-sel-chk st-tag-sel-chk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
+                <span class="st-tag-dot"${tag.color ? ` style="background:${esc(tag.color)}"` : ''}></span>
+                <span class="st-shelf-item-name">${esc(tag.name)}</span>
+                <span class="st-shelf-drop-badge">${tagDropText}</span>
+                <span class="st-shelf-item-count">${tag.count}</span>
+            </div>`;
+    };
+
+    if (visibleTagList.length > 0) {
+        html += `<div class="st-col-group">${visibleTagList.map(t => renderTagRow(t, false)).join('')}</div>`;
+    } else if (hiddenTagList.length === 0) {
         html += `
             <button type="button" class="st-col-drop-empty" data-act="create-tag" data-drop-create-tag="1">
                 <i class="fa-solid fa-plus"></i>
@@ -757,15 +883,30 @@ function renderSidebar(snap = getShelfSnap()) {
             </button>`;
     }
 
+    if (hiddenTagList.length > 0) {
+        html += `
+            <div class="st-col-hidden-tags">
+                <div class="st-col-hidden-head">
+                    <span class="st-col-hidden-lab">
+                        <i class="fa-regular fa-eye-slash" aria-hidden="true"></i>
+                        <span>已隐藏（${hiddenTagList.length}）</span>
+                    </span>
+                    <button type="button" class="st-col-hidden-all" data-act="manage-tags" title="在标签管理中取消隐藏">取消隐藏</button>
+                </div>
+                <div class="st-col-group">${hiddenTagList.map(t => renderTagRow(t, true)).join('')}</div>
+            </div>`;
+    }
+
     html += `</div>`;
     els.sideScroll.innerHTML = html;
 
     if (els.mobChips) {
+        const mobTagList = tagList.filter(t => !hiddenTagSet.has(t.name) || state.selectedFilterTags.has(t.name));
         const chips = [
             `<button type="button" class="st-mchip${isAllActive ? ' is-active' : ''}" data-filter="all">全部 (${totalCount})</button>`,
             `<button type="button" class="st-mchip${state.onlyFav ? ' is-active' : ''}" data-filter="fav"><i class="fa-solid fa-star"></i> 收藏 (${favCount})</button>`,
             `<button type="button" class="st-mchip${state.filter === 'recent' ? ' is-active' : ''}" data-filter="recent">最近 (${recentCount})</button>`,
-            ...tagList.slice(0, 12).map(
+            ...mobTagList.slice(0, 12).map(
                 tag =>
                     `<button type="button" class="st-mchip${state.selectedFilterTags.has(tag.name) ? ' is-active' : ''}" data-tag="${esc(tag.name)}">${
                         tag.color ? `<span class="st-tag-dot" style="background:${esc(tag.color)}"></span>` : ''
@@ -790,6 +931,9 @@ function renderTagBatchBar(tagList = getShelfSnap().tagList) {
     const selCount = state.selectedTagIds.size;
     const allSelected = tagList.length > 0 && tagList.every(t => state.selectedTagIds.has(t.id));
     const charSelCount = state.charSelectMode ? state.selectedCharAvatars.size : 0;
+    const hiddenTagSet = getHiddenTagSet();
+    const selTags = selCount > 0 ? getSelectedTagObjects() : [];
+    const allSelHidden = selTags.length > 0 && selTags.every(t => hiddenTagSet.has(t.name));
 
     const paletteHtml = state.tagBatchColorOpen && selCount > 0
         ? `<div class="st-tbar-palette">
@@ -829,6 +973,9 @@ function renderTagBatchBar(tagList = getShelfSnap().tagList) {
                        }
                        <button type="button" class="st-tbar-btn${state.tagBatchColorOpen ? ' is-active' : ''}" data-tbar="color"${selCount === 0 ? ' disabled' : ''} title="批量设置颜色">
                            <i class="fa-solid fa-palette"></i><span>改色</span>
+                       </button>
+                       <button type="button" class="st-tbar-btn" data-tbar="toggle-hide"${selCount === 0 ? ' disabled' : ''} title="${allSelHidden ? '在首页取消隐藏所选标签' : '在首页隐藏所选标签'}">
+                           <i class="fa-regular ${allSelHidden ? 'fa-eye' : 'fa-eye-slash'}"></i><span>${allSelHidden ? '取消隐藏' : '隐藏'}</span>
                        </button>
                        <button type="button" class="st-tbar-btn" data-tbar="merge"${selCount < 2 ? ' disabled' : ''} title="合并选中的多个标签">
                            <i class="fa-solid fa-code-merge"></i><span>合并</span>
@@ -1091,6 +1238,7 @@ function resetMobTrayFold() {
     if (mobFold.isMobile && mobFold.mode === 'scroll') {
         applyMobTrayFoldVisuals();
     }
+    resetMobileRailScroll(state.els?.mainScroll);
 }
 
 function syncMobTrayScrollAnchor() {
@@ -1102,6 +1250,7 @@ function syncMobTrayScrollAnchor() {
         mobFold.scrollCollapsed = false;
         mobFold.scrollFloating = false;
         applyMobTrayFoldVisuals();
+        resetMobileRailScroll(state.els?.mainScroll);
     }
 }
 
@@ -1364,7 +1513,7 @@ function scheduleCoverWarmup(rows, startIdx, endIdx) {
 
     const pushCandidate = idx => {
         const row = rows[idx];
-        const url = row ? coverUrl(row.ch) : '';
+        const url = row?.ch ? coverUrl(row.ch) : '';
         if (url && !vgrid.warmedUrls.has(url)) {
             nextQueue.push({ url, idx, seq });
         }
@@ -1455,18 +1604,33 @@ function buildSliceHtml(
     let html = '';
     if (prefs.view === 'list') {
         for (let i = startIdx; i < endIdx; i++) {
+            const item = rows[i];
+            if (item?.isHiddenTail) {
+                html += hiddenTailCardHtml(item.hiddenSummary, 'list', { hasWorldSlot });
+                continue;
+            }
             const highPriority = i >= highStart && i < highEnd;
-            html += listRowHtml(rows[i], lastAvatar, { deferImg, highPriority });
+            html += listRowHtml(item, lastAvatar, { deferImg, highPriority });
         }
     } else if (prefs.view === 'grid') {
         for (let i = startIdx; i < endIdx; i++) {
+            const item = rows[i];
+            if (item?.isHiddenTail) {
+                html += hiddenTailCardHtml(item.hiddenSummary, 'grid', { hasWorldSlot });
+                continue;
+            }
             const highPriority = i >= highStart && i < highEnd;
-            html += detailCardHtml(rows[i], lastAvatar, { deferImg, highPriority });
+            html += detailCardHtml(item, lastAvatar, { deferImg, highPriority });
         }
     } else {
         for (let i = startIdx; i < endIdx; i++) {
+            const item = rows[i];
+            if (item?.isHiddenTail) {
+                html += hiddenTailCardHtml(item.hiddenSummary, 'cover', { hasWorldSlot });
+                continue;
+            }
             const highPriority = i >= highStart && i < highEnd;
-            html += coverCardHtml(rows[i], lastAvatar, prefs, { deferImg, hasWorldSlot, highPriority });
+            html += coverCardHtml(item, lastAvatar, prefs, { deferImg, hasWorldSlot, highPriority });
         }
     }
     return html;
@@ -1696,6 +1860,7 @@ function handleMainScroll() {
     if (!scrollEl) return;
     const st = scrollEl.scrollTop;
     onMobTrayScroll(st);
+    notifyMobileRailScroll(scrollEl);
     if (!vgrid.active) return;
     const now = performance.now();
     const delta = st - vgrid.lastScrollTop;
@@ -1888,6 +2053,79 @@ function listRowHtml({ ch, idx, tags, stats }, lastAvatar, { deferImg = false, h
         </div>`;
 }
 
+function hiddenTailCardHtml(summary, view, { hasWorldSlot = false } = {}) {
+    const count = Number(summary?.count) || 0;
+    const tags = Array.isArray(summary?.tags) ? summary.tags : [];
+    const tagSummary = formatHiddenTagSummary(tags);
+    const titleText = summary?.hasQuery ? `已隐藏 ${count} 张匹配角色卡` : `已隐藏 ${count} 张角色卡`;
+    const subText = tagSummary ? `来自 ${tagSummary}` : '来自已隐藏标签';
+    const tagChips = tags
+        .slice(0, 2)
+        .map(t => `<span class="st-chip">${esc(t.name)}</span>`)
+        .join('');
+    const extraTags = tags.length > 2 ? `<span class="st-chip">+${tags.length - 2}</span>` : '';
+
+    if (view === 'list') {
+        return `
+            <div class="st-row st-hidden-tail-card st-htail-row" role="button" tabindex="0" data-act="jump-hidden-sidebar" draggable="false" title="${esc(titleText)}，点击前往侧边栏查看或取消隐藏">
+                <span class="st-row-cover st-htail-rcover" aria-hidden="true">
+                    <i class="fa-regular fa-eye-slash"></i>
+                </span>
+                <span class="st-row-main">
+                    <span class="st-row-title">
+                        <span class="st-row-name">${esc(titleText)}</span>
+                        ${tagChips}${extraTags}
+                    </span>
+                    <span class="st-row-meta">${esc(subText)} · 可在侧边栏单独显示或取消隐藏</span>
+                </span>
+                <span class="st-row-actions">
+                    <span class="st-btn st-btn-ghost st-htail-list-btn">前往侧栏 <i class="fa-solid fa-arrow-right"></i></span>
+                </span>
+            </div>`;
+    }
+
+    if (view === 'grid') {
+        return `
+            <div class="st-gcard st-hidden-tail-card st-htail-gcard" role="button" tabindex="0" data-act="jump-hidden-sidebar" draggable="false" title="${esc(titleText)}，点击前往侧边栏查看或取消隐藏">
+                <span class="st-gcard-thumb st-htail-thumb" aria-hidden="true">
+                    <i class="fa-regular fa-eye-slash"></i>
+                </span>
+                <span class="st-gcard-body st-htail-gbody">
+                    <span class="st-gcard-head">
+                        <span class="st-gcard-name">${esc(titleText)}</span>
+                    </span>
+                    <span class="st-gcard-sub">${esc(subText)} · 在侧边栏查看或恢复</span>
+                    <span class="st-gcard-tags">
+                        ${tagChips}${extraTags}
+                        <span class="st-htail-inline-cta">前往侧栏 <i class="fa-solid fa-arrow-right"></i></span>
+                    </span>
+                </span>
+            </div>`;
+    }
+
+    return `
+        <article class="st-book-card st-hidden-tail-card st-htail-cover" data-act="jump-hidden-sidebar" draggable="false">
+            <div class="st-book st-hidden-tail-book" role="button" tabindex="0" title="${esc(titleText)}，点击前往侧边栏查看或取消隐藏">
+                <div class="st-htail-cover-body">
+                    <span class="st-htail-ico" aria-hidden="true"><i class="fa-regular fa-eye-slash"></i></span>
+                    <div class="st-htail-title">${esc(titleText)}</div>
+                    <div class="st-htail-sub">${esc(subText)}</div>
+                    <span class="st-htail-cta">前往侧栏 <i class="fa-solid fa-arrow-right"></i></span>
+                </div>
+            </div>
+            <div class="st-book-foot">
+                <div class="st-book-foot-row">
+                    <span class="st-bf-time">可在侧栏单独查看</span>
+                </div>
+                ${
+                    hasWorldSlot
+                        ? `<span class="st-bf-world is-placeholder" aria-hidden="true"><i class="fa-solid fa-book-atlas"></i><span>&nbsp;</span></span>`
+                        : ''
+                }
+            </div>
+        </article>`;
+}
+
 function renderActiveTagsBar() {
     const bar = state.els?.activeTagsBar;
     if (!bar) return;
@@ -1901,6 +2139,7 @@ function renderActiveTagsBar() {
     }
 
     const ctx = getCtx();
+    const hiddenTagSet = getHiddenTagSet();
     const colorByName = new Map();
     for (const t of ctx?.tags ?? []) {
         if (t?.name && t.color) colorByName.set(t.name, t.color);
@@ -1921,11 +2160,19 @@ function renderActiveTagsBar() {
         names
             .map(name => {
                 const color = colorByName.get(name) || '';
+                const isHidden = hiddenTagSet.has(name);
+                const cleanName = name.replace(/\u200B/g, '');
                 return `
-                <span class="st-atag-pill">
+                <span class="st-atag-pill${isHidden ? ' is-hidden-tag' : ''}">
+                    ${isHidden ? `<i class="fa-regular fa-eye-slash st-atag-hico" title="已在首页隐藏"></i>` : ''}
                     ${color ? `<span class="st-tag-dot" style="background:${esc(color)}"></span>` : ''}
                     <span>${esc(name)}</span>
-                    <button type="button" class="st-atag-rm" data-atag-rm="${esc(name)}" title="移除标签筛选「${esc(name)}」" aria-label="移除 ${esc(name)}">
+                    ${
+                        isHidden
+                            ? `<button type="button" class="st-atag-unhide" data-atag-unhide="${esc(name)}" title="在首页取消隐藏「${esc(cleanName)}」">取消隐藏</button>`
+                            : ''
+                    }
+                    <button type="button" class="st-atag-rm" data-atag-rm="${esc(name)}" title="移除标签筛选「${esc(cleanName)}」" aria-label="移除 ${esc(cleanName)}">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </span>`;
@@ -2005,7 +2252,11 @@ function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
         resetMobTrayFold();
     }
 
-    if (rows.length === 0) {
+    const hiddenSummary = state.hiddenSummary;
+    const renderItems =
+        hiddenSummary?.count > 0 ? [...rows, { isHiddenTail: true, hiddenSummary }] : rows;
+
+    if (renderItems.length === 0) {
         vgrid.active = false;
         vgrid.rows = [];
         vgrid.renderSeq += 1;
@@ -2022,21 +2273,21 @@ function renderMain(snap = getShelfSnap(), { resetScroll = false } = {}) {
                 <div class="st-empty-title">${emptyTitle}</div>
                 <div class="st-empty-desc">${emptyDesc}</div>
             </div>`;
-    } else if (rows.length <= VIRTUAL_THRESHOLD) {
+    } else if (renderItems.length <= VIRTUAL_THRESHOLD) {
         vgrid.active = false;
-        vgrid.rows = rows;
+        vgrid.rows = renderItems;
         vgrid.renderSeq += 1;
         cancelCoverWarmup();
         clearVirtualGridInlineStyles();
-        els.grid.innerHTML = buildSliceHtml(rows, 0, rows.length, lastAvatar, prefs, {
+        els.grid.innerHTML = buildSliceHtml(renderItems, 0, renderItems.length, lastAvatar, prefs, {
             deferImg: false,
             hasWorldSlot: state.hasVisibleWorldSlot,
             highStart: 0,
-            highEnd: Math.min(rows.length, 18),
+            highEnd: Math.min(renderItems.length, 18),
         });
     } else {
         vgrid.active = true;
-        vgrid.rows = rows;
+        vgrid.rows = renderItems;
         vgrid.view = prefs.view;
         vgrid.lastAvatar = lastAvatar;
         vgrid.hasWorldSlot = state.hasVisibleWorldSlot;
@@ -2129,7 +2380,7 @@ function renderCharBatchBar(visibleRows = state.lastVisibleRows, snap = getShelf
                 <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="tags"${selCount === 0 ? ' disabled' : ''}>
                     <i class="fa-solid fa-tags"></i><span>添加标签</span>
                 </button>
-                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="bind-embedded-worlds"${selCount === 0 ? ' disabled' : ''} title="为已选中且未绑定世界书的角色卡一键导入并绑定内嵌世界书">
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-cbar="bind-embedded-worlds"${selCount === 0 ? ' disabled' : ''} title="为未绑定世界书的选中角色导入内嵌世界书">
                     <i class="fa-solid fa-book-bookmark"></i><span>绑定内嵌世界书</span>
                 </button>
                 ${
@@ -2439,7 +2690,11 @@ async function confirmDialog(message, okText = '确认删除') {
 function deleteTagsByIds(ids) {
     const ctx = getCtx();
     if (!ctx || !Array.isArray(ctx.tags)) return 0;
-    const idSet = new Set((ids ?? []).filter(Boolean));
+    const protectedIds = new Set();
+    for (const t of ctx.tags) {
+        if (t?.id && isBackupTagName(t.name)) protectedIds.add(t.id);
+    }
+    const idSet = new Set((ids ?? []).filter(id => id && !protectedIds.has(id)));
     if (idSet.size === 0) return 0;
 
     const deletedNames = new Set();
@@ -2478,6 +2733,12 @@ function deleteTagsByIds(ids) {
         }
     }
 
+    const curHidden = getPref('hiddenTags');
+    const nextHidden = curHidden.filter(name => !deletedNames.has(name));
+    if (nextHidden.length !== curHidden.length) {
+        setPref('hiddenTags', nextHidden);
+    }
+
     ctx.saveSettingsDebounced?.();
     render();
     if (state.tagMgrOpen) renderTagManager();
@@ -2505,6 +2766,10 @@ async function confirmQuickDeleteTag(tagId) {
     const ctx = getCtx();
     const tag = (ctx?.tags ?? []).find(t => t?.id === tagId);
     if (!tag) return;
+    if (isBackupTagName(tag.name)) {
+        toast('info', '自动备份标签不可删除');
+        return;
+    }
     const ok = await confirmDialog(`确定删除标签「${tag.name}」吗？\n仅移除此标签及角色卡上的标记，不会删除任何角色卡。`, '删除标签');
     if (!ok) return;
     if (deleteTagsByIds([tagId]) > 0) {
@@ -2943,6 +3208,16 @@ async function batchMergeTags(tagIds) {
             if (state.selectedFilterTags.delete(t.name)) hit = true;
         }
         if (hit) state.selectedFilterTags.add(targetTag.name);
+    }
+
+    const curHidden = getPref('hiddenTags');
+    const mergedNames = new Set(tags.map(t => t.name));
+    if (curHidden.some(n => mergedNames.has(n))) {
+        const nextHidden = curHidden.filter(n => !mergedNames.has(n));
+        if (curHidden.includes(targetTag.name) && !nextHidden.includes(targetTag.name)) {
+            nextHidden.push(targetTag.name);
+        }
+        setPref('hiddenTags', nextHidden);
     }
 
     ctx.saveSettingsDebounced?.();
@@ -3866,7 +4141,7 @@ function renderBatchLoreListOnly() {
                 ? state.batchLoreSkippedBound > 0
                     ? '所有携带内嵌世界书的角色卡均已绑定，无需处理。'
                     : state.batchLoreDanglingCount > 0 && !state.batchLoreIncludeDangling
-                      ? '没有完全未绑定的角色卡；勾选上方「含失效绑定」可为原世界书已删除的角色重新绑定。'
+                      ? '暂无未绑定的角色卡；勾选「含失效绑定」可修复已丢失的世界书绑定。'
                       : '没有需要绑定内嵌世界书的角色卡。'
                 : '没有匹配的角色卡或世界书。';
         listEl.innerHTML = `<div class="st-bl-empty">${esc(emptyText)}</div>`;
@@ -4105,24 +4380,27 @@ async function executeBatchBindEmbeddedWorlds() {
                         ? wiMod.convertCharacterBook(normalizedBook)
                         : { entries: {} };
                 if (typeof wiMod.saveWorldInfo !== 'function') {
-                    throw new Error('当前版本不支持保存世界书接口');
+                    throw new Error('当前酒馆版本暂不支持保存世界书');
                 }
-                await wiMod.saveWorldInfo(item.targetName, converted, true);
+                const safeWorldName = await saveNewWorldInfoSafely(item.targetName, converted, {
+                    wiMod,
+                    updateList: false,
+                });
 
                 const res = await fetch('/api/characters/merge-attributes', {
                     method: 'POST',
                     headers,
                     body: JSON.stringify({
                         avatar: ch.avatar,
-                        data: { extensions: { world: item.targetName } },
+                        data: { extensions: { world: safeWorldName } },
                     }),
                 });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
                 ch.data = ch.data || {};
                 ch.data.extensions = ch.data.extensions || {};
-                ch.data.extensions.world = item.targetName;
-                existingWorldSet?.add(item.targetName);
+                ch.data.extensions.world = safeWorldName;
+                existingWorldSet?.add(safeWorldName);
                 try {
                     accountStorage?.setItem?.(`AlertWI_${ch.avatar}`, 'true');
                 } catch {
@@ -4153,7 +4431,7 @@ async function executeBatchBindEmbeddedWorlds() {
         } else if (boundCount > 0) {
             toast('success', `已为 ${boundCount} 张角色卡导入并绑定内嵌世界书${state.batchLoreCancel ? '（已停止剩余）' : ''}`);
         } else {
-            toast('info', parts.join('，') || '未发生绑定变更');
+            toast('info', parts.join('，') || '没有需要更新的绑定');
         }
     } catch (err) {
         toast('error', `批量绑定内嵌世界书失败：${err?.message || err}`);
@@ -4279,9 +4557,10 @@ function renderTagManager() {
     const allTags = collectShelfTags(list, ctx);
     const q = state.tagMgrQuery.trim().toLowerCase();
     const filtered = q ? allTags.filter(t => t.name.toLowerCase().includes(q)) : allTags;
-    const unusedTags = allTags.filter(t => t.count === 0);
+    const unusedTags = allTags.filter(t => t.count === 0 && !isBackupTagName(t.name));
+    const selectableFiltered = filtered.filter(t => !isBackupTagName(t.name));
     const allVisibleSelected =
-        filtered.length > 0 && filtered.every(t => state.tagMgrSelected.has(t.id));
+        selectableFiltered.length > 0 && selectableFiltered.every(t => state.tagMgrSelected.has(t.id));
 
     const countEl = root.querySelector('.st-tm-total');
     if (countEl) countEl.textContent = `${allTags.length} 个`;
@@ -4319,9 +4598,14 @@ function renderTagManager() {
         return;
     }
 
+    const hiddenTagSet = getHiddenTagSet();
+
     listEl.innerHTML = filtered
         .map(tag => {
-            const checked = state.tagMgrSelected.has(tag.id);
+            const isProtected = isBackupTagName(tag.name);
+            const isHidden = hiddenTagSet.has(tag.name);
+            const cleanName = tag.name.replace(/\u200B/g, '');
+            const checked = !isProtected && state.tagMgrSelected.has(tag.id);
             const colorOpen = state.tagMgrColorId === tag.id;
             const paletteHtml = colorOpen
                 ? `<div class="st-tm-palette">
@@ -4337,24 +4621,31 @@ function renderTagManager() {
                 : '';
 
             return `
-                <div class="st-tm-item${checked ? ' is-selected' : ''}" data-tm-id="${esc(tag.id)}">
+                <div class="st-tm-item${checked ? ' is-selected' : ''}${isProtected ? ' is-protected' : ''}${isHidden ? ' is-hidden-tag' : ''}" data-tm-id="${esc(tag.id)}">
                     <div class="st-tm-row">
-                        <input type="checkbox" class="st-tm-chk" data-tm-chk="${esc(tag.id)}"${checked ? ' checked' : ''}>
+                        <input type="checkbox" class="st-tm-chk" data-tm-chk="${esc(tag.id)}"${checked ? ' checked' : ''}${isProtected ? ' disabled title="系统备份标签不可批量删除"' : ''}>
                         <button type="button" class="st-tm-color-btn" data-tm-color-toggle="${esc(tag.id)}" title="点击修改标签颜色" style="${tag.color ? `background:${esc(tag.color)}` : ''}"></button>
-                        <input type="text" class="st-tm-name-in" data-tm-rename="${esc(tag.id)}" value="${esc(tag.name)}" aria-label="标签名称">
+                        <input type="text" class="st-tm-name-in" data-tm-rename="${esc(tag.id)}" value="${esc(tag.name)}" aria-label="标签名称"${isProtected ? ' readonly title="自动备份标签不可改名"' : ''}>
                         <button type="button" class="st-tm-count${tag.count === 0 ? ' is-zero' : ''}" data-tm-jump="${esc(tag.name)}" title="在书架中筛选此标签">
                             ${tag.count} 张卡
                         </button>
+                        <button type="button" class="st-icon-btn st-tm-op st-tm-hide-btn${isHidden ? ' is-hidden' : ''}" data-tm-hide="${esc(tag.name)}" title="${isHidden ? `取消首页隐藏「${esc(cleanName)}」` : `在首页隐藏「${esc(cleanName)}」`}">
+                            <i class="fa-regular ${isHidden ? 'fa-eye' : 'fa-eye-slash'}"></i>
+                        </button>
                         ${
-                            tag.count > 0
+                            tag.count > 0 && !isProtected
                                 ? `<button type="button" class="st-icon-btn st-tm-op" data-tm-unbind="${esc(tag.id)}" title="清空此标签下的角色绑定（保留标签）">
                                        <i class="fa-solid fa-link-slash"></i>
                                    </button>`
                                 : `<span class="st-tm-op-ph"></span>`
                         }
-                        <button type="button" class="st-icon-btn st-tm-op is-danger" data-tm-del="${esc(tag.id)}" title="删除标签「${esc(tag.name)}」">
-                            <i class="fa-solid fa-trash-can"></i>
-                        </button>
+                        ${
+                            isProtected
+                                ? `<span class="st-icon-btn st-tm-op" title="自动备份标签不可删除" aria-label="自动备份标签不可删除"><i class="fa-solid fa-lock"></i></span>`
+                                : `<button type="button" class="st-icon-btn st-tm-op is-danger" data-tm-del="${esc(tag.id)}" title="删除标签「${esc(cleanName)}」">
+                                       <i class="fa-solid fa-trash-can"></i>
+                                   </button>`
+                        }
                     </div>
                     ${paletteHtml}
                 </div>`;
@@ -4452,7 +4743,7 @@ function buildTagManagerDom() {
         if (act === 'create') return createFromInput();
 
         if (act === 'clean-unused') {
-            const unused = collectShelfTags(getCharacters(), getCtx()).filter(t => t.count === 0);
+            const unused = collectShelfTags(getCharacters(), getCtx()).filter(t => t.count === 0 && !isBackupTagName(t.name));
             if (unused.length === 0) return;
             const ok = await confirmDialog(`确定清理全部 ${unused.length} 个空标签吗？`, `清理 ${unused.length} 个空标签`);
             if (!ok) return;
@@ -4494,6 +4785,12 @@ function buildTagManagerDom() {
             return;
         }
 
+        const hideBtn = event.target.closest('[data-tm-hide]');
+        if (hideBtn) {
+            toggleHiddenTag(hideBtn.dataset.tmHide);
+            return;
+        }
+
         const jumpBtn = event.target.closest('[data-tm-jump]');
         if (jumpBtn) {
             state.filter = 'all';
@@ -4510,6 +4807,10 @@ function buildTagManagerDom() {
             const tid = unbindBtn.dataset.tmUnbind;
             const tag = (getCtx()?.tags ?? []).find(t => t?.id === tid);
             if (!tag) return;
+            if (isBackupTagName(tag.name)) {
+                toast('info', '自动备份标签不可批量清空');
+                return;
+            }
             const ok = await confirmDialog(`确定移除所有角色卡上的「${tag.name}」标签吗？（标签本身会保留）`, '清空关联');
             if (!ok) return;
             const affected = unbindTagFromAllChars(tid);
@@ -4529,7 +4830,9 @@ function buildTagManagerDom() {
             const q = state.tagMgrQuery.trim().toLowerCase();
             const filtered = q ? allTags.filter(t => t.name.toLowerCase().includes(q)) : allTags;
             if (event.target.checked) {
-                for (const t of filtered) state.tagMgrSelected.add(t.id);
+                for (const t of filtered) {
+                    if (!isBackupTagName(t.name)) state.tagMgrSelected.add(t.id);
+                }
             } else {
                 for (const t of filtered) state.tagMgrSelected.delete(t.id);
             }
@@ -4567,6 +4870,11 @@ function buildTagManagerDom() {
             const ctx = getCtx();
             const tag = (ctx?.tags ?? []).find(t => t?.id === tid);
             if (!tag) return;
+            if (isBackupTagName(tag.name)) {
+                renameIn.value = tag.name;
+                toast('info', '自动备份标签不可重命名');
+                return;
+            }
             if (!nextName) {
                 renameIn.value = tag.name;
                 return;
@@ -4583,6 +4891,13 @@ function buildTagManagerDom() {
             if (state.selectedFilterTags.has(oldName)) {
                 state.selectedFilterTags.delete(oldName);
                 state.selectedFilterTags.add(nextName);
+            }
+            const curHidden = getPref('hiddenTags');
+            if (curHidden.includes(oldName)) {
+                setPref(
+                    'hiddenTags',
+                    curHidden.map(n => (n === oldName ? nextName : n)),
+                );
             }
             ctx.saveSettingsDebounced?.();
             toast('success', `标签已重命名为「${nextName}」`);
@@ -4624,6 +4939,36 @@ function triggerImportAction(kind) {
     }
 }
 
+function positionOpenMenu() {
+    const els = state.els;
+    const name = state.openMenu;
+    if (!els || !name) return;
+    const isMob = window.innerWidth <= MOB_BP_PX;
+    let menu = null;
+    let anchor = null;
+    let align = isMob ? 'start' : 'end';
+    if (name === 'width') {
+        menu = els.widthMenu;
+        anchor = els.widthBtn;
+    } else if (name === 'sort') {
+        menu = els.sortMenu;
+        anchor = els.sortBtn;
+    } else if (name === 'import') {
+        menu = els.importMenu;
+        anchor = els.importCaret?.closest('.st-split-btn') || els.importCaret;
+        align = isMob ? 'center' : 'end';
+    }
+    if (!menu || !anchor) return;
+    positionAnchoredPopover(menu, anchor, {
+        align,
+        preferSide: 'bottom',
+        gap: 6,
+        margin: 8,
+        safeBottom: isMob ? 66 : 12,
+        maxHeight: 420,
+    });
+}
+
 function setOpenMenu(name) {
     state.openMenu = name;
     if (!state.els) return;
@@ -4631,19 +4976,35 @@ function setOpenMenu(name) {
     state.els.importMenu.classList.toggle('is-open', name === 'import');
     state.els.widthMenu?.classList.toggle('is-open', name === 'width');
     state.els.mobTray?.classList.toggle('has-open-menu', Boolean(name));
-    if (name && mobFold.isMobile) {
+    if (!name) {
+        resetAnchoredPopover(state.els.sortMenu);
+        resetAnchoredPopover(state.els.importMenu);
+        resetAnchoredPopover(state.els.widthMenu);
+        return;
+    }
+    setMobileRailHidden(false);
+    let unfolding = false;
+    if (mobFold.isMobile) {
         if (mobFold.mode === 'scroll') {
+            unfolding = Boolean(mobFold.scrollCollapsed);
             cancelMobScrollVisualRaf();
             mobFold.scrollCollapsed = false;
             mobFold.scrollAccum = 0;
             applyMobTrayFoldVisuals();
         } else if (mobFold.mode === 'button' && !mobFold.buttonFolded) {
+            unfolding = Boolean(state.els.mobTray?.classList.contains('is-mob-tray-folded'));
             cancelMobButtonAnim();
             state.els.mobTray?.classList.remove('is-mob-tray-folded');
             state.els.mainHeading?.classList.remove('has-mob-tray-scrolled');
         }
     }
     if (name === 'width') syncWidthPopoverUI();
+    positionOpenMenu();
+    if (unfolding) {
+        requestAnimationFrame(() => {
+            if (state.openMenu === name) positionOpenMenu();
+        });
+    }
 }
 
 function syncWidthPopoverUI() {
@@ -5025,7 +5386,7 @@ function buildDom() {
                                 </button>
                             </div>
                             <div class="st-pop-menu st-import-menu">
-                                <button type="button" data-import="batch"><i class="fa-solid fa-file-arrow-up"></i>批量导入（角色卡、世界书、预设等）</button>
+                                <button type="button" data-import="batch"><i class="fa-solid fa-file-arrow-up"></i>批量导入文件</button>
                                 <button type="button" data-import="file"><i class="fa-solid fa-file-import"></i>直接导入角色卡</button>
                                 <button type="button" data-import="url"><i class="fa-solid fa-link"></i>从外部链接导入</button>
                                 <div class="st-pop-sep"></div>
@@ -5174,6 +5535,29 @@ function buildDom() {
         return crumb || hit.desc || hit.moduleTitle;
     };
 
+    const positionSettingsSearchPop = () => {
+        if (!els.searchPop || els.searchPop.hidden || !els.searchWrap) return;
+        const isMob = window.innerWidth <= MOB_BP_PX;
+        if (isMob) {
+            resetAnchoredPopover(els.searchPop);
+            const wrapRect = els.searchWrap.getBoundingClientRect();
+            const vh = window.innerHeight || 780;
+            const topPx = Math.max(8, Math.round(wrapRect.bottom + 6));
+            const maxH = Math.max(120, Math.min(420, vh - topPx - 66));
+            els.searchPop.style.top = `${topPx}px`;
+            els.searchPop.style.maxHeight = `${maxH}px`;
+            return;
+        }
+        positionAnchoredPopover(els.searchPop, els.searchWrap, {
+            align: 'center',
+            preferSide: 'bottom',
+            gap: 6,
+            margin: 10,
+            safeBottom: 12,
+            maxHeight: 460,
+        });
+    };
+
     const closeSettingsSearchPop = () => {
         clearTimeout(searchPopTimer);
         searchPopTimer = 0;
@@ -5182,6 +5566,7 @@ function buildDom() {
         if (els.searchPop) {
             els.searchPop.hidden = true;
             els.searchPop.innerHTML = '';
+            resetAnchoredPopover(els.searchPop);
         }
     };
 
@@ -5236,6 +5621,7 @@ function buildDom() {
                     .join('')}
             </div>`;
         els.searchPop.hidden = false;
+        positionSettingsSearchPop();
     };
 
     const jumpToSearchHit = idx => {
@@ -5430,12 +5816,6 @@ function buildDom() {
     });
 
     const handleFilterClick = event => {
-        const quickDel = event.target.closest('[data-quick-del-tag]');
-        if (quickDel) {
-            event.stopPropagation();
-            void confirmQuickDeleteTag(quickDel.dataset.quickDelTag);
-            return;
-        }
         const actEl = event.target.closest('[data-act]');
         if (actEl) {
             const act = actEl.dataset.act;
@@ -5465,10 +5845,14 @@ function buildDom() {
             }
             const tagName = tagBtn.dataset.tag;
             if (!tagName) return;
+            const isHiddenTag = getHiddenTagSet().has(tagName);
             if (state.selectedFilterTags.has(tagName)) {
                 state.selectedFilterTags.delete(tagName);
             } else {
                 state.selectedFilterTags.add(tagName);
+                if (isHiddenTag && event.currentTarget === els.sideScroll) {
+                    setMobileSideOpen(false);
+                }
             }
             const snap = getShelfSnap();
             renderSidebar(snap);
@@ -5510,6 +5894,11 @@ function buildDom() {
             const snap = getShelfSnap();
             renderSidebar(snap);
             renderMain(snap, { resetScroll: true });
+            return;
+        }
+        const unhideBtn = event.target.closest('[data-atag-unhide]');
+        if (unhideBtn) {
+            toggleHiddenTag(unhideBtn.dataset.atagUnhide, false);
             return;
         }
         const rmBtn = event.target.closest('[data-atag-rm]');
@@ -5570,6 +5959,20 @@ function buildDom() {
             const tags = getSelectedTagObjects();
             const chars = getSelectedCharacters();
             await batchAttachTagsToCharacters(tags, chars);
+            return;
+        }
+        if (act === 'toggle-hide') {
+            const tags = getSelectedTagObjects();
+            if (tags.length === 0) return;
+            const cur = getPref('hiddenTags');
+            const curSet = new Set(cur);
+            const allHidden = tags.every(t => curSet.has(t.name));
+            const next = allHidden
+                ? cur.filter(name => !tags.some(t => t.name === name))
+                : [...cur, ...tags.map(t => t.name).filter(name => !curSet.has(name))];
+            setPref('hiddenTags', next);
+            toast('info', allHidden ? `已取消隐藏 ${tags.length} 个标签` : `已在首页隐藏 ${tags.length} 个标签`);
+            if (state.tagMgrOpen) renderTagManager();
             return;
         }
         if (act === 'merge') {
@@ -5984,6 +6387,8 @@ function buildDom() {
         state.els.grid.style.setProperty('--st-card-w', `${getEffectiveCardWidth(getPrefs())}px`);
         syncWidthPopoverUI();
         syncMobToolbarMode({ resetFold: window.innerWidth > MOB_BP_PX, relayoutVirtual: true });
+        if (state.openMenu) positionOpenMenu();
+        if (state.els.searchPop && !state.els.searchPop.hidden) positionSettingsSearchPop();
         scheduleVirtualRelayout();
     };
     window.addEventListener('resize', state.onWindowResizeHandler, { passive: true });
@@ -6074,6 +6479,12 @@ function buildDom() {
             event.preventDefault();
             return;
         }
+        if (event.target.closest('[data-act="jump-hidden-sidebar"]')) {
+            event.preventDefault();
+            event.stopPropagation();
+            jumpToHiddenTagsInSidebar();
+            return;
+        }
         const card = event.target.closest('[data-idx]');
         if (!card) return;
         const idx = Number(card.dataset.idx);
@@ -6096,6 +6507,11 @@ function buildDom() {
 
     els.grid.addEventListener('keydown', event => {
         if (event.key !== 'Enter' && event.key !== ' ') return;
+        if (event.target.closest('[data-act="jump-hidden-sidebar"]')) {
+            event.preventDefault();
+            jumpToHiddenTagsInSidebar();
+            return;
+        }
         const card = event.target.closest('[data-idx]');
         if (!card || event.target.closest('button')) return;
         event.preventDefault();
@@ -6190,9 +6606,12 @@ function buildDom() {
             prefs.skinScope !== prev.skinScope ||
             JSON.stringify(prefs.skinOptions?.[prefs.skin] || null) !==
                 JSON.stringify(prev.skinOptions?.[prev.skin] || null);
+        const hiddenTagsChanged =
+            (prefs.hiddenTags || []).join('\u0001') !== (prev.hiddenTags || []).join('\u0001');
         const resetOrderChanged = prefs.view !== prev.view || prefs.shelfSort !== prev.shelfSort;
         const mainChanged =
             resetOrderChanged ||
+            hiddenTagsChanged ||
             prefs.showBadge !== prev.showBadge ||
             prefs.showTime !== prev.showTime;
 
@@ -6207,6 +6626,12 @@ function buildDom() {
                 vgrid.prefsSnap = { ...getPrefs() };
                 renderVirtualWindow({ forceFull: false });
             }
+        }
+        if (hiddenTagsChanged) {
+            const snap = getShelfSnap();
+            renderSidebar(snap);
+            renderMain(snap, { resetScroll: false });
+            return;
         }
         if (mainChanged) renderMain(getShelfSnap(), { resetScroll: resetOrderChanged });
     });

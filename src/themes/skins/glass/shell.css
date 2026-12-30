@@ -154,31 +154,54 @@ body.st-modern[data-sh-skin='glass'] #st-rail::before {
 }
 
 body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item {
-    border-radius: 14px;
+    border-radius: 0;
     border: 0;
-    transition: transform 340ms var(--gl-spring), background-color 180ms ease, box-shadow 180ms ease;
+    background: transparent;
+    box-shadow: none;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item:hover {
+    background: transparent;
+    box-shadow: none;
+    color: #ffffff;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item:hover::before {
+    background: var(--gl-surface-pill);
+    box-shadow: var(--gl-edge);
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item.is-active {
+    background: transparent;
+    box-shadow: none;
+    color: #ffffff;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item.is-active::before {
+    background: var(--gl-surface-active);
+    box-shadow: var(--gl-edge), 0 3px 10px rgba(0, 0, 0, 0.16);
 }
 
 body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-fav-btn {
-    border-radius: 12px;
+    border-radius: 10px;
     border: 0;
     transition: transform 340ms var(--gl-spring), background-color 180ms ease, box-shadow 180ms ease;
 }
 
-body.st-modern[data-sh-skin='glass'] #st-rail :is(.st-rail-item, .st-rail-fav-btn):hover {
+body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-fav-btn:hover {
     background: var(--gl-surface-pill);
     box-shadow: var(--gl-edge);
     color: #ffffff;
 }
 
-body.st-modern[data-sh-skin='glass'] #st-rail :is(.st-rail-item, .st-rail-fav-btn).is-active {
+body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-fav-btn.is-active {
     background: var(--gl-surface-active);
-    box-shadow: var(--gl-edge-strong), 0 4px 12px rgba(0, 0, 0, 0.18);
+    box-shadow: var(--gl-edge), 0 3px 10px rgba(0, 0, 0, 0.16);
     color: #ffffff;
 }
 
 body.st-modern[data-sh-skin='glass'] #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon {
-    border-radius: 12px !important;
+    border-radius: 10px !important;
 }
 
 body.st-modern[data-sh-skin='glass'] #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon:hover,
@@ -1080,19 +1103,49 @@ body.st-modern.st-shelf-open.st-skin-popup[data-popup-skin='glass'] .select2-dro
     }
 
     body.st-modern[data-sh-skin='glass'] #st-rail {
-        border-right: 0;
-        border-top: 1px solid rgba(255, 255, 255, 0.18);
+        border: 0;
+        border-radius: 18px;
     }
 
     body.st-modern[data-sh-skin='glass'] #st-rail::before {
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        border: 0;
+        border-radius: 18px;
+        background: var(--gl-bloom), var(--gl-surface-float-glass);
+        box-shadow: var(--gl-edge-strong), 0 10px 28px rgba(0, 0, 0, 0.28);
+        backdrop-filter: blur(22px) saturate(145%) !important;
+        -webkit-backdrop-filter: blur(22px) saturate(145%) !important;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item {
+        border-radius: 12px;
+        background: transparent;
+        box-shadow: none;
+        transition:
+            transform 260ms var(--gl-spring),
+            opacity 180ms ease,
+            color 160ms ease;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item:hover,
+    body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item.is-active {
+        background: transparent;
+        box-shadow: none;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item.is-active {
+        color: #ffffff;
+    }
+
+    body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item.is-active::after {
+        background: #ffffff;
+        box-shadow: 0 0 8px rgba(255, 255, 255, 0.55);
     }
 
     /* 手机「酒馆」弹层高实度纯透暗玻，严禁加 backdrop-filter/filter/transform 以防裁切第三方原生抽屉 */
     body.st-modern[data-sh-skin='glass'] #st-rail.is-mob-hub-open .st-rail-drawers {
         background: var(--gl-bloom), var(--gl-surface-modal);
         border: 1px solid rgba(255, 255, 255, 0.24);
-        border-radius: 22px;
+        border-radius: 18px;
         box-shadow: var(--sh-shadow-md);
     }
 

@@ -58,6 +58,211 @@ function checkJsSyntax(files) {
     if (bad === 0) ok(`JS 语法检查通过（共 ${files.length} 个文件）`);
 }
 
+function stripJsCommentsPreserveLines(src) {
+    let out = '';
+    let i = 0;
+    const n = src.length;
+    let state = 'code';
+    while (i < n) {
+        const c = src[i];
+        const c2 = src[i + 1];
+        if (state === 'code') {
+            if (c === '/' && c2 === '/') {
+                state = 'linec';
+                i += 2;
+                continue;
+            }
+            if (c === '/' && c2 === '*') {
+                state = 'blockc';
+                i += 2;
+                continue;
+            }
+            if (c === "'") {
+                state = 'sq';
+                out += c;
+                i++;
+                continue;
+            }
+            if (c === '"') {
+                state = 'dq';
+                out += c;
+                i++;
+                continue;
+            }
+            if (c === '`') {
+                state = 'tpl';
+                out += c;
+                i++;
+                continue;
+            }
+            out += c;
+            i++;
+        } else if (state === 'linec') {
+            if (c === '\n') {
+                state = 'code';
+                out += '\n';
+            }
+            i++;
+        } else if (state === 'blockc') {
+            if (c === '*' && c2 === '/') {
+                state = 'code';
+                i += 2;
+                continue;
+            }
+            if (c === '\n') out += '\n';
+            i++;
+        } else if (state === 'sq') {
+            if (c === '\\') {
+                out += c + (c2 || '');
+                i += 2;
+                continue;
+            }
+            if (c === "'") state = 'code';
+            out += c;
+            i++;
+        } else if (state === 'dq') {
+            if (c === '\\') {
+                out += c + (c2 || '');
+                i += 2;
+                continue;
+            }
+            if (c === '"') state = 'code';
+            out += c;
+            i++;
+        } else if (state === 'tpl') {
+            if (c === '\\') {
+                out += c + (c2 || '');
+                i += 2;
+                continue;
+            }
+            if (c === '`') state = 'code';
+            out += c;
+            i++;
+        }
+    }
+    return out;
+}
+
+const UI_COPY_SKIP_FILES = new Set([
+    'src/shelf/bench-diversify.js',
+    'src/themes/bunko-reader.js',
+    'src/themes/skins/glass/gl-stage.js',
+    'src/themes/skins/glass/reader.js',
+    'src/themes/skins/paper/reader.js',
+    'src/themes/skins/anime/index.js',
+    'src/themes/skins/cat/index.js',
+]);
+
+// 严禁出现在用户可见文案中的开发术语、实现细节词、需求复述或生硬缩写
+const UI_COPY_FORBIDDEN_TERMS = [
+    '托管槽位',
+    '虚拟滚动',
+    '原位更新',
+    '统一主题架构',
+    '主题家族',
+    '弹层',
+    '已沉底折叠',
+    '源消息快照',
+    '避重另存',
+    '含千楼历史',
+    '轻量预模糊',
+    '原生实时模糊',
+    '自动休眠节能',
+    '经典磁吸',
+    '加速缓存',
+    '二级子项',
+    '设置卡片',
+    '全站联动',
+    '万卡不卡',
+    '不堆积重复',
+    '不再在酒馆主题列表',
+    '共用同一套',
+    '写入你的标签库',
+    '下次导入不再重复检测',
+    '兜底',
+    '包含块',
+    '硬隔离',
+    '防越界',
+    '接口',
+];
+
+const UI_COPY_FORBIDDEN_EXACT_TOKENS = ['书开', '书关', '标全', '标已有', '标关'];
+
+function checkUiCopyRedlines(jsFiles) {
+    let violations = 0;
+
+    for (const file of jsFiles) {
+        const rel = path.relative(ROOT, file).replace(/\\/g, '/');
+        if (UI_COPY_SKIP_FILES.has(rel)) continue;
+
+        const raw = fs.readFileSync(file, 'utf8');
+        const clean = stripJsCommentsPreserveLines(raw);
+        const lines = clean.split(/\r?\n/);
+
+        for (let idx = 0; idx < lines.length; idx++) {
+            const line = lines[idx];
+            if (!/[\u4e00-\u9fff]/.test(line)) continue;
+            const trimmed = line.trim();
+            // 跳过控制台调试日志、搜索关键词表与纯样式/注释模板行
+            if (/^(?:console\.\w+|log)\s*\(/.test(trimmed)) continue;
+            if (/^\/\*|^\*|^\/\//.test(trimmed)) continue;
+
+            for (const term of UI_COPY_FORBIDDEN_TERMS) {
+                if (line.includes(term)) {
+                    violations++;
+                    fail(`UI 文案红线 (${rel}:${idx + 1}): 禁止在面向用户文案中使用开发/实现向表述「${term}」`);
+                }
+            }
+
+            for (const tok of UI_COPY_FORBIDDEN_EXACT_TOKENS) {
+                if (new RegExp(`['"\`]${tok}['"\`]`).test(line)) {
+                    violations++;
+                    fail(`UI 文案红线 (${rel}:${idx + 1}): 禁止在面向用户文案中使用生硬缩写「${tok}」`);
+                }
+            }
+
+            // 检查设置页/引导页副标题长度，防止再次出现冗长需求复述或控件列举
+            const descMatch = line.match(
+                /class="[^"]*\b(?:st-set-row-s|st-set-card-desc|st-ob-lead)\b[^"]*">([^<]+)</,
+            );
+            if (descMatch) {
+                const plain = descMatch[1].replace(/\$\{[^}]*\}/g, '').trim();
+                if (plain.length > 42) {
+                    violations++;
+                    fail(
+                        `UI 文案过长 (${rel}:${idx + 1}): 副标题超过 42 字（当前 ${plain.length} 字），请精简为一句话直白说明 -> 「${plain.slice(0, 28)}…」`,
+                    );
+                }
+            }
+        }
+    }
+
+    // 同步检查样式表中的可见 content 文本
+    const cssDir = path.join(ROOT, 'src/style');
+    if (fs.existsSync(cssDir)) {
+        for (const ent of fs.readdirSync(cssDir, { withFileTypes: true })) {
+            if (!ent.isFile() || !ent.name.endsWith('.css')) continue;
+            const full = path.join(cssDir, ent.name);
+            const rel = path.relative(ROOT, full).replace(/\\/g, '/');
+            const lines = stripCssComments(fs.readFileSync(full, 'utf8')).split(/\r?\n/);
+            for (let idx = 0; idx < lines.length; idx++) {
+                const line = lines[idx];
+                if (!/content\s*:/.test(line) || !/[\u4e00-\u9fff]/.test(line)) continue;
+                for (const term of UI_COPY_FORBIDDEN_TERMS) {
+                    if (line.includes(term)) {
+                        violations++;
+                        fail(`UI 文案红线 (${rel}:${idx + 1}): CSS content 禁止使用开发向表述「${term}」`);
+                    }
+                }
+            }
+        }
+    }
+
+    if (violations === 0) {
+        ok(`UI 文案面向用户自检通过（已扫描 ${jsFiles.length} 个源码文件与样式表）`);
+    }
+}
+
 function stripCssComments(css) {
     return css.replace(/\/\*[\s\S]*?\*\//g, '');
 }
@@ -187,6 +392,7 @@ console.log('\n[BetterTavern UI] 构建与兼容自检\n');
 
 const srcJsFiles = collectJsFiles(path.join(ROOT, 'src'));
 checkJsSyntax(srcJsFiles);
+checkUiCopyRedlines(srcJsFiles);
 
 if (!syntaxOnly) {
     // 1. 版本号一致性检查

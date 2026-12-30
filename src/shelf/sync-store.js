@@ -13,6 +13,19 @@ import { getCtx } from './util.js';
 const EXT_KEY = 'better_tavern_ui';
 const SCHEMA_VERSION = 2;
 
+// 自动备份专用标签/分组名：末尾附带不可见零宽字符，避免与用户自建的「备份」冲突
+export const BACKUP_TAG_NAME = '备份\u200B';
+export const BACKUP_WI_GROUP_ID = 'wig_btu_backup';
+
+export function isBackupTagName(name) {
+    return name === BACKUP_TAG_NAME;
+}
+
+export function isBackupWorldInfoGroup(group) {
+    if (!group || typeof group !== 'object') return false;
+    return group.id === BACKUP_WI_GROUP_ID || group.name === BACKUP_TAG_NAME;
+}
+
 export const WI_GROUP_COLORS = [
     '#4f8cff',
     '#34c38f',
@@ -120,6 +133,8 @@ function clonePlainPrefs(raw) {
                 }
             }
             out[k] = skinMap;
+        } else if (Array.isArray(v)) {
+            out[k] = [...v];
         } else {
             out[k] = v;
         }
@@ -266,6 +281,40 @@ export function createWorldInfoGroup(name, { color = '', books = [] } = {}) {
     return { group, created: true };
 }
 
+/** 确保受保护的自动「备份」世界书分组存在，并可选追加世界书 */
+export function ensureBackupWorldInfoGroup({ books = [] } = {}) {
+    const groups = getWorldInfoGroups();
+    const existing = groups.find(g => isBackupWorldInfoGroup(g));
+    if (existing) {
+        let dirty = false;
+        if (existing.name !== BACKUP_TAG_NAME) {
+            existing.name = BACKUP_TAG_NAME;
+            dirty = true;
+        }
+        if (books.length > 0) {
+            const merged = normalizeBookList([...existing.books, ...books]);
+            if (merged.length !== existing.books.length) {
+                existing.books = merged;
+                dirty = true;
+            }
+        }
+        if (dirty) writeGroups(groups);
+        return existing;
+    }
+
+    const maxOrder = groups.reduce((acc, g) => Math.max(acc, Number(g.sortOrder) || 0), 0);
+    const group = {
+        id: BACKUP_WI_GROUP_ID,
+        name: BACKUP_TAG_NAME,
+        color: '#64748b',
+        books: normalizeBookList(books),
+        sortOrder: maxOrder + 1,
+    };
+    groups.push(group);
+    writeGroups(groups);
+    return group;
+}
+
 /** 重命名世界书分组 */
 export function renameWorldInfoGroup(groupId, nextName) {
     const clean = String(nextName ?? '').trim();
@@ -273,6 +322,7 @@ export function renameWorldInfoGroup(groupId, nextName) {
     const groups = getWorldInfoGroups();
     const target = groups.find(g => g.id === groupId);
     if (!target) return { ok: false, reason: 'missing' };
+    if (isBackupWorldInfoGroup(target)) return { ok: false, reason: 'protected' };
     const dup = groups.find(g => g.id !== groupId && g.name.toLowerCase() === clean.toLowerCase());
     if (dup) return { ok: false, reason: 'duplicate' };
     if (target.name === clean) return { ok: true, group: target };
@@ -297,12 +347,12 @@ export function setWorldInfoGroupsColor(groupIds, color) {
     return changed;
 }
 
-/** 批量删除分组（仅删除分组元数据，不删除世界书文件） */
+/** 批量删除分组（仅删除分组元数据，不删除世界书文件；自动跳过受保护的备份分组） */
 export function deleteWorldInfoGroups(groupIds) {
     const idSet = new Set((groupIds ?? []).filter(Boolean));
     if (idSet.size === 0) return 0;
     const groups = getWorldInfoGroups();
-    const next = groups.filter(g => !idSet.has(g.id));
+    const next = groups.filter(g => isBackupWorldInfoGroup(g) || !idSet.has(g.id));
     const removed = groups.length - next.length;
     if (removed > 0) writeGroups(next);
     return removed;

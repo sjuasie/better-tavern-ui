@@ -300,7 +300,7 @@ export default {
     category: 'themed',
     surfaceStyle: 'plush',
     iconSet: 'cat',
-    description: '艾露猫与蓝色猫双形态主题，含专属猫耳肉球图标与手账卡框，支持同步阅读页',
+    description: '猫咪手账风格，含专属萌系图标与双配色，支持同步聊天页',
     optionsTitle: '猫猫系列定制',
     shelfLayout: {
         aspectRatio: '4 / 5',

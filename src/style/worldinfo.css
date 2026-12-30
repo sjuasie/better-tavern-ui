@@ -3257,6 +3257,10 @@ body.st-modern #st-wi-apply-order-modal .st-wiao-prev-ellipsis {
         display: none;
     }
 
+    body.st-modern.st-shelf-open #st-workspace :is(.st-wi-gcol-scroll, .st-wi-hub-scroll, .st-wi-entry-list, .st-wi-ed-scroll) {
+        padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+    }
+
     /* 第一层手机端：分组侧栏收起为滑出抽屉（相对 .st-wi-studio 定位，天然适配主页底栏与阅读页安全区） */
     body.st-modern .st-wi-gcol {
         position: absolute;

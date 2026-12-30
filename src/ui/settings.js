@@ -314,7 +314,7 @@ function buildSkinVariantFxControlsHtml(skin, curOpts) {
             <div class="st-set-row st-skin-ctrl-stack">
                 <div class="st-set-row-info">
                     <span class="st-set-row-t">款式配色</span>
-                    <span class="st-set-row-s">切换此主题家族的不同配色与细节风格</span>
+                    <span class="st-set-row-s">切换该主题的不同配色风格</span>
                 </div>
                 <div class="st-skin-swatches">
                     ${skin.variants
@@ -342,7 +342,7 @@ function buildSkinVariantFxControlsHtml(skin, curOpts) {
             <div class="st-set-row">
                 <div class="st-set-row-info">
                     <span class="st-set-row-t">氛围特效</span>
-                    <span class="st-set-row-s">叠加于书架底层的轻量化氛围视觉特效</span>
+                    <span class="st-set-row-s">选择书架背景的动态效果</span>
                 </div>
                 <div class="st-seg">
                     ${skin.fxPresets
@@ -528,7 +528,7 @@ function buildSingleModeControlsHtml(device, p) {
             <label class="st-set-row st-set-check-row">
                 <div class="st-set-row-info">
                     <span class="st-set-row-t">下滑阅读时自动隐藏</span>
-                    <span class="st-set-row-s">向下滑动正文时自动隐藏顶栏，并在右下角保留跳转按钮</span>
+                    <span class="st-set-row-s">向下滑动正文时自动收起阅读栏</span>
                 </div>
                 <input type="checkbox" class="st-set-rl-autohide" data-rl-single-dev="${device}"${autoHide ? ' checked' : ''}>
             </label>
@@ -536,7 +536,7 @@ function buildSingleModeControlsHtml(device, p) {
             <label class="st-set-row st-set-check-row">
                 <div class="st-set-row-info">
                     <span class="st-set-row-t">向上滚动时自动展开</span>
-                    <span class="st-set-row-s">隐藏状态下向上滑动正文时自动展开顶栏与跳转按钮</span>
+                    <span class="st-set-row-s">向上滑动正文时重新显示阅读栏</span>
                 </div>
                 <input type="checkbox" class="st-set-rl-scrollup" data-rl-single-dev="${device}"${scrollUpReveal ? ' checked' : ''}>
             </label>
@@ -544,7 +544,7 @@ function buildSingleModeControlsHtml(device, p) {
             <div class="st-set-row">
                 <div class="st-set-row-info">
                     <span class="st-set-row-t">无操作自动隐藏</span>
-                    <span class="st-set-row-s">页面静止无操作达到设定时长后自动隐藏顶栏与跳转按钮</span>
+                    <span class="st-set-row-s">一段时间无操作后自动收起阅读栏</span>
                 </div>
                 <div class="st-seg">
                     ${[
@@ -565,7 +565,7 @@ function buildSingleModeControlsHtml(device, p) {
             <div class="st-set-row">
                 <div class="st-set-row-info">
                     <span class="st-set-row-t">点击聊天空白处显隐</span>
-                    <span class="st-set-row-s">轻点阅读区空白处快速切换顶栏与跳转按钮展开与隐藏</span>
+                    <span class="st-set-row-s">点击聊天空白处显示或隐藏阅读栏</span>
                 </div>
                 <div class="st-seg">
                     <button type="button" data-rl-blank-tap="single"${tapMode === 'single' ? ' class="is-active"' : ''}>单击</button>
@@ -605,7 +605,7 @@ function buildReadOrderListHtml(p) {
                         </button>
                         ${
                             foldEnabled
-                                ? `<button type="button" class="st-rl-fold-btn${isFolded ? ' is-folded' : ''}" data-order-fold="${esc(id)}" title="${isFolded ? '点击放到主栏显示' : '点击收纳到更多弹层'}">
+                                ? `<button type="button" class="st-rl-fold-btn${isFolded ? ' is-folded' : ''}" data-order-fold="${esc(id)}" title="${isFolded ? '点击放到主栏显示' : '收进「更多」菜单'}">
                                        ${isFolded ? '收进更多' : '主栏显示'}
                                    </button>`
                                 : ''
@@ -768,7 +768,7 @@ function initReaderLayoutCard(card, isMobDevice, uiState = null) {
                     <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认
                 </button>
             </div>
-            <p class="st-set-card-desc">分别调整电脑端与手机/窄屏阅读页的导航栏、设置栏位置与排布</p>
+            <p class="st-set-card-desc">自定义电脑端与手机端阅读页的工具栏布局和交互</p>
         </header>
 
         <div class="st-rl-dev-bar">
@@ -792,7 +792,7 @@ function initReaderLayoutCard(card, isMobDevice, uiState = null) {
                 <div class="st-set-row">
                     <div class="st-set-row-info">
                         <span class="st-set-row-t">布局方式</span>
-                        <span class="st-set-row-s">上下阅读栏将返回、头像详情与设置项置顶，消息顶/底小按钮置于输入框上方；侧边双栏保持经典磁吸</span>
+                        <span class="st-set-row-s">上下阅读栏将常用入口收纳在顶部；侧边双栏分列在页面两侧</span>
                     </div>
                     <div class="st-seg">
                         <button type="button" data-rl-mode-dev="pc" data-rl-mode="single">上下阅读栏</button>
@@ -873,7 +873,7 @@ function initReaderLayoutCard(card, isMobDevice, uiState = null) {
                 <div class="st-set-row">
                     <div class="st-set-row-info">
                         <span class="st-set-row-t">布局方式</span>
-                        <span class="st-set-row-s">上下阅读栏支持单击空白与上下滑动显隐；侧边双栏使用经典贴边按钮</span>
+                        <span class="st-set-row-s">上下阅读栏可滑动或点空白处显隐；侧边双栏通过贴边按钮展开</span>
                     </div>
                     <div class="st-seg">
                         <button type="button" data-rl-mode-dev="mob" data-rl-mode="single">上下阅读栏</button>
@@ -974,7 +974,7 @@ function initReaderLayoutCard(card, isMobDevice, uiState = null) {
             <div class="st-rl-order-head">
                 <div class="st-rl-order-head-info">
                     <span class="st-set-row-t">设置项排序与折叠</span>
-                    <span class="st-set-row-s">同时适用于上下阅读栏与侧边双栏，拖动或点击箭头即可调整顺序</span>
+                    <span class="st-set-row-s">拖动或点击箭头调整顺序，两种布局通用</span>
                 </div>
                 <button type="button" class="st-btn st-btn-ghost st-rl-order-reset">
                     <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认排序
@@ -983,14 +983,14 @@ function initReaderLayoutCard(card, isMobDevice, uiState = null) {
             <label class="st-set-row st-set-check-row st-rl-fold-toggle-row">
                 <div class="st-set-row-info">
                     <span class="st-set-row-t">阅读划词工具栏</span>
-                    <span class="st-set-row-s">选中正文片段时显示编辑、高亮、笔记、搜词、引用与复制浮窗</span>
+                    <span class="st-set-row-s">选中正文时弹出快捷菜单，方便高亮、记笔记或引用</span>
                 </div>
                 <input type="checkbox" class="st-set-rl-sel-toolbar">
             </label>
             <label class="st-set-row st-set-check-row st-rl-fold-toggle-row">
                 <div class="st-set-row-info">
                     <span class="st-set-row-t">折叠低频设置项到「更多」</span>
-                    <span class="st-set-row-s">主栏仅保留常用项，其余设置与第三方顶栏入口收纳进「更多」弹层</span>
+                    <span class="st-set-row-s">仅在主栏保留常用项，其余收纳进「更多」菜单</span>
                 </div>
                 <input type="checkbox" class="st-set-rl-fold-enabled">
             </label>
@@ -1047,11 +1047,11 @@ function initReaderLayoutCard(card, isMobDevice, uiState = null) {
             devHintEl.textContent =
                 activeDev === 'pc'
                     ? pcMode === 'single'
-                        ? '顶部显示头像详情与设置项，输入框上方提供消息顶/底小按钮，单击空白即可显隐'
-                        : '宽屏时双栏常驻显示，窗口较窄时自动收起'
+                        ? '工具栏位于顶部，点击空白处可隐藏或展开'
+                        : '宽屏常驻两侧，窗口变窄时自动收起'
                     : mobMode === 'single'
-                      ? '顶部显示头像详情与设置项，输入框上方提供消息顶/底小按钮，单击空白或上下滑动显隐'
-                      : '手机或窄屏默认收起为贴边按钮，点击即可展开';
+                      ? '工具栏位于顶部，滑动或点击空白处可隐藏和展开'
+                      : '默认收起为贴边按钮，点击即可展开';
         }
 
         const pcIsSingle = p.pcReadLayoutMode === 'single';
@@ -1520,7 +1520,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <i class="fa-solid fa-palette" aria-hidden="true"></i>
                         <h3 class="st-set-card-h">外观与主题</h3>
                     </div>
-                    <p class="st-set-card-desc">选择书架、工作台与阅读页外观，所有风格共用同一套清晰的层级与开关</p>
+                    <p class="st-set-card-desc">选择喜欢的界面主题、配色与动态效果</p>
                 </header>
                 <div class="st-set-subhead">主题画廊与自定义</div>
                 <div class="st-set-group-list">
@@ -1538,7 +1538,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                             ? `<div class="st-set-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">${esc(skinTitle)}生效范围</span>
-                            <span class="st-set-row-s">开启「全部界面」时仅占用单个托管主题「BetterTavern UI」同步阅读页，不堆积重复主题</span>
+                            <span class="st-set-row-s">选择仅美化书架，或同时应用到聊天阅读页</span>
                         </div>
                         <div class="st-seg">
                             <button type="button" data-skin-scope="shell"${scope === 'shell' ? ' class="is-active"' : ''}>仅书架</button>
@@ -1580,8 +1580,8 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         activeSkin.id === 'theme'
                             ? `<label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">同步当前酒馆主题的边栏样式与图标</span>
-                            <span class="st-set-row-s">仅在「跟随酒馆主题」下生效；关闭则恢复统一的简洁暗色边栏</span>
+                            <span class="st-set-row-t">同步酒馆主题的边栏外观</span>
+                            <span class="st-set-row-s">仅「跟随主题」时生效，关闭后保持统一的深色边栏</span>
                         </div>
                         <input type="checkbox" class="st-set-sync-theme-chrome"${p.syncThemeChrome !== false ? ' checked' : ''}>
                     </label>`
@@ -1594,7 +1594,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                     <div class="st-set-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">书架氛围特效</span>
-                            <span class="st-set-row-s">雨窗、飘雪等书架背景特效；快速滑动或离开书架时自动休眠以保持流畅</span>
+                            <span class="st-set-row-s">控制书架背景的雨滴、飘雪等动态效果</span>
                         </div>
                         <div class="st-seg">
                             <button type="button" data-fx-level="dynamic"${fxLevel === 'dynamic' ? ' class="is-active"' : ''}>动态特效</button>
@@ -1611,7 +1611,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <i class="fa-solid fa-book-open" aria-hidden="true"></i>
                         <h3 class="st-set-card-h">书架与世界书</h3>
                     </div>
-                    <p class="st-set-card-desc">自定义角色卡书架视图、卡片尺寸、点击行为以及世界书默认排布</p>
+                    <p class="st-set-card-desc">调整角色卡书架与世界书的默认显示方式</p>
                 </header>
                 <div class="st-set-subhead">角色卡书架</div>
                 <div class="st-set-group-list">
@@ -1745,7 +1745,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <i class="fa-solid fa-flask" aria-hidden="true"></i>
                         <h3 class="st-set-card-h">实验性功能</h3>
                     </div>
-                    <p class="st-set-card-desc">默认关闭，按需开启进阶或兼容实验项</p>
+                    <p class="st-set-card-desc">测试中的功能，默认关闭，可按需开启</p>
                 </header>
                 <div class="st-set-group-list">
                     <label class="st-set-row st-set-check-row">
@@ -1776,7 +1776,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                                 更好的模糊
                                 <span class="st-set-badge-now">实验性</span>
                             </span>
-                            <span class="st-set-row-s">用轻量预模糊替代酒馆原生实时模糊，显著降低聊天滚动与生成时的卡顿</span>
+                            <span class="st-set-row-s">替换酒馆原生模糊效果，性能更好</span>
                         </div>
                         <input type="checkbox" class="st-set-exp-fast-blur"${p.experimentalFastBlur ? ' checked' : ''}>
                     </label>
@@ -1785,7 +1785,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                             ? `<div class="st-set-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">聊天区模糊强度</span>
-                            <span class="st-set-row-s">调节聊天窗口背后的壁纸模糊柔和度，开启酒馆「禁用模糊效果」时同样生效</span>
+                            <span class="st-set-row-s">模糊强度调整</span>
                         </div>
                         <div class="st-set-range-wrap">
                             <input type="range" class="st-set-fast-blur-strength" min="2" max="28" step="1" value="${normalizeFastBlurRadius(p.fastBlurStrength)}">
@@ -1858,7 +1858,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                     <i class="fa-solid fa-sliders" aria-hidden="true"></i>
                     <h3 class="st-set-card-h">通用与维护</h3>
                 </div>
-                <p class="st-set-card-desc">调整设置工作台浏览方式、手机端菜单、首次引导与同步维护</p>
+                <p class="st-set-card-desc">调整设置页的浏览方式、版本更新与缓存</p>
             </header>
             <div class="st-set-subhead">导航与工作台</div>
             <div class="st-set-group-list">
@@ -1876,7 +1876,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 <label class="st-set-row st-set-check-row">
                     <div class="st-set-row-info">
                         <span class="st-set-row-t">显示设置收藏栏</span>
-                        <span class="st-set-row-s">在导航栏与设置页顶部显示「收藏」入口，集中访问常用设置与快捷工具</span>
+                        <span class="st-set-row-s">在导航栏显示「收藏」入口，快速打开常用设置</span>
                     </div>
                     <input type="checkbox" class="st-set-ws-favorites"${curPrefs.showWorkspaceFavorites !== false ? ' checked' : ''}>
                 </label>
@@ -1884,7 +1884,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 <label class="st-set-row st-set-check-row">
                     <div class="st-set-row-info">
                         <span class="st-set-row-t">手机端打开收藏页默认展开目录</span>
-                        <span class="st-set-row-s">在手机端进入设置收藏页时自动展开左侧目录栏</span>
+                        <span class="st-set-row-s">手机端进入「收藏」时自动展开目录</span>
                     </div>
                     <input type="checkbox" class="st-set-mob-fav-auto-sub"${curPrefs.mobWsFavAutoOpenSub !== false ? ' checked' : ''}>
                 </label>
@@ -1892,7 +1892,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 <label class="st-set-row st-set-check-row">
                     <div class="st-set-row-info">
                         <span class="st-set-row-t">手机端打开设置页默认展开目录</span>
-                        <span class="st-set-row-s">在手机端进入其他设置页时自动展开左侧大纲目录栏</span>
+                        <span class="st-set-row-s">手机端进入设置页时自动展开目录</span>
                     </div>
                     <input type="checkbox" class="st-set-mob-ws-auto-sub"${curPrefs.mobWsSettingsAutoOpenSub ? ' checked' : ''}>
                 </label>
@@ -1914,7 +1914,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 <div class="st-set-row">
                     <div class="st-set-row-info">
                         <span class="st-set-row-t">使用向导</span>
-                        <span class="st-set-row-s">重新打开 3 步快速外观与偏好设置向导</span>
+                        <span class="st-set-row-s">重新打开新手引导，快速配置外观与习惯</span>
                     </div>
                     <button type="button" class="st-btn st-btn-ghost st-set-rerun-guide">
                         <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> 重新运行引导
@@ -1985,9 +1985,9 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 title: '清除浏览器本地缓存',
                 lead: `确定要清除本插件在当前浏览器中保存的本地缓存吗？当前占用约 ${liveSizeText}，清除后将清空以下内容：`,
                 items: [
-                    '角色卡游玩时长与聊天字数统计缓存（游玩时长将归零，字数会在重新查看存档时自动统计）',
-                    '设置页与书架折叠记忆、阅读提示已读记录与更新检查缓存',
-                    '本机界面设置加速缓存',
+                    '游玩时长与字数统计（游玩时长会清零，字数将在下次查看存档时重新计算）',
+                    '分组折叠状态、引导提示记录与更新检查记录',
+                    '本机界面加载缓存',
                 ],
                 safeNote: '不会删除角色卡、聊天记录、世界书、世界书分组及已同步的界面设置。',
                 confirmLabel: '确认清除',
@@ -2005,7 +2005,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 items: [
                     '外观主题、自定义配色与生效范围（若启用了内置阅读页主题，将还原回原酒馆主题）',
                     '书架视图、卡片宽度、点击行为与世界书默认选项',
-                    '电脑端与手机端阅读页工具栏布局、贴边按钮位置与全部实验性功能开关',
+                    '阅读页工具栏布局及实验性功能开关',
                 ],
                 safeNote: '不会删除角色卡、聊天记录、世界书、世界书分组及游玩统计。',
                 confirmLabel: '确认恢复默认',

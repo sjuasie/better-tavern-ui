@@ -70,7 +70,7 @@ body.st-modern #st-import-modal.is-open {
 
 body.st-modern #st-import-modal .st-imp-card {
     width: min(760px, calc(100vw - 32px));
-    max-height: min(82vh, 720px);
+    max-height: min(86dvh, 760px);
     display: flex;
     flex-direction: column;
     border-radius: var(--st-r-lg);
@@ -78,6 +78,10 @@ body.st-modern #st-import-modal .st-imp-card {
     background: var(--sh-bg-card);
     overflow: hidden;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.38);
+}
+
+body.st-modern #st-import-modal.has-queue .st-imp-card {
+    height: min(86dvh, 760px);
 }
 
 body.st-modern #st-import-modal .st-imp-head {
@@ -128,10 +132,11 @@ body.st-modern #st-import-modal .st-imp-controls {
     flex-direction: column;
     gap: 6px;
     padding: 8px 18px;
-    max-height: 40%;
+    max-height: 44dvh;
     overflow-y: auto;
     border-bottom: 1px solid var(--sh-line);
     background: var(--sh-bg-card);
+    box-sizing: border-box;
 }
 
 body.st-modern #st-import-modal .st-imp-controls[hidden] {
@@ -197,17 +202,27 @@ body.st-modern #st-import-modal .st-imp-qfilters {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    min-width: 0;
 }
 
 body.st-modern #st-import-modal .st-imp-qfilter-pills {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-wrap: nowrap;
+    gap: 5px;
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+body.st-modern #st-import-modal .st-imp-qfilter-pills::-webkit-scrollbar {
+    display: none;
 }
 
 body.st-modern #st-import-modal .st-imp-qf-btn {
+    flex: 0 0 auto;
     height: 24px;
     padding: 0 9px;
     border: 1px solid var(--sh-line);
@@ -216,6 +231,7 @@ body.st-modern #st-import-modal .st-imp-qf-btn {
     color: var(--sh-fg2);
     font-family: inherit;
     font-size: var(--st-fs-sm);
+    white-space: nowrap;
     cursor: pointer;
 }
 
@@ -235,27 +251,178 @@ body.st-modern #st-import-modal .st-imp-qf-btn.has-err {
     color: #ef6461;
 }
 
-body.st-modern #st-import-modal .st-imp-qfilter-right {
+body.st-modern #st-import-modal .st-imp-bset-toggle {
+    flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
-    gap: 10px;
-}
-
-body.st-modern #st-import-modal .st-imp-compact-tag {
-    font-size: var(--st-fs-sm);
-    color: var(--sh-fg3);
-}
-
-body.st-modern #st-import-modal .st-imp-hide-done {
-    font-size: var(--st-fs-sm);
+    gap: 5px;
+    height: 26px;
+    padding: 0 9px;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: 999px;
+    background: var(--sh-bg-side);
     color: var(--sh-fg2);
+    font-family: inherit;
+    font-size: var(--st-fs-sm);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-toggle:hover,
+body.st-modern #st-import-modal .st-imp-bset-toggle.is-open {
+    border-color: var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-import-modal .st-imp-bset-toggle.is-warn {
+    border-color: rgba(245, 166, 35, 0.55);
+    color: #f5a623;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-brief {
+    color: var(--sh-fg3);
+    font-size: 11px;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-caret {
+    font-size: 10px;
+    opacity: 0.78;
+}
+
+body.st-modern #st-import-modal .st-imp-qmatch-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 9px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+    min-width: 0;
+}
+
+body.st-modern #st-import-modal .st-imp-qmatch-bar.is-warn {
+    border-color: rgba(245, 166, 35, 0.5);
+    background: rgba(245, 166, 35, 0.1);
+}
+
+body.st-modern #st-import-modal .st-imp-qmatch-txt {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-qmatch-txt i {
+    flex: 0 0 auto;
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-import-modal .st-imp-qmatch-bar.is-warn .st-imp-qmatch-txt i {
+    color: #f5a623;
+}
+
+body.st-modern #st-import-modal .st-imp-qmatch-txt span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-qmatch-seg {
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-import-modal .st-imp-qmatch-seg button {
+    height: 24px;
+    padding: 0 9px;
+    font-size: var(--st-fs-sm);
+    white-space: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-panel {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-side);
+    overflow: hidden;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--sh-line);
+}
+
+body.st-modern #st-import-modal .st-imp-bset-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-info strong {
+    font-size: var(--st-fs-sm);
+    font-weight: 600;
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-import-modal .st-imp-bset-info span {
+    font-size: 11.5px;
+    color: var(--sh-fg3);
+    line-height: 1.35;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-chk,
+body.st-modern #st-import-modal .st-imp-bset-seg,
+body.st-modern #st-import-modal .st-imp-bset-listops {
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-seg button {
+    height: 24px;
+    padding: 0 8px;
+    font-size: var(--st-fs-sm);
+    white-space: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-listops {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    background: var(--sh-bg-card);
+    color: var(--sh-fg3);
+    font-size: 11.5px;
+}
+
+body.st-modern #st-import-modal .st-imp-bset-note i {
+    color: var(--sh-accent-fg);
+    flex: 0 0 auto;
 }
 
 body.st-modern #st-import-modal .st-imp-list {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 180px;
     overflow-y: auto;
-    padding: 14px 18px;
+    padding: 12px 18px;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -263,8 +430,8 @@ body.st-modern #st-import-modal .st-imp-list {
 }
 
 body.st-modern #st-import-modal.is-exp-fast .st-imp-list {
-    flex: 1 1 auto;
-    min-height: 0;
+    flex: 1 1 0;
+    min-height: 160px;
 }
 
 body.st-modern #st-import-modal .st-imp-vrows {
@@ -521,6 +688,11 @@ body.st-modern #st-import-modal .st-imp-row.is-compact {
     padding: 8px 12px;
 }
 
+body.st-modern #st-import-modal .st-imp-row.is-updating {
+    border-color: var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+}
+
 body.st-modern #st-import-modal .st-imp-row.is-done {
     padding: 9px 14px;
     border-color: rgba(52, 195, 143, 0.36);
@@ -541,6 +713,288 @@ body.st-modern #st-import-modal .st-imp-batch-bar {
     border-radius: var(--st-r-md);
     border: 1px solid var(--sh-sel-line);
     background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-import-modal .st-imp-update-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: var(--st-r-md);
+    border: 1px solid var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-import-modal .st-imp-update-bar-left,
+body.st-modern #st-import-modal .st-imp-update-bar-acts {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 8px 10px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-card);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg2);
+    line-height: 1.35;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-match {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-match > i {
+    color: var(--sh-accent-fg);
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-match > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-head strong {
+    color: var(--sh-fg);
+    font-weight: 600;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 7px 9px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-line-strong);
+    background: var(--sh-bg-side);
+    color: var(--sh-fg);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-card:hover:not(:disabled) {
+    border-color: var(--sh-accent);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-card.is-active {
+    border-color: var(--sh-sel-line);
+    background: var(--sh-sel-bg);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-t {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--st-fs-md);
+    color: var(--sh-fg);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-radio {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 1.5px solid var(--sh-fg3);
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    position: relative;
+}
+
+body.st-modern #st-import-modal .st-imp-mode-card.is-active .st-imp-mode-radio {
+    border-color: var(--sh-accent);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-card.is-active .st-imp-mode-radio::after {
+    content: '';
+    position: absolute;
+    inset: 2.5px;
+    border-radius: 50%;
+    background: var(--sh-accent);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-tag {
+    font-style: normal;
+    font-size: var(--st-fs-sm);
+    padding: 0 6px;
+    height: 18px;
+    line-height: 18px;
+    border-radius: 999px;
+    background: var(--sh-accent);
+    color: #fff;
+    font-weight: 500;
+}
+
+body.st-modern #st-import-modal .st-imp-ver-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: var(--st-fs-sm);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-ver-badge.is-newer {
+    background: rgba(52, 195, 143, 0.16);
+    color: #34c38f;
+    border: 1px solid rgba(52, 195, 143, 0.36);
+}
+
+body.st-modern #st-import-modal .st-imp-ver-badge.is-older {
+    background: rgba(245, 166, 35, 0.16);
+    color: #f5a623;
+    border: 1px solid rgba(245, 166, 35, 0.38);
+}
+
+body.st-modern #st-import-modal .st-imp-mode-s {
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg2);
+    line-height: 1.45;
+}
+
+body.st-modern #st-import-modal .st-imp-update-opt-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    width: 100%;
+}
+
+body.st-modern #st-import-modal .st-imp-update-world-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--sh-line);
+}
+
+body.st-modern #st-import-modal .st-imp-update-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px 11px;
+    border-radius: var(--st-r-sm);
+    border: 1px solid var(--sh-sel-line);
+    background: var(--sh-bg-card);
+}
+
+body.st-modern #st-import-modal .st-imp-update-box.is-direct {
+    border-color: rgba(245, 166, 35, 0.55);
+}
+
+body.st-modern #st-import-modal .st-imp-update-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+body.st-modern #st-import-modal .st-imp-update-target {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg2);
+}
+
+body.st-modern #st-import-modal .st-imp-update-target > i {
+    color: var(--sh-accent-fg);
+}
+
+body.st-modern #st-import-modal .st-imp-update-target-name {
+    font-weight: 600;
+    color: var(--sh-fg);
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-target-sel {
+    height: var(--st-ctl-sm);
+    max-width: 280px;
+    padding: 0 8px;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-side);
+    color: var(--sh-fg);
+    font-family: inherit;
+    font-size: var(--st-fs-sm);
+    cursor: pointer;
+}
+
+body.st-modern #st-import-modal .st-imp-update-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+body.st-modern #st-import-modal .st-imp-update-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+}
+
+body.st-modern #st-import-modal .st-imp-update-hint {
+    font-size: var(--st-fs-sm);
+    color: var(--sh-fg3);
+    line-height: 1.45;
+}
+
+body.st-modern #st-import-modal .st-imp-update-hint.is-direct {
+    color: #d98218;
+    font-weight: 500;
+}
+
+body.st-modern #st-import-modal .st-imp-update-world {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+}
+
+body.st-modern #st-import-modal .st-imp-uw-seg button {
+    padding: 0 9px;
+    font-size: var(--st-fs-sm);
 }
 
 body.st-modern #st-import-modal .st-imp-gtag-bar {
@@ -642,6 +1096,10 @@ body.st-modern #st-import-modal .st-imp-world-note {
     white-space: nowrap;
 }
 
+body.st-modern #st-import-modal .st-imp-world-note.is-safe {
+    color: var(--sh-accent-fg);
+}
+
 body.st-modern #st-import-modal .st-imp-tags-box {
     display: flex;
     flex-direction: column;
@@ -726,11 +1184,28 @@ body.st-modern #st-import-modal .st-imp-row-main {
     gap: 8px;
 }
 
+body.st-modern #st-import-modal .st-imp-row-head {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
 body.st-modern #st-import-modal .st-imp-row-top {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     min-width: 0;
+    flex-wrap: nowrap;
+}
+
+body.st-modern #st-import-modal .st-imp-row-sub {
+    font-size: 11.5px;
+    color: var(--sh-fg3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.3;
 }
 
 body.st-modern #st-import-modal .st-imp-badge {
@@ -799,7 +1274,8 @@ body.st-modern #st-import-modal .st-imp-state.is-warn {
     color: #f5a623;
 }
 
-body.st-modern #st-import-modal .st-imp-state.is-notice {
+body.st-modern #st-import-modal .st-imp-state.is-notice,
+body.st-modern #st-import-modal .st-imp-state.is-update {
     color: var(--sh-accent-fg);
 }
 
@@ -895,6 +1371,12 @@ body.st-modern #st-import-modal .st-imp-foot {
 body.st-modern #st-import-modal .st-imp-summary {
     font-size: var(--st-fs-md);
     color: var(--sh-fg2);
+    min-width: 0;
+}
+
+body.st-modern #st-import-modal .st-imp-summary.is-warn {
+    color: #f5a623;
+    font-weight: 500;
 }
 
 body.st-modern #st-import-modal .st-imp-foot-btns {
@@ -908,20 +1390,45 @@ body.st-modern #st-import-modal .st-btn:disabled {
     cursor: not-allowed;
 }
 
-/* ---------- 手机端 / 窄屏两行顶栏与防溢出适配（<= 768px） ---------- */
+/* ---------- 手机端 / 窄屏近全屏与紧凑顶底栏适配（<= 768px） ---------- */
 
 @media (max-width: 768px) {
     body.st-modern #st-import-modal .st-imp-card {
-        width: calc(100vw - 16px);
-        max-height: min(88dvh, 720px);
+        width: 100vw;
+        height: 100dvh;
+        max-height: 100dvh;
+        border-radius: 0;
+        border: 0;
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        box-sizing: border-box;
+    }
+
+    body.st-modern #st-import-modal.has-queue .st-imp-card {
+        height: 100dvh;
     }
 
     body.st-modern #st-import-modal .st-imp-head {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
         align-items: center;
-        gap: 8px 10px;
-        padding: 10px 12px;
+        gap: 6px 8px;
+        padding: 8px 10px;
+    }
+
+    body.st-modern #st-import-modal.has-queue .st-imp-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 10px;
+    }
+
+    body.st-modern #st-import-modal.has-queue .st-imp-title-wrap {
+        display: none;
+    }
+
+    body.st-modern #st-import-modal.has-queue .st-imp-tabs {
+        margin: 0 auto 0 0;
     }
 
     body.st-modern #st-import-modal .st-imp-title-wrap {
@@ -945,7 +1452,7 @@ body.st-modern #st-import-modal .st-btn:disabled {
     }
 
     body.st-modern #st-import-modal .st-imp-tabs button {
-        padding: 0 9px;
+        padding: 0 8px;
         gap: 4px;
         font-size: var(--st-fs-sm);
         white-space: nowrap;
@@ -955,16 +1462,29 @@ body.st-modern #st-import-modal .st-btn:disabled {
         grid-row: 2;
         grid-column: 2;
         justify-self: end;
-        padding: 0 9px;
+        padding: 0 8px;
     }
 
     body.st-modern #st-import-modal .st-imp-controls {
-        padding: 10px 12px 8px;
+        padding: 7px 10px;
         gap: 6px;
+        max-height: 46dvh;
+    }
+
+    body.st-modern #st-import-modal .st-imp-bset-brief {
+        display: none;
+    }
+
+    body.st-modern #st-import-modal .st-imp-bset-row {
+        flex-wrap: wrap;
+        gap: 6px 10px;
+        padding: 7px 9px;
     }
 
     body.st-modern #st-import-modal .st-imp-list {
-        padding: 10px 12px;
+        padding: 8px 10px;
+        gap: 8px;
+        min-height: 180px;
     }
 
     body.st-modern #st-import-modal .st-imp-hero {
@@ -987,8 +1507,42 @@ body.st-modern #st-import-modal .st-btn:disabled {
         gap: 8px;
     }
 
+    body.st-modern #st-import-modal .st-imp-row {
+        padding: 9px 10px;
+    }
+
+    body.st-modern #st-import-modal .st-imp-row-main {
+        gap: 7px;
+    }
+
     body.st-modern #st-import-modal .st-imp-row-top {
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+
+    body.st-modern #st-import-modal .st-imp-badge {
+        height: 21px;
+        padding: 0 6px;
+        font-size: 11px;
+    }
+
+    body.st-modern #st-import-modal .st-imp-mode-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    body.st-modern #st-import-modal .st-imp-mode-card {
+        padding: 6px 8px;
+    }
+
+    body.st-modern #st-import-modal .st-imp-mode-t {
+        font-size: var(--st-fs-sm);
+        gap: 4px;
+    }
+
+    body.st-modern #st-import-modal .st-imp-mode-s {
+        font-size: 11px;
+        line-height: 1.3;
     }
 
     body.st-modern #st-import-modal .st-imp-detail {
@@ -996,12 +1550,21 @@ body.st-modern #st-import-modal .st-btn:disabled {
     }
 
     body.st-modern #st-import-modal .st-imp-foot {
-        padding: 10px 12px;
-        flex-wrap: wrap;
-        gap: 8px;
+        padding: 8px 10px;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+    }
+
+    body.st-modern #st-import-modal .st-imp-summary {
+        font-size: var(--st-fs-sm);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     body.st-modern #st-import-modal .st-imp-foot-btns {
-        margin-left: auto;
+        margin-left: 0;
+        justify-content: flex-end;
     }
 }

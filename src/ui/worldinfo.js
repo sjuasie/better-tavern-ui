@@ -20,6 +20,7 @@ import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
 import { bindSwipeDrawer } from './swipe-drawer.js';
 import {
     WI_GROUP_COLORS,
+    isBackupWorldInfoGroup,
     getWorldInfoGroups,
     getWorldInfoGroupById,
     getGroupsForBook,
@@ -1702,6 +1703,10 @@ async function promptCreateGroup({ attachBooks = [] } = {}) {
 async function promptRenameGroup(groupId) {
     const group = getWorldInfoGroupById(groupId);
     if (!group) return;
+    if (isBackupWorldInfoGroup(group)) {
+        toast('info', '自动备份分组不可重命名');
+        return;
+    }
     const next = await askPrompt(`重命名分组「${group.name}」：`, group.name, '保存');
     if (!next || next === group.name) return;
     const res = renameWorldInfoGroup(groupId, next);
@@ -1716,8 +1721,12 @@ async function promptRenameGroup(groupId) {
 async function deleteGroupsWithConfirm(groupIds) {
     const ids = [...new Set((groupIds ?? []).filter(Boolean))];
     if (ids.length === 0) return;
-    const groups = getWorldInfoGroups().filter(g => ids.includes(g.id));
-    if (groups.length === 0) return;
+    const allMatched = getWorldInfoGroups().filter(g => ids.includes(g.id));
+    const groups = allMatched.filter(g => !isBackupWorldInfoGroup(g));
+    if (groups.length === 0) {
+        if (allMatched.length > 0) toast('info', '自动备份分组不可删除');
+        return;
+    }
 
     const msg =
         groups.length === 1
@@ -3191,7 +3200,7 @@ function buildApplyOrderModalDom() {
                 </div>
                 <label class="st-wi-chk st-wiao-asc-row">
                     <input type="checkbox" class="st-wiao-asc">
-                    <span>升序排列（勾选后首条获得最小 Order 值，依次递增）</span>
+                    <span>升序排列（首条最小，依次递增）</span>
                 </label>
                 <div class="st-wiao-warn" hidden></div>
                 <div class="st-wiao-preview-box">
@@ -3200,7 +3209,7 @@ function buildApplyOrderModalDom() {
                 </div>
             </div>
             <footer class="st-wigm-foot">
-                <span class="st-wigm-hint">确认后才会修改条目的 Order 值</span>
+                <span class="st-wigm-hint">确认后才会应用修改</span>
                 <div class="st-wigm-foot-ops">
                     <button type="button" class="st-btn st-btn-ghost" data-wiao="close">取消</button>
                     <button type="button" class="st-btn st-btn-primary" data-wiao="apply">确认写入 Order</button>
@@ -3808,6 +3817,7 @@ function renderGroupContextBanner() {
     }
 
     const stats = getGroupActiveStats(group);
+    const isProtected = isBackupWorldInfoGroup(group);
     banner.hidden = false;
     banner.innerHTML = `
         <div class="st-wi-gb-main">
@@ -3826,15 +3836,23 @@ function renderGroupContextBanner() {
                 <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="group-close-all" data-group-id="${esc(group.id)}"${stats.activeCount === 0 ? ' disabled' : ''}>
                     <i class="fa-solid fa-toggle-off"></i> 本组全关
                 </button>
-                <button type="button" class="st-icon-btn" data-act="rename-group" data-group-id="${esc(group.id)}" title="重命名此分组">
-                    <i class="fa-solid fa-pen"></i>
-                </button>
+                ${
+                    isProtected
+                        ? ''
+                        : `<button type="button" class="st-icon-btn" data-act="rename-group" data-group-id="${esc(group.id)}" title="重命名此分组">
+                               <i class="fa-solid fa-pen"></i>
+                           </button>`
+                }
                 <button type="button" class="st-icon-btn${state.hubGroupColorOpen ? ' is-active' : ''}" data-act="toggle-hub-group-color" title="更改分组颜色">
                     <i class="fa-solid fa-palette"></i>
                 </button>
-                <button type="button" class="st-icon-btn st-wi-del-btn" data-act="delete-group" data-group-id="${esc(group.id)}" title="删除此分组（不删世界书）">
-                    <i class="fa-regular fa-trash-can"></i>
-                </button>
+                ${
+                    isProtected
+                        ? `<span class="st-icon-btn" title="自动备份分组不可删除" aria-label="自动备份分组不可删除"><i class="fa-solid fa-lock"></i></span>`
+                        : `<button type="button" class="st-icon-btn st-wi-del-btn" data-act="delete-group" data-group-id="${esc(group.id)}" title="删除此分组（不删世界书）">
+                               <i class="fa-regular fa-trash-can"></i>
+                           </button>`
+                }
             </div>
         </div>
         ${
@@ -3987,7 +4005,7 @@ function renderHubMain() {
             state.books.length === 0
                 ? '点击右上角「新建」或「导入」添加世界书。'
                 : isAllHiddenByBound
-                  ? '你已开启「隐藏角色绑定」，关闭该筛选即可查看这些角色绑定世界书。'
+                  ? '已开启「隐藏角色绑定」，关闭后即可查看全部世界书。'
                   : isGroupEmpty
                     ? '点击下方按钮从书库选择世界书加入此分组。'
                     : '换个搜索词，或在左侧切换其他分组查看。';
@@ -4913,7 +4931,7 @@ function renderEditor() {
                 </div>
 
                 <details class="st-wi-adv">
-                    <summary><i class="fa-solid fa-sliders"></i> 高级触发参数（分组 / 黏性 / 冷却 / 延迟 / 递归等）</summary>
+                    <summary><i class="fa-solid fa-sliders"></i> 高级触发设置</summary>
                     <div class="st-wi-adv-body">
                         <div class="st-wi-props-grid">
                             <label class="st-wi-field">

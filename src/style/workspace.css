@@ -649,6 +649,9 @@ body.st-modern #st-workspace .st-ws-ctx-menu {
     position: fixed;
     z-index: 3040;
     min-width: 156px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
     padding: 5px;
     border-radius: var(--st-r-md);
     border: 1px solid var(--sh-line-strong);
@@ -1024,7 +1027,7 @@ body.st-modern #st-workspace .st-ws-sec-block.st-ws-sec-collapsed[data-btu-sec-t
 
 body.st-modern #st-workspace .st-ws-sec-block.st-ws-sec-collapsed::after,
 body.st-modern #st-workspace .st-set-card.st-ws-sec-collapsed .st-set-card-desc {
-    content: '已沉底折叠 · 点击展开查看';
+    content: '已隐藏 · 点击展开';
     display: block;
     margin-top: 4px;
     font-size: var(--st-fs-sm);
@@ -3541,7 +3544,11 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
         left: 0;
         top: 0;
         right: 0;
-        bottom: 58px;
+        bottom: 0;
+    }
+
+    body.st-modern.st-shelf-open #st-workspace :is(.st-ws-stage, .st-ws-sub-list) {
+        padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
     }
 
     body.st-modern #st-workspace .st-ws-shell {
@@ -3722,7 +3729,11 @@ body.st-modern #st-workspace .st-phone-preset-btn.is-active {
         position: absolute;
         top: calc(100% + 6px);
         right: 0;
+        width: max-content;
         min-width: 168px;
+        max-width: calc(100vw - 16px);
+        max-height: min(60dvh, 360px);
+        overflow-y: auto;
         padding: 5px;
         border-radius: var(--st-r-md);
         border: 1px solid var(--sh-line-strong);

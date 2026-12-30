@@ -24,6 +24,7 @@ import {
 } from './shelf/shelf.js';
 import { applyThemePalette, scheduleThemePalette, resetThemePaletteCache } from './themes/palette.js';
 import { isTauriTavern } from './shelf/util.js';
+import { isCharacterReplaceInProgress } from './shelf/char-update.js';
 import { getPrefs, setPref, onPrefsChange, hydratePrefsFromSyncStore } from './shelf/prefs.js';
 import { notifySyncStoreChanged } from './shelf/sync-store.js';
 import { startPlayTracker, stopPlayTracker, scheduleSnapshotActiveChat } from './shelf/stats.js';
@@ -94,7 +95,7 @@ import {
 } from './ui/updater.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '0.1229.3';
+const VERSION = '0.1230.1';
 const BUILD_ID = typeof __BTU_BUILD_TAG__ !== 'undefined' ? __BTU_BUILD_TAG__ : `${VERSION}+${Date.now().toString(36)}`;
 const IS_DEV_BUILD = typeof __BTU_DEV__ !== 'undefined' ? __BTU_DEV__ : false;
 const MODULE_URL = import.meta.url;
@@ -197,7 +198,7 @@ function uninstallBackNavigation() {
 
 /** 兜底防滞留原生第 0 页：若聊天被外部关闭导致 .welcomePanel 露出，立即无缝切回本插件书架 */
 function redirectStrandedWelcomePage() {
-    if (!state.booted || isShelfOpen() || isEnteringRead()) return;
+    if (!state.booted || isShelfOpen() || isEnteringRead() || isCharacterReplaceInProgress()) return;
     const chatEl = document.getElementById('chat');
     if (!chatEl || !chatEl.querySelector(':scope > .welcomePanel')) return;
     const ctx = getCtx();
@@ -397,7 +398,7 @@ function mountExtensionCard() {
                 <span class="st-modern-card-title">BetterTavern UI</span>
                 <span class="st-modern-card-ver">v${VERSION}</span>
             </div>
-            <p class="st-modern-card-desc">现代书架与沉浸式阅读界面：提供角色卡书架、存档与统计、批量导入、统一设置页与世界书编辑器。</p>
+            <p class="st-modern-card-desc">现代角色卡书架与沉浸式阅读界面，内置世界书管理与批量导入。</p>
             <div class="st-modern-card-actions">
                 <div class="menu_button st-modern-open">回到书架</div>
                 <div class="menu_button st-modern-import">批量导入</div>

@@ -244,6 +244,14 @@ body.st-modern #st-detail .st-d-title-row {
     gap: 10px;
 }
 
+body.st-modern #st-detail .st-d-title-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
 body.st-modern #st-detail .st-d-name {
     margin: 0 0 4px;
     font-size: var(--st-fs-lg);
@@ -251,6 +259,58 @@ body.st-modern #st-detail .st-d-name {
     line-height: 1.32;
     word-break: break-word;
     color: var(--sh-fg);
+}
+
+body.st-modern #st-detail .st-d-rename-btn {
+    flex: 0 0 auto;
+    width: var(--st-ctl-sm);
+    height: var(--st-ctl-sm);
+    margin-bottom: 3px;
+    color: var(--sh-fg3);
+    font-size: var(--st-ico-sm);
+}
+
+body.st-modern #st-detail .st-d-rename-btn:hover {
+    color: var(--sh-accent-fg);
+    background: var(--sh-hover);
+}
+
+body.st-modern #st-detail .st-ren-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+body.st-modern #st-detail .st-ren-label {
+    font-size: var(--st-fs-sm);
+    font-weight: 600;
+    color: var(--sh-fg2);
+}
+
+body.st-modern #st-detail .st-ren-input {
+    width: 100%;
+    height: var(--st-ctl-lg);
+    padding: 0 11px;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-card);
+    color: var(--sh-fg);
+    font-family: inherit;
+    font-size: var(--st-fs-md);
+    box-sizing: border-box;
+    outline: none;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+body.st-modern #st-detail .st-ren-input:focus {
+    border-color: var(--sh-accent);
+    box-shadow: 0 0 0 2px var(--sh-ring);
+}
+
+body.st-modern #st-detail .st-ren-err {
+    font-size: var(--st-fs-sm);
+    color: var(--sh-danger);
 }
 
 body.st-modern #st-detail .st-d-close {
@@ -426,8 +486,11 @@ body.st-modern #st-detail .st-d-pop {
     position: absolute;
     top: calc(100% + 6px);
     left: 0;
+    width: max-content;
     min-width: 214px;
-    max-width: min(290px, 84vw);
+    max-width: min(290px, calc(100vw - 24px));
+    max-height: min(64dvh, 420px);
+    overflow-y: auto;
     padding: 6px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-md);
@@ -438,6 +501,7 @@ body.st-modern #st-detail .st-d-pop {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-detail .st-d-pop[hidden] {
@@ -1793,22 +1857,17 @@ body.st-modern #st-detail .st-del-acts {
     }
 
     body.st-modern #st-detail .st-d-tag-pop {
-        width: min(270px, calc(100vw - 86px));
+        width: min(270px, calc(100vw - 28px));
     }
 
     body.st-modern #st-detail .st-d-export-pop,
     body.st-modern #st-detail .st-d-more-pop {
-        position: fixed;
-        top: auto;
-        left: auto;
-        right: auto;
-        bottom: auto;
         width: max-content;
         min-width: 176px;
-        max-width: min(260px, calc(100vw - 16px));
+        max-width: min(260px, calc(100vw - 24px));
         max-height: min(56dvh, 380px);
         overflow-y: auto;
-        z-index: 60;
+        z-index: 45;
     }
 
     body.st-modern #st-detail .st-d-tabs {
@@ -1855,4 +1914,39 @@ body.st-modern #st-detail .st-del-acts {
         width: 100%;
         justify-content: flex-end;
     }
+}
+
+/* ---------- 详情页安全替换/更新确认层 ---------- */
+
+body.st-modern #st-detail .st-rep-ico {
+    background: var(--sh-sel-bg);
+    color: var(--sh-accent-fg);
+    border: 1px solid var(--sh-sel-line);
+}
+
+body.st-modern #st-detail .st-rep-url-input {
+    width: 100%;
+    height: var(--st-ctl-md);
+    padding: 0 10px;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: var(--st-r-sm);
+    background: var(--sh-bg-card);
+    color: var(--sh-fg);
+    font-family: inherit;
+    font-size: var(--st-fs-md);
+    outline: 0;
+    box-sizing: border-box;
+}
+
+body.st-modern #st-detail .st-rep-url-input:focus {
+    border-color: var(--sh-accent);
+    box-shadow: 0 0 0 3px var(--sh-ring);
+}
+
+body.st-modern #st-detail .st-rep-card .st-del-opt input[type='radio'] {
+    width: 15px;
+    height: 15px;
+    margin: 2px 0 0;
+    flex: 0 0 auto;
+    accent-color: var(--sh-accent);
 }
