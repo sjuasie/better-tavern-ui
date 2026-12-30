@@ -27,7 +27,11 @@ import {
     renderSettingsPage,
     handleSettingsModalBack,
     closeSettingsConfirmModal,
+    closeSettingsSheet,
+    closeSettingsPop,
     unmountSettingsConfirmModal,
+    openSettingsSheetById,
+    getSettingsSheetSearchEntries,
 } from './settings.js';
 import { syncNativeWorldInfoSelectUILazy, handleWorldInfoBackIfLoaded } from './lazy-loader.js';
 import { bindSwipeDrawer } from './swipe-drawer.js';
@@ -3213,7 +3217,9 @@ function indexCustomSettingsForSearch() {
                 continue;
             }
             const title = readCleanLabelText(node.querySelector('.st-set-row-t'), 48);
-            const desc = readCleanLabelText(node.querySelector('.st-set-row-s'), 90);
+            const desc =
+                readCleanLabelText(node.querySelector('.st-set-row-s'), 90) ||
+                String(node.querySelector('.st-set-info-btn')?.dataset?.infoTip || '').trim();
             if (!title) continue;
             entries.push({
                 moduleId: 'st-ui-settings',
@@ -3227,8 +3233,25 @@ function indexCustomSettingsForSearch() {
                 targetId: '',
                 targetText: title,
                 outlineText: activeSubHead || cardTitle,
+                sheetId: node.dataset?.setSheet || '',
             });
         }
+    }
+    for (const item of getSettingsSheetSearchEntries()) {
+        entries.push({
+            moduleId: 'st-ui-settings',
+            moduleTitle: info.title,
+            moduleIcon: info.icon,
+            outlineTitle: item.cardTitle || '',
+            subOutlineTitle: item.subOutlineTitle || '',
+            title: item.title,
+            desc: item.desc || '',
+            level: 'setting',
+            targetId: '',
+            targetText: item.title,
+            outlineText: item.subOutlineTitle || item.cardTitle || '',
+            sheetId: item.sheetId || '',
+        });
     }
     return entries;
 }
@@ -3494,12 +3517,14 @@ export function focusWorkspaceTarget(target) {
         }
     }
 
-    // 2. 精确搜索具体的设置控件或标题节点
-    let el = findWorkspaceTargetElement(stage, target);
+    // 2. 精确搜索具体的设置控件或标题节点（含二级小弹窗入口直达）
+    let el = target.sheetId ? stage.querySelector(`[data-set-sheet="${CSS.escape(target.sheetId)}"]`) : null;
+    if (!el) el = findWorkspaceTargetElement(stage, target);
     if (!el && target.outlineText) {
         const fallbackSub = state.subItems.find(x => x.label.toLowerCase() === target.outlineText.toLowerCase());
         if (fallbackSub) {
             navigateToSubAnchor(fallbackSub.id);
+            if (target.sheetId) openSettingsSheetById(target.sheetId);
             return true;
         }
     }
@@ -3535,6 +3560,9 @@ export function focusWorkspaceTarget(target) {
     void visualTarget.offsetWidth;
     visualTarget.classList.add('st-ws-anchor-flash');
     window.setTimeout(() => visualTarget?.classList?.remove('st-ws-anchor-flash'), 1100);
+    if (target.sheetId) {
+        window.setTimeout(() => openSettingsSheetById(target.sheetId), 120);
+    }
     return true;
 }
 
@@ -3586,6 +3614,8 @@ export function openWorkspace(moduleId, opts = {}) {
     }
 
     closeContextMenu();
+    closeSettingsSheet();
+    closeSettingsPop();
     state.organizing = false;
     state.hiddenSecOpen = false;
     state.favPickerOpen = false;
@@ -3781,6 +3811,8 @@ export function closeWorkspace() {
     state.organizing = false;
     setSubDrawerOpen(false);
     closeSettingsConfirmModal();
+    closeSettingsSheet();
+    closeSettingsPop();
     setMobMoreMenuOpen(false);
     releaseHostedPanel();
     state.activeModule = null;
@@ -4056,7 +4088,7 @@ export function mountWorkspace({
         canOpen: () =>
             isWorkspaceOpen() &&
             Boolean(state.els?.subCol && !state.els.subCol.hidden) &&
-            !document.querySelector('#st-settings-confirm-modal.is-open'),
+            !document.querySelector('#st-settings-confirm-modal.is-open, #st-settings-sheet-modal.is-open'),
         canClose: () => isWorkspaceOpen(),
         onOpen: () => setSubDrawerOpen(true),
         onClose: () => setSubDrawerOpen(false),

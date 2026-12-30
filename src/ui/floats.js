@@ -44,6 +44,8 @@ const OWN_IDS = new Set([
     'st-wi-apply-order-modal',
     'st-wi-del-modal',
     'st-settings-confirm-modal',
+    'st-settings-sheet-modal',
+    'st-settings-pop',
     'st-fast-blur-layer',
     'st-glass-bg',
     'st-glass-rain-top',

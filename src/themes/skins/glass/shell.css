@@ -861,7 +861,7 @@ body.st-modern[data-sh-skin='glass'] #st-shelf .st-pop-menu .st-pop-sep {
 }
 
 /* 阅读页正文浮层（压在亮黄划词高亮上仍 100% 清晰防透字） */
-body.st-modern[data-sh-skin='glass'] :is(#st-read-sel-bar, #st-read-note-pop) {
+body.st-modern[data-sh-skin='glass'] :is(#st-read-sel-bar, #st-read-note-pop, #st-settings-pop) {
     border-radius: 18px;
     border: 1px solid rgba(255, 255, 255, 0.28);
     background: var(--gl-bloom), var(--gl-surface-pop);
@@ -928,6 +928,7 @@ body.st-modern[data-sh-skin='glass'] :is(
     #st-wi-apply-order-modal .st-wigm-card,
     #st-wi-del-modal .st-bd-card,
     #st-settings-confirm-modal .st-sc-card,
+    #st-settings-sheet-modal .st-sh-card,
     #st-onboarding-modal .st-ob-dialog
 ) {
     border-radius: 24px;
@@ -956,6 +957,7 @@ body.st-modern.st-shelf-open[data-sh-skin='glass'] :is(
     #st-wi-apply-order-modal .st-wigm-card,
     #st-wi-del-modal .st-bd-card,
     #st-settings-confirm-modal .st-sc-card,
+    #st-settings-sheet-modal .st-sh-card,
     #st-onboarding-modal .st-ob-dialog
 ) {
     background: var(--gl-bloom), var(--gl-surface-modal-shelf);
@@ -972,6 +974,7 @@ body.st-modern[data-sh-skin='glass'] :is(
     #st-wi-transfer-modal .st-wigm-card,
     #st-wi-apply-order-modal .st-wigm-card,
     #st-settings-confirm-modal .st-sc-card,
+    #st-settings-sheet-modal .st-sh-card,
     #st-onboarding-modal .st-ob-dialog
 ) {
     position: relative;
@@ -997,6 +1000,7 @@ body.st-modern[data-sh-skin='glass'] :is(
     #st-wi-transfer-modal .st-wigm-card,
     #st-wi-apply-order-modal .st-wigm-card,
     #st-settings-confirm-modal .st-sc-card,
+    #st-settings-sheet-modal .st-sh-card,
     #st-onboarding-modal .st-ob-dialog
 )::after {
     content: '';
@@ -1029,7 +1033,8 @@ body.st-modern[data-sh-skin='glass'] :is(
 
 body.st-modern[data-sh-skin='glass'] #st-detail .st-d-head,
 body.st-modern[data-sh-skin='glass'] #st-timeline-modal .st-tl-head,
-body.st-modern[data-sh-skin='glass'] #st-timeline-modal .st-tl-inspector {
+body.st-modern[data-sh-skin='glass'] #st-timeline-modal .st-tl-inspector,
+body.st-modern[data-sh-skin='glass'] #st-settings-sheet-modal .st-sh-grab-zone {
     background: rgba(255, 255, 255, 0.06);
     border-color: rgba(255, 255, 255, 0.16);
 }
