@@ -81,6 +81,7 @@ import {
 } from './ui/lazy-loader.js';
 import { mountReaderMarks, unmountReaderMarks, hydrateMountedMarkedMessages } from './ui/reader-marks.js';
 import { applySkin, refreshSkinTokens, unmountSkin, syncSkinFx, getBootVeilBg, onSkinApplied } from './themes/engine.js';
+import { syncQrAutoHide, unmountQrAutoHide } from './themes/qr-autohide.js';
 import {
     migrateLegacyNativeThemeIfNeeded,
     refreshBuiltinNativeThemeIfOutdated,
@@ -103,7 +104,7 @@ import {
 } from './ui/notifications.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '1.0101.1';
+const VERSION = '1.0101.2';
 const BUILD_ID = typeof __BTU_BUILD_TAG__ !== 'undefined' ? __BTU_BUILD_TAG__ : `${VERSION}+${Date.now().toString(36)}`;
 const IS_DEV_BUILD = typeof __BTU_DEV__ !== 'undefined' ? __BTU_DEV__ : false;
 const MODULE_URL = import.meta.url;
@@ -461,6 +462,7 @@ async function bootstrap() {
                 enabled: Boolean(prefs?.experimentalFastBlur),
                 radius: prefs?.fastBlurStrength,
             });
+            syncQrAutoHide(Boolean(prefs?.readQrAutoHide));
             const fxLvl = prefs?.fxLevel || 'dynamic';
             if (document.body && document.body.dataset.fxLevel !== fxLvl) {
                 refreshSkinTokens(prefs?.skin);
@@ -619,11 +621,12 @@ async function bootstrap() {
         state.unsubSkinApplied?.();
         state.unsubSkinApplied = null;
         uninstallNativeThemeChangeListener();
+        unmountQrAutoHide();
         unmountSkin();
         uninstallBackNavigation();
         uninstallWelcomeGuard();
         document.documentElement.classList.remove('st-modern-root');
-        document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-modal-open', 'st-skin-popup', 'st-vgrid-scrolling');
+        document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-modal-open', 'st-skin-popup', 'st-vgrid-scrolling', 'st-qr-autohide');
         state.booted = false;
     }
 }
@@ -646,12 +649,13 @@ function unmount() {
     endLazyRuntime();
     unmountChrome();
     document.documentElement.classList.remove('st-modern-root');
-    document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup', 'st-fast-blur', 'st-vgrid-scrolling');
+    document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup', 'st-fast-blur', 'st-vgrid-scrolling', 'st-qr-autohide');
     state.unsubFastBlurPrefs?.();
     state.unsubFastBlurPrefs = null;
     state.unsubSkinApplied?.();
     state.unsubSkinApplied = null;
     uninstallNativeThemeChangeListener();
+    unmountQrAutoHide();
     unmountSkin();
     resetThemePaletteCache();
     delete document.body.dataset.stThemeTone;

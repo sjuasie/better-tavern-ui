@@ -2775,6 +2775,12 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         </div>
                         ${switchHtml({ cls: 'st-set-rl-sel-toolbar', checked: p.readSelectionToolbar !== false, label: '阅读划词工具栏' })}
                     </div>
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('自动隐藏快速回复栏', { tip: '常态收起快速回复栏，点击输入框时再显示' })}
+                        </div>
+                        ${switchHtml({ cls: 'st-set-rl-qr-autohide', checked: Boolean(p.readQrAutoHide), label: '自动隐藏快速回复栏' })}
+                    </div>
                     ${navRowHtml({
                         sheetId: 'reader-pc',
                         title: '电脑端阅读栏布局',
@@ -3248,6 +3254,9 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
     // 阅读与交互
     host.querySelector('.st-set-rl-sel-toolbar')?.addEventListener('change', e => {
         setPref('readSelectionToolbar', e.target.checked);
+    });
+    host.querySelector('.st-set-rl-qr-autohide')?.addEventListener('change', e => {
+        setPref('readQrAutoHide', e.target.checked);
     });
 
     // 消息通知

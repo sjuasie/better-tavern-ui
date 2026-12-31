@@ -41,7 +41,7 @@ import{Cn as e,Dt as t,On as n,_n as r,mn as i}from"../index.js";var a=`st-ext-m
                                <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
                            </button>`:``}
             </div>
-        </div>`}function G(e){if(!l||!u)return;let t=l.querySelector(`.st-em-list`);if(!t)return;let n=t.querySelector(`[data-ext-id="${CSS.escape(e.fullName)}"]`);if(!n)return;let r=document.createElement(`template`);r.innerHTML=W(e).trim();let i=r.content.firstElementChild;i&&n.replaceWith(i)}function K(){if(!l)return;let e=l.querySelector(`.st-em-count`);e&&(e.textContent=String(d.length));let t=l.querySelector(`.st-em-status-pill`);if(t){if(v&&y)t.hidden=!1,t.className=`st-em-status-pill is-checking`,t.innerHTML=`<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i><span>${i(y)}</span>`;else if(g>0)t.hidden=!1,t.className=`st-em-status-pill is-checking`,t.innerHTML=`<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i><span>检查更新 ${_}/${ee}</span>`;else{let e=d.filter(e=>e.isGitRepo&&e.isUpToDate===!1).length;e>0?(t.hidden=!1,t.className=`st-em-status-pill is-updatable`,t.innerHTML=`<i class="fa-solid fa-circle-arrow-up" aria-hidden="true"></i><span>${e} 个可更新</span>`):(t.hidden=!0,t.innerHTML=``)}}let n=l.querySelector(`[data-em-head="refresh"] i`);n&&n.classList.toggle(`fa-spin`,g>0)}function q(){if(!l)return;let e=d.filter(e=>!e.disabled).length,t=d.length-e,n=d.filter(e=>e.isGitRepo&&e.isUpToDate===!1).length,r={all:d.length,enabled:e,disabled:t,updatable:n};for(let e of l.querySelectorAll(`.st-em-filter-btn`)){let t=e.dataset.emFilter;e.classList.toggle(`is-active`,t===p);let n=e.querySelector(`em`);n&&t in r&&(n.textContent=String(r[t]))}}function J(){if(!l)return;let e=l.querySelector(`[data-em-tool="sort"] span`);e&&(e.textContent=m?`按名称排序`:`按加载顺序`);let t=l.querySelector(`.st-em-notify-in`);t instanceof HTMLInputElement&&(t.checked=function(){let e=document.getElementById(`extensions_notify_updates`);return e instanceof HTMLInputElement?e.checked:!!w?.extension_settings?.notifyUpdates}());for(let e of l.querySelectorAll(`[data-em-tool="update-all"], [data-em-tool="update-enabled"]`))e.disabled=v}function Y(){if(!l)return;let e=l.querySelector(`.st-em-list`);if(!e)return;let t=ct();e.innerHTML=d.length===0?`
+        </div>`}function G(e){if(!l||!u)return;let t=l.querySelector(`.st-em-list`);if(!t)return;let n=t.querySelector(`[data-ext-id="${CSS.escape(e.fullName)}"]`);if(!n)return;let r=document.createElement(`template`);r.innerHTML=W(e).trim();let i=r.content.firstElementChild;i&&n.replaceWith(i)}function K(){if(!l)return;let e=l.querySelector(`.st-em-count`);e&&(e.textContent=String(d.length));let t=l.querySelector(`.st-em-status-pill`);if(t){if(v&&y)t.hidden=!1,t.className=`st-em-status-pill is-checking`,t.innerHTML=`<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i><span>${i(y)}</span>`;else if(g>0)t.hidden=!1,t.className=`st-em-status-pill is-checking`,t.innerHTML=`<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i><span>检查更新 ${_}/${ee}</span>`;else{let e=d.filter(e=>e.isGitRepo&&e.isUpToDate===!1).length;e>0?(t.hidden=!1,t.className=`st-em-status-pill is-updatable`,t.innerHTML=`<i class="fa-solid fa-circle-arrow-up" aria-hidden="true"></i><span>${e} 个可更新</span>`):(t.hidden=!0,t.className=`st-em-status-pill`,t.innerHTML=``)}}let n=l.querySelector(`[data-em-head="refresh"] i`);n&&n.classList.toggle(`fa-spin`,g>0)}function q(){if(!l)return;let e=d.filter(e=>!e.disabled).length,t=d.length-e,n=d.filter(e=>e.isGitRepo&&e.isUpToDate===!1).length,r={all:d.length,enabled:e,disabled:t,updatable:n};for(let e of l.querySelectorAll(`.st-em-filter-btn`)){let t=e.dataset.emFilter;e.classList.toggle(`is-active`,t===p);let n=e.querySelector(`em`);n&&t in r&&(n.textContent=String(r[t]))}}function J(){if(!l)return;let e=l.querySelector(`[data-em-tool="sort"] span`);e&&(e.textContent=m?`按名称排序`:`按加载顺序`);let t=l.querySelector(`.st-em-notify-in`);t instanceof HTMLInputElement&&(t.checked=function(){let e=document.getElementById(`extensions_notify_updates`);return e instanceof HTMLInputElement?e.checked:!!w?.extension_settings?.notifyUpdates}());for(let e of l.querySelectorAll(`[data-em-tool="update-all"], [data-em-tool="update-enabled"]`))e.disabled=v}function Y(){if(!l)return;let e=l.querySelector(`.st-em-list`);if(!e)return;let t=ct();e.innerHTML=d.length===0?`
             <div class="st-em-empty">
                 <i class="fa-solid fa-cubes" aria-hidden="true"></i>
                 <p>尚未安装第三方扩展</p>
@@ -156,7 +156,7 @@ import{Cn as e,Dt as t,On as n,_n as r,mn as i}from"../index.js";var a=`st-ext-m
                 <div class="st-em-head-acts">
                     <button type="button" class="st-em-btn is-primary" data-em-head="install" title="从 Git 仓库安装新扩展">
                         <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
-                        <span>安装扩展</span>
+                        <span>安装<em class="st-em-btn-ext">扩展</em></span>
                     </button>
                     <button type="button" class="st-em-icon-btn" data-em-head="refresh" title="重新检查扩展更新">
                         <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>
@@ -175,6 +175,9 @@ import{Cn as e,Dt as t,On as n,_n as r,mn as i}from"../index.js";var a=`st-ext-m
                             <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                         </button>
                     </div>
+                    <button type="button" class="st-em-btn st-em-sort-btn" data-em-tool="sort" title="切换排序方式">
+                        <i class="fa-solid fa-arrow-down-short-wide" aria-hidden="true"></i><span>按加载顺序</span>
+                    </button>
                     <div class="st-em-filters" role="tablist" aria-label="扩展状态筛选">
                         <button type="button" class="st-em-filter-btn is-active" data-em-filter="all">全部<em>0</em></button>
                         <button type="button" class="st-em-filter-btn" data-em-filter="enabled">已启用<em>0</em></button>
@@ -196,9 +199,6 @@ import{Cn as e,Dt as t,On as n,_n as r,mn as i}from"../index.js";var a=`st-ext-m
                             <input type="checkbox" class="st-em-notify-in">
                             <span>更新提醒</span>
                         </label>
-                        <button type="button" class="st-em-btn is-sm" data-em-tool="sort" title="切换排序方式">
-                            <i class="fa-solid fa-arrow-down-short-wide" aria-hidden="true"></i><span>按加载顺序</span>
-                        </button>
                     </div>
                 </div>
             </div>

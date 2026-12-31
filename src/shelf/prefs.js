@@ -98,6 +98,7 @@ export const DEFAULTS = {
     mobReadIdleHideSec: 5, // 手机/窄屏上下阅读栏无操作自动隐藏秒数（0 表示关闭）
     readBlankTapMode: 'single', // 上下阅读栏点击聊天空白处显隐：single (默认单击) | double | off
     readSelectionToolbar: true, // 阅读页划词工具栏与高亮笔记
+    readQrAutoHide: false, // 强制半隐藏快速回复栏，仅点击输入框时浮出
     readExitTwoStep: true, // 隐藏态点击左上返回键先展开工具栏，再点一次返回书架
     readSetFoldEnabled: true, // 将低频设置项折叠至「更多」弹层（整合单栏与分体双栏共用）
     pcReadSettingsExpanded: true, // 电脑端阅读页顶栏默认展开右侧设置项

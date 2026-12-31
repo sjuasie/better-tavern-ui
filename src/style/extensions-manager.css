@@ -25,8 +25,8 @@ body.st-modern #st-ext-manager.is-open {
 
 body.st-modern #st-ext-manager .st-em-card {
     position: relative;
-    width: min(820px, 100%);
-    max-height: min(86dvh, 760px);
+    width: min(920px, 100%);
+    max-height: min(90dvh, 840px);
     display: flex;
     flex-direction: column;
     border-radius: var(--st-r-lg);
@@ -140,6 +140,10 @@ body.st-modern #st-ext-manager .st-em-btn {
     transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
+body.st-modern #st-ext-manager .st-em-btn .st-em-btn-ext {
+    font-style: normal;
+}
+
 body.st-modern #st-ext-manager .st-em-btn.is-sm {
     height: var(--st-ctl-sm);
     padding: 0 10px;
@@ -225,8 +229,15 @@ body.st-modern #st-ext-manager .st-em-toolbar {
 body.st-modern #st-ext-manager .st-em-search-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
+}
+
+body.st-modern #st-ext-manager .st-em-sort-btn {
+    padding: 0 10px;
+    font-size: var(--st-fs-sm);
+    gap: 5px;
+    flex: 0 0 auto;
 }
 
 body.st-modern #st-ext-manager .st-em-search-box {
@@ -429,7 +440,8 @@ body.st-modern #st-ext-manager .st-em-item.has-update {
     border-color: var(--sh-sel-line);
 }
 
-body.st-modern #st-ext-manager .st-em-item.is-disabled .st-em-info {
+body.st-modern #st-ext-manager .st-em-item.is-disabled .st-em-title-row,
+body.st-modern #st-ext-manager .st-em-item.is-disabled .st-em-meta-row {
     opacity: 0.62;
 }
 
@@ -943,56 +955,272 @@ body.st-modern #st-ext-manager .st-em-sub-foot.is-install > [data-em-sub='close'
 
 @media (max-width: 768px) {
     body.st-modern #st-ext-manager {
-        padding: 10px;
+        padding:
+            max(6px, env(safe-area-inset-top, 0px))
+            max(6px, env(safe-area-inset-right, 0px))
+            max(6px, env(safe-area-inset-bottom, 0px))
+            max(6px, env(safe-area-inset-left, 0px));
     }
 
     body.st-modern #st-ext-manager .st-em-card {
-        max-height: 90dvh;
+        width: 100%;
+        height: 100%;
+        max-height: none;
+        border-radius: var(--st-r-md);
     }
 
     body.st-modern #st-ext-manager .st-em-head {
-        padding: 12px 14px;
+        padding: 8px 10px;
+        gap: 8px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-title-wrap {
+        flex: 1 1 auto;
+        flex-wrap: nowrap;
+        gap: 6px;
+        overflow: hidden;
+    }
+
+    body.st-modern #st-ext-manager .st-em-title-wrap > i {
+        font-size: var(--st-ico-md);
+    }
+
+    body.st-modern #st-ext-manager .st-em-count {
+        padding: 1px 6px;
+        flex: 0 0 auto;
+    }
+
+    body.st-modern #st-ext-manager .st-em-status-pill.is-updatable {
+        display: none;
+    }
+
+    body.st-modern #st-ext-manager .st-em-status-pill.is-checking {
+        padding: 1px 7px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        flex: 0 1 auto;
+    }
+
+    body.st-modern #st-ext-manager .st-em-title-wrap:has(.st-em-status-pill.is-checking:not([hidden])) .st-em-count {
+        display: none;
+    }
+
+    body.st-modern #st-ext-manager .st-em-head-acts {
+        gap: 6px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-head-acts .st-em-btn {
+        height: 30px;
+        padding: 0 10px;
+        font-size: var(--st-fs-sm);
+        gap: 5px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-head-acts .st-em-btn-ext {
+        display: none;
+    }
+
+    body.st-modern #st-ext-manager .st-em-head-acts .st-em-icon-btn {
+        width: 30px;
+        height: 30px;
     }
 
     body.st-modern #st-ext-manager .st-em-toolbar {
-        padding: 10px 14px;
+        padding: 8px 10px;
+        gap: 6px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-search-row {
+        gap: 6px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-search-box {
+        flex: 1 1 0%;
+        min-width: 0;
+    }
+
+    body.st-modern #st-ext-manager .st-em-search-in {
+        height: 30px;
+        padding: 0 26px 0 28px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-search-box > i {
+        left: 9px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-sort-btn {
+        height: 30px;
+        padding: 0 8px;
     }
 
     body.st-modern #st-ext-manager .st-em-filters {
+        flex: 1 0 100%;
         width: 100%;
         justify-content: space-between;
+        gap: 2px;
     }
 
     body.st-modern #st-ext-manager .st-em-filter-btn {
         flex: 1 1 0;
         justify-content: center;
-        padding: 0 6px;
+        height: 26px;
+        padding: 0 4px;
+        gap: 3px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-ops-row {
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-ops-left {
+        flex-wrap: nowrap;
+        gap: 6px;
+        min-width: 0;
+    }
+
+    body.st-modern #st-ext-manager .st-em-ops-left .st-em-btn.is-sm {
+        padding: 0 8px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-ops-right {
+        flex: 0 0 auto;
+        flex-wrap: nowrap;
+    }
+
+    body.st-modern #st-ext-manager .st-em-notify-lbl {
+        padding: 0 2px;
+        gap: 5px;
+        white-space: nowrap;
     }
 
     body.st-modern #st-ext-manager .st-em-list {
-        padding: 10px 14px 14px;
+        padding: 8px 10px 12px;
+        gap: 7px;
     }
 
     body.st-modern #st-ext-manager .st-em-item {
-        flex-wrap: wrap;
-        align-items: flex-start;
-        gap: 10px;
-        padding: 11px 12px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        column-gap: 10px;
+        row-gap: 5px;
+        align-items: center;
+        padding: 10px 11px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-info {
+        display: contents;
+    }
+
+    body.st-modern #st-ext-manager .st-em-title-row {
+        grid-column: 1;
+        grid-row: 1;
+        gap: 4px 6px;
     }
 
     body.st-modern #st-ext-manager .st-em-switch {
-        margin-top: 2px;
+        grid-column: 2;
+        grid-row: 1;
+        align-self: start;
+        margin-top: 1px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-ver,
+    body.st-modern #st-ext-manager .st-em-badge-upd,
+    body.st-modern #st-ext-manager .st-em-scope {
+        padding: 0 5px;
+        line-height: 1.45;
+    }
+
+    body.st-modern #st-ext-manager .st-em-scope i {
+        display: none;
+    }
+
+    body.st-modern #st-ext-manager .st-em-meta-row {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        gap: 3px 8px;
+        line-height: 1.3;
+    }
+
+    body.st-modern #st-ext-manager .st-em-meta-chip {
+        max-width: 100%;
     }
 
     body.st-modern #st-ext-manager .st-em-acts {
+        grid-column: 1 / -1;
+        grid-row: 3;
         width: 100%;
-        padding-left: 48px;
+        padding-left: 0;
+        padding-top: 7px;
+        margin-top: 2px;
+        border-top: 1px solid var(--sh-line);
+        gap: 5px;
         flex-wrap: wrap;
         justify-content: flex-start;
         box-sizing: border-box;
     }
 
+    body.st-modern #st-ext-manager .st-em-act-btn {
+        min-width: 30px;
+        height: 30px;
+        padding: 0;
+    }
+
+    body.st-modern #st-ext-manager .st-em-act-btn.is-primary {
+        padding: 0 9px;
+        gap: 4px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-act-btn.is-danger {
+        margin-left: auto;
+    }
+
     body.st-modern #st-ext-manager .st-em-foot {
-        padding: 10px 14px;
+        padding: 8px 10px;
+        gap: 8px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-reload-hint {
+        font-size: var(--st-fs-sm);
+        gap: 6px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-foot .st-em-btn {
+        height: 28px;
+        padding: 0 10px;
+        font-size: var(--st-fs-sm);
+    }
+
+    body.st-modern #st-ext-manager .st-em-sub-layer {
+        padding: 10px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-sub-card {
+        max-height: 84dvh;
+    }
+
+    body.st-modern #st-ext-manager .st-em-sub-foot.is-install {
+        gap: 6px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-sub-foot.is-install .st-em-btn {
+        padding: 0 10px;
+        font-size: var(--st-fs-sm);
+    }
+}
+
+@media (max-width: 380px) {
+    body.st-modern #st-ext-manager .st-em-acts {
+        gap: 4px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-act-btn {
+        min-width: 28px;
+        height: 28px;
+    }
+
+    body.st-modern #st-ext-manager .st-em-act-btn.is-primary {
+        padding: 0 8px;
     }
 }

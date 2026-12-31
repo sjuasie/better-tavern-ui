@@ -1193,6 +1193,7 @@ function renderHeaderStatus() {
                 statusEl.innerHTML = `<i class="fa-solid fa-circle-arrow-up" aria-hidden="true"></i><span>${updCount} 个可更新</span>`;
             } else {
                 statusEl.hidden = true;
+                statusEl.className = 'st-em-status-pill';
                 statusEl.innerHTML = '';
             }
         }
@@ -1501,7 +1502,7 @@ function ensureModalMounted() {
                 <div class="st-em-head-acts">
                     <button type="button" class="st-em-btn is-primary" data-em-head="install" title="从 Git 仓库安装新扩展">
                         <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
-                        <span>安装扩展</span>
+                        <span>安装<em class="st-em-btn-ext">扩展</em></span>
                     </button>
                     <button type="button" class="st-em-icon-btn" data-em-head="refresh" title="重新检查扩展更新">
                         <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>
@@ -1520,6 +1521,9 @@ function ensureModalMounted() {
                             <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                         </button>
                     </div>
+                    <button type="button" class="st-em-btn st-em-sort-btn" data-em-tool="sort" title="切换排序方式">
+                        <i class="fa-solid fa-arrow-down-short-wide" aria-hidden="true"></i><span>按加载顺序</span>
+                    </button>
                     <div class="st-em-filters" role="tablist" aria-label="扩展状态筛选">
                         <button type="button" class="st-em-filter-btn is-active" data-em-filter="all">全部<em>0</em></button>
                         <button type="button" class="st-em-filter-btn" data-em-filter="enabled">已启用<em>0</em></button>
@@ -1541,9 +1545,6 @@ function ensureModalMounted() {
                             <input type="checkbox" class="st-em-notify-in">
                             <span>更新提醒</span>
                         </label>
-                        <button type="button" class="st-em-btn is-sm" data-em-tool="sort" title="切换排序方式">
-                            <i class="fa-solid fa-arrow-down-short-wide" aria-hidden="true"></i><span>按加载顺序</span>
-                        </button>
                     </div>
                 </div>
             </div>
