@@ -807,7 +807,10 @@ body.st-modern[data-sh-skin='glass'] :is(
     #st-shelf .st-pop-menu,
     #st-shelf .st-search-pop,
     #st-rail-menu,
-    #st-detail .st-d-pop
+    #st-detail .st-d-pop,
+    #st-notif-stack .st-nt-card,
+    #st-notif-stack .st-nt-mob-card,
+    #st-notif-stack .st-nt-overflow-pill
 ) {
     border-radius: 20px;
     border: 1px solid rgba(255, 255, 255, 0.34);
@@ -841,7 +844,7 @@ body.st-modern[data-sh-skin='glass'] :is(#st-shelf .st-search-pop, #st-rail-menu
     mask-composite: exclude;
 }
 
-body.st-modern[data-sh-skin='glass'] :is(#st-shelf .st-search-pop-head, #st-rail-menu .st-rm-head) {
+body.st-modern[data-sh-skin='glass'] :is(#st-shelf .st-search-pop-head, #st-rail-menu .st-rm-head, #st-rail-menu .st-rm-mgr-bar) {
     background: rgba(255, 255, 255, 0.06);
     border-bottom-color: rgba(255, 255, 255, 0.18);
 }
@@ -918,6 +921,8 @@ body.st-modern[data-sh-skin='glass'] :is(
     #st-detail .st-d-modal,
     #st-timeline-modal,
     #st-import-modal .st-imp-card,
+    #st-ext-manager .st-em-card,
+    #st-notif-center .st-nc-panel,
     #st-update-modal .st-upd-card,
     #st-tag-manager .st-tm-card,
     #st-batch-tag-modal .st-bt-card,
@@ -947,6 +952,8 @@ body.st-modern.st-shelf-open[data-sh-skin='glass'] :is(
     #st-detail .st-d-modal,
     #st-timeline-modal,
     #st-import-modal .st-imp-card,
+    #st-ext-manager .st-em-card,
+    #st-notif-center .st-nc-panel,
     #st-update-modal .st-upd-card,
     #st-tag-manager .st-tm-card,
     #st-batch-tag-modal .st-bt-card,
@@ -966,6 +973,8 @@ body.st-modern.st-shelf-open[data-sh-skin='glass'] :is(
 body.st-modern[data-sh-skin='glass'] :is(
     #st-detail .st-d-modal,
     #st-import-modal .st-imp-card,
+    #st-ext-manager .st-em-card,
+    #st-notif-center .st-nc-panel,
     #st-update-modal .st-upd-card,
     #st-tag-manager .st-tm-card,
     #st-batch-tag-modal .st-bt-card,
@@ -992,6 +1001,8 @@ body.st-modern[data-sh-skin='glass'] :is(
 body.st-modern[data-sh-skin='glass'] :is(
     #st-detail .st-d-modal,
     #st-import-modal .st-imp-card,
+    #st-ext-manager .st-em-card,
+    #st-notif-center .st-nc-panel,
     #st-update-modal .st-upd-card,
     #st-tag-manager .st-tm-card,
     #st-batch-tag-modal .st-bt-card,
@@ -1019,6 +1030,7 @@ body.st-modern[data-sh-skin='glass'] :is(
 /* 清除弹窗内部残留的实心黑条（--sh-bg-main），与通透玻璃底融合 */
 body.st-modern[data-sh-skin='glass'] :is(
     #st-detail .st-d-tabs,
+    #st-ext-manager .st-em-toolbar,
     #st-tag-manager .st-tm-toolbar,
     #st-batch-tag-modal .st-tm-toolbar,
     #st-batch-lore-modal .st-bl-top,
@@ -1031,7 +1043,31 @@ body.st-modern[data-sh-skin='glass'] :is(
     border-color: rgba(255, 255, 255, 0.16);
 }
 
+body.st-modern[data-sh-skin='glass'] #st-notif-stack .st-nt-card {
+    border-radius: 14px;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-notif-stack .st-nt-mob-card {
+    border-radius: 18px;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-notif-stack .st-nt-overflow-pill {
+    border-radius: 999px;
+}
+
+body.st-modern[data-sh-skin='glass'] #st-notif-center .st-nc-panel {
+    border-radius: 20px 0 0 20px;
+}
+
+@media (max-width: 768px) {
+    body.st-modern[data-sh-skin='glass'] #st-notif-center .st-nc-panel {
+        border-radius: 20px 20px 0 0;
+    }
+}
+
 body.st-modern[data-sh-skin='glass'] #st-detail .st-d-head,
+body.st-modern[data-sh-skin='glass'] #st-ext-manager .st-em-head,
+body.st-modern[data-sh-skin='glass'] #st-notif-center .st-nc-head,
 body.st-modern[data-sh-skin='glass'] #st-timeline-modal .st-tl-head,
 body.st-modern[data-sh-skin='glass'] #st-timeline-modal .st-tl-inspector,
 body.st-modern[data-sh-skin='glass'] #st-settings-sheet-modal .st-sh-grab-zone {

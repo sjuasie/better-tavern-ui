@@ -30,6 +30,7 @@ export const SHELF_MOB_TOOLBAR_MODES = new Set(['scroll', 'button', 'fixed']);
 
 const FX_LEVELS = new Set(['dynamic', 'static', 'off']);
 const READ_IDLE_HIDE_SECS = new Set([0, 3, 5, 10, 15]);
+const NOTIF_CLICK_ACTIONS = new Set(['dismiss', 'open']);
 
 export const DEFAULTS = {
     view: 'cover', // cover | grid | list
@@ -62,6 +63,10 @@ export const DEFAULTS = {
     syncThemeChrome: true, // 跟随酒馆主题时同步社区主题的顶/边栏样式与图标（关闭则退回统一原生样式）
     showBadge: true,
     showTime: true,
+    modernNotifications: true, // 优化消息通知弹窗与通知中心（关闭后恢复酒馆原生通知）
+    notifClickAction: 'dismiss', // 点击弹窗行为：dismiss (清除) | open (进入通知中心并展开)
+    notifShowBadge: true, // 通知中心未读红点提示
+    notifDnd: false, // 通知免打扰模式（仅弹窗提示错误，其余静默记录）
     manageFloatingWidgets: false, // 实验性：自动整理收纳社区工具悬浮按钮（默认关闭）
     experimentalBatchImporter: false, // 实验性：千卡级极速大批量导入引擎（IDAT 跳过切片 + 并发导入 + 可选紧凑虚拟列表）
     experimentalFastBlur: false, // 实验性：离屏预缓存壁纸模糊引擎，替代酒馆原生高频实时模糊（默认关闭）
@@ -95,6 +100,8 @@ export const DEFAULTS = {
     readSelectionToolbar: true, // 阅读页划词工具栏与高亮笔记
     readExitTwoStep: true, // 隐藏态点击左上返回键先展开工具栏，再点一次返回书架
     readSetFoldEnabled: true, // 将低频设置项折叠至「更多」弹层（整合单栏与分体双栏共用）
+    pcReadSettingsExpanded: true, // 电脑端阅读页顶栏默认展开右侧设置项
+    mobReadSettingsExpanded: false, // 手机端阅读页顶栏默认收起右侧设置项
     readSetOrder: [...DEFAULT_READ_SET_ORDER], // 阅读页设置项排列顺序
     readSetFolded: [...DEFAULT_READ_SET_FOLDED], // 折叠至「更多」弹层的设置项 ID 列表
     hiddenTags: [BACKUP_TAG_NAME], // 首页书架默认隐藏的标签名列表（仅影响首页书架展示）
@@ -235,6 +242,9 @@ function sanitizeOverrides(raw) {
     }
     if (out.fxLevel && !FX_LEVELS.has(out.fxLevel)) {
         delete out.fxLevel;
+    }
+    if (out.notifClickAction && !NOTIF_CLICK_ACTIONS.has(out.notifClickAction)) {
+        delete out.notifClickAction;
     }
     // 兼容老版本 skinScope（both / read 均平滑迁移为 all，已彻底移除「仅阅读页」）
     if (out.skinScope && out.skinScope !== 'shell') {

@@ -48,6 +48,7 @@ import {
     setMobileRailHidden,
 } from '../ui/chrome.js';
 import { getUpdateState, onUpdateStateChange, openUpdateModal } from '../ui/updater.js';
+import { onNotificationBadgeChange, openNotificationCenter } from '../ui/notifications.js';
 import { getSkinById, getNextSkinId, resolveSkinOptions } from '../themes/registry.js';
 import { bindSwipeDrawer } from '../ui/swipe-drawer.js';
 import {
@@ -5276,6 +5277,10 @@ function buildDom() {
                     <span class="st-resume-name"></span>
                     <i class="fa-solid fa-arrow-right"></i>
                 </button>
+                <button type="button" class="st-top-icon-btn st-notif-btn" title="通知中心" aria-label="通知中心">
+                    <i class="fa-regular fa-bell" aria-hidden="true"></i>
+                    <span class="st-notif-dot" hidden aria-hidden="true"></span>
+                </button>
                 <button type="button" class="st-top-icon-btn st-skin-cycle" title="切换外观"></button>
             </div>
         </header>
@@ -5441,6 +5446,8 @@ function buildDom() {
         resumeBtn: shelf.querySelector('.st-resume-btn'),
         resumeImg: shelf.querySelector('.st-resume-img'),
         resumeName: shelf.querySelector('.st-resume-name'),
+        notifBtn: shelf.querySelector('.st-notif-btn'),
+        notifDot: shelf.querySelector('.st-notif-btn .st-notif-dot'),
         skinBtn: shelf.querySelector('.st-skin-cycle'),
         col: shelf.querySelector('.st-col'),
         sideScroll: shelf.querySelector('.st-col-scroll'),
@@ -5718,6 +5725,21 @@ function buildDom() {
         const idx = Number(els.resumeBtn.dataset.resumeIdx);
         const chat = els.resumeBtn.dataset.resumeChat || null;
         if (Number.isFinite(idx) && idx >= 0) void openCharacter(idx, chat);
+    });
+
+    els.notifBtn?.addEventListener('click', () => {
+        openNotificationCenter();
+    });
+    state.unsubNotifBadge?.();
+    state.unsubNotifBadge = onNotificationBadgeChange(snap => {
+        if (els.notifBtn) {
+            els.notifBtn.hidden = !snap.enabled;
+            els.notifBtn.title = snap.showDot ? `通知中心（${snap.unreadCount} 条未读）` : '通知中心';
+        }
+        if (els.notifDot) {
+            els.notifDot.hidden = !snap.showDot;
+            els.notifDot.classList.toggle('is-error', Boolean(snap.hasError));
+        }
     });
 
     els.skinBtn.addEventListener('click', () => {
@@ -6761,6 +6783,8 @@ export function destroyShelf() {
     clearTagDragState();
     state.unsubUpdater?.();
     state.unsubUpdater = null;
+    state.unsubNotifBadge?.();
+    state.unsubNotifBadge = null;
     state.els?.shelf.remove();
     state.els = null;
     state.mounted = false;

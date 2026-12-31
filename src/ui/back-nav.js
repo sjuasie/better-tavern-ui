@@ -170,8 +170,10 @@ export function createBackNavController(deps = {}) {
     const handleReaderToolsBack = deps.handleReaderToolsBack ?? (() => false);
     const handleOnboardingBack = deps.handleOnboardingBack ?? (() => false);
     const handleUpdaterModalBack = deps.handleUpdaterModalBack ?? (() => false);
+    const handleNotificationCenterBack = deps.handleNotificationCenterBack ?? (() => false);
     const isImporterOpen = deps.isImporterOpen ?? (() => false);
     const closeImporter = deps.closeImporter ?? (() => {});
+    const handleExtensionsManagerBack = deps.handleExtensionsManagerBack ?? (() => false);
     const handleShelfModalBack = deps.handleShelfModalBack ?? (() => false);
     const handleWorkspaceBack = deps.handleWorkspaceBack ?? (() => false);
     const closeThirdPartyNativeDrawers = deps.closeThirdPartyNativeDrawers ?? (() => false);
@@ -460,8 +462,14 @@ export function createBackNavController(deps = {}) {
         if (handleUpdaterModalBack()) {
             return true;
         }
+        if (handleNotificationCenterBack()) {
+            return true;
+        }
         if (isImporterOpen()) {
             closeImporter();
+            return true;
+        }
+        if (handleExtensionsManagerBack()) {
             return true;
         }
         if (handleShelfModalBack()) {

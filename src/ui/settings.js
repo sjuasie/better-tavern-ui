@@ -17,6 +17,13 @@ import {
 import { esc, positionAnchoredPopover, resetAnchoredPopover } from '../shelf/util.js';
 import { clearLocalStats } from '../shelf/stats.js';
 import { getUpdateState, onUpdateStateChange, checkForUpdate, openUpdateModal } from './updater.js';
+import {
+    TOAST_POSITION_OPTIONS,
+    NOTIF_CLICK_ACTION_OPTIONS,
+    getNativeToastPosition,
+    setNativeToastPosition,
+    openNotificationCenter,
+} from './notifications.js';
 import { getAllSkins, getSkinById, resolveSkinOptions } from '../themes/registry.js';
 import { applySkin, refreshSkinTokens } from '../themes/engine.js';
 import { exportSkinAsNativeTheme } from '../themes/native-bridge.js';
@@ -2791,6 +2798,69 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
             <section class="st-set-card">
                 <header class="st-set-card-head">
                     <div class="st-set-card-title-row">
+                        <i class="fa-regular fa-bell" aria-hidden="true"></i>
+                        <h3 class="st-set-card-h">消息通知</h3>
+                    </div>
+                </header>
+                <div class="st-set-group-list">
+                    <div class="st-set-row">
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('优化通知弹窗与通知中心', { tip: '关闭后恢复酒馆原生通知样式' })}
+                        </div>
+                        <div class="st-set-inline-acts">
+                            <button type="button" class="st-set-pill-btn st-set-open-notif-center"${p.modernNotifications !== false ? '' : ' hidden'} title="查看历史通知">
+                                <i class="fa-regular fa-bell" aria-hidden="true"></i>
+                                <span>打开通知中心</span>
+                            </button>
+                            ${switchHtml({ cls: 'st-set-modern-notif', checked: p.modernNotifications !== false, label: '优化通知弹窗与通知中心' })}
+                        </div>
+                    </div>
+
+                    <div class="st-set-row st-set-notif-sub"${p.modernNotifications !== false ? '' : ' hidden'}>
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('点击弹窗行为', { tip: '点击消息弹窗时清除或打开通知中心查看' })}
+                        </div>
+                        ${selectBtnHtml({
+                            cls: 'st-set-notif-click-act',
+                            label:
+                                NOTIF_CLICK_ACTION_OPTIONS.find(o => o.value === (p.notifClickAction || 'dismiss'))
+                                    ?.label || '点击清除',
+                            ariaLabel: '点击弹窗行为',
+                        })}
+                    </div>
+
+                    <div class="st-set-row st-set-notif-sub"${p.modernNotifications !== false ? '' : ' hidden'}>
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('电脑端弹窗位置', { tip: '与酒馆原生通知位置设置保持同步' })}
+                        </div>
+                        ${selectBtnHtml({
+                            cls: 'st-set-notif-pos',
+                            label:
+                                TOAST_POSITION_OPTIONS.find(o => o.value === getNativeToastPosition())?.label ||
+                                '顶部居中',
+                            ariaLabel: '电脑端弹窗位置',
+                        })}
+                    </div>
+
+                    <div class="st-set-row st-set-notif-sub"${p.modernNotifications !== false ? '' : ' hidden'}>
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('未读红点提示', { tip: '有遗漏通知时在图标上显示红点' })}
+                        </div>
+                        ${switchHtml({ cls: 'st-set-notif-badge', checked: p.notifShowBadge !== false, label: '未读红点提示' })}
+                    </div>
+
+                    <div class="st-set-row st-set-notif-sub"${p.modernNotifications !== false ? '' : ' hidden'}>
+                        <div class="st-set-row-info">
+                            ${rowTitleHtml('免打扰模式', { tip: '仅弹出错误通知，其余收入通知中心' })}
+                        </div>
+                        ${switchHtml({ cls: 'st-set-notif-dnd', checked: Boolean(p.notifDnd), label: '免打扰模式' })}
+                    </div>
+                </div>
+            </section>
+
+            <section class="st-set-card">
+                <header class="st-set-card-head">
+                    <div class="st-set-card-title-row">
                         <i class="fa-solid fa-flask" aria-hidden="true"></i>
                         <h3 class="st-set-card-h">实验性功能</h3>
                     </div>
@@ -3178,6 +3248,46 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
     // 阅读与交互
     host.querySelector('.st-set-rl-sel-toolbar')?.addEventListener('change', e => {
         setPref('readSelectionToolbar', e.target.checked);
+    });
+
+    // 消息通知
+    const notifSubRows = [...host.querySelectorAll('.st-set-notif-sub')];
+    const openNotifCenterBtn = host.querySelector('.st-set-open-notif-center');
+    host.querySelector('.st-set-modern-notif')?.addEventListener('change', e => {
+        const enabled = e.target.checked;
+        setPref('modernNotifications', enabled);
+        for (const row of notifSubRows) row.hidden = !enabled;
+        if (openNotifCenterBtn) openNotifCenterBtn.hidden = !enabled;
+    });
+    openNotifCenterBtn?.addEventListener('click', () => {
+        openNotificationCenter();
+    });
+    const notifClickActBtn = host.querySelector('.st-set-notif-click-act');
+    notifClickActBtn?.addEventListener('click', () => {
+        const curAct = getPrefs().notifClickAction || 'dismiss';
+        openSelectMenuPop(notifClickActBtn, NOTIF_CLICK_ACTION_OPTIONS, curAct, val => {
+            setPref('notifClickAction', val);
+            const labelEl = notifClickActBtn.querySelector('.st-set-select-label');
+            const matched = NOTIF_CLICK_ACTION_OPTIONS.find(o => o.value === val);
+            if (labelEl && matched) labelEl.textContent = matched.label;
+        });
+    });
+
+    const notifPosBtn = host.querySelector('.st-set-notif-pos');
+    notifPosBtn?.addEventListener('click', () => {
+        const curPos = getNativeToastPosition();
+        openSelectMenuPop(notifPosBtn, TOAST_POSITION_OPTIONS, curPos, val => {
+            setNativeToastPosition(val);
+            const labelEl = notifPosBtn.querySelector('.st-set-select-label');
+            const matched = TOAST_POSITION_OPTIONS.find(o => o.value === val);
+            if (labelEl && matched) labelEl.textContent = matched.label;
+        });
+    });
+    host.querySelector('.st-set-notif-badge')?.addEventListener('change', e => {
+        setPref('notifShowBadge', e.target.checked);
+    });
+    host.querySelector('.st-set-notif-dnd')?.addEventListener('change', e => {
+        setPref('notifDnd', e.target.checked);
     });
 
     // 实验性功能（零高度跳动）

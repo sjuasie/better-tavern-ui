@@ -59,6 +59,8 @@ import {
     openImporterLazy,
     closeImporterLazy,
     isImporterOpenLazy,
+    openExtensionsManagerLazy,
+    handleExtensionsManagerBackLazy,
     openDetailLazy,
     openCurrentDetailLazy,
     configureWorkspaceLazy,
@@ -93,9 +95,15 @@ import {
     handleUpdaterModalBack,
     unmountUpdater,
 } from './ui/updater.js';
+import {
+    mountNotifications,
+    unmountNotifications,
+    openNotificationCenter,
+    handleNotificationCenterBack,
+} from './ui/notifications.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '0.1230.2';
+const VERSION = '1.0101.1';
 const BUILD_ID = typeof __BTU_BUILD_TAG__ !== 'undefined' ? __BTU_BUILD_TAG__ : `${VERSION}+${Date.now().toString(36)}`;
 const IS_DEV_BUILD = typeof __BTU_DEV__ !== 'undefined' ? __BTU_DEV__ : false;
 const MODULE_URL = import.meta.url;
@@ -181,8 +189,10 @@ function installBackNavigation() {
         handleReaderToolsBack: handleReaderToolsBackLazy,
         handleOnboardingBack: handleOnboardingBackLazy,
         handleUpdaterModalBack,
+        handleNotificationCenterBack,
         isImporterOpen: isImporterOpenLazy,
         closeImporter: closeImporterLazy,
+        handleExtensionsManagerBack: handleExtensionsManagerBackLazy,
         handleShelfModalBack,
         handleWorkspaceBack: handleWorkspaceBackLazy,
         closeThirdPartyNativeDrawers,
@@ -445,6 +455,7 @@ async function bootstrap() {
         document.documentElement.classList.add('st-modern-root');
         document.body.classList.add('st-modern', 'st-shelf-open');
         hydratePrefsFromSyncStore();
+        mountNotifications();
         const applyRuntimePrefs = prefs => {
             void syncFastBlurLazy({
                 enabled: Boolean(prefs?.experimentalFastBlur),
@@ -521,6 +532,7 @@ async function bootstrap() {
             onOpenShelf: () => void openShelf(),
             onCharDetail: () => void openCurrentDetailLazy({ tab: 'chats' }),
             onOpenReaderNotes: tab => void openReaderDrawerLazy(tab),
+            onOpenExtensionsManager: opts => void openExtensionsManagerLazy(opts),
         });
 
         mountReaderMarks({
@@ -593,6 +605,11 @@ async function bootstrap() {
         } catch {
             /* 忽略 */
         }
+        try {
+            unmountNotifications();
+        } catch {
+            /* 忽略 */
+        }
         removeStyles();
         removeBootVeil();
         clearTimeout(state.skinSettleTimer);
@@ -623,6 +640,7 @@ function unmount() {
     uninstallWelcomeGuard();
     unbindEvents();
     unmountUpdater();
+    unmountNotifications();
     destroyShelf();
     unmountReaderMarks();
     endLazyRuntime();
@@ -668,6 +686,8 @@ const api = {
     openWorkspace: openWorkspaceLazy,
     closeWorkspace: closeWorkspaceLazy,
     openImporter: openImporterLazy,
+    openExtensionsManager: openExtensionsManagerLazy,
+    openNotificationCenter,
     openReaderNotes: openReaderDrawerLazy,
     syncReadingAnchors,
     checkForUpdate,

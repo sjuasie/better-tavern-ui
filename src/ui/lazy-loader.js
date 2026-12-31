@@ -646,6 +646,49 @@ export async function deleteWorldBooksSilentlyLazy(bookNames, opts) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 第三方扩展管理弹窗懒加载                                             */
+/* ------------------------------------------------------------------ */
+
+let extManagerMod = null;
+let extManagerPromise = null;
+
+function loadExtManagerMod() {
+    if (extManagerMod) return Promise.resolve(extManagerMod);
+    if (!extManagerPromise) {
+        extManagerPromise = import('./extensions-manager.js')
+            .then(mod => {
+                extManagerMod = mod;
+                return mod;
+            })
+            .catch(err => {
+                extManagerPromise = null;
+                console.error('[BetterTavern UI] 加载第三方扩展管理模块失败:', err);
+                return null;
+            });
+    }
+    return extManagerPromise;
+}
+
+export async function openExtensionsManagerLazy(opts = {}) {
+    const epoch = runtimeEpoch;
+    const [, mod] = await Promise.all([ensureStyleLoaded('style/extensions-manager.css'), loadExtManagerMod()]);
+    if (!mod || epoch !== runtimeEpoch) return;
+    await mod.openExtensionsManager(opts);
+}
+
+export function closeExtensionsManagerLazy() {
+    extManagerMod?.closeExtensionsManager?.();
+}
+
+export function handleExtensionsManagerBackLazy() {
+    return Boolean(extManagerMod?.handleExtensionsManagerBack?.());
+}
+
+export function unmountExtensionsManagerLazy() {
+    extManagerMod?.unmountExtensionsManager?.();
+}
+
+/* ------------------------------------------------------------------ */
 /* 阅读页划词工具与笔记抽屉懒加载                                     */
 /* ------------------------------------------------------------------ */
 
@@ -780,6 +823,7 @@ export function endLazyRuntime() {
     runtimeEpoch += 1;
     cancelIdlePrefetch();
     unmountImporterLazy();
+    unmountExtensionsManagerLazy();
     unmountDetailLazy();
     unmountTimelineLazy();
     unmountWorkspaceLazy();

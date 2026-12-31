@@ -1728,6 +1728,11 @@ function renderModalRail() {
             </button>`;
         })
         .join('');
+    try {
+        window.dispatchEvent(new CustomEvent('btu:ws-rail-rendered'));
+    } catch {
+        /* 忽略 */
+    }
 }
 
 function setSubDrawerOpen(open) {
