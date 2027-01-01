@@ -2250,20 +2250,21 @@ body.st-modern .st-wi-entry-list {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
     padding: 8px 8px 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    display: block;
+    box-sizing: border-box;
 }
 
 body.st-modern .st-wi-entry-list:focus {
     outline: none;
 }
 
-body.st-modern .st-wi-group {
+body.st-modern .st-wi-entry-track {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    margin-bottom: 4px;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 body.st-modern .st-wi-group-head {
@@ -2271,7 +2272,8 @@ body.st-modern .st-wi-group-head {
     align-items: center;
     gap: 6px;
     width: 100%;
-    height: var(--st-ctl-sm);
+    height: 28px;
+    flex: 0 0 28px;
     padding: 0 8px;
     border: 0;
     border-radius: var(--st-r-xs);
@@ -2282,6 +2284,8 @@ body.st-modern .st-wi-group-head {
     font-weight: 600;
     cursor: pointer;
     text-align: left;
+    box-sizing: border-box;
+    contain: layout style paint;
 }
 
 body.st-modern .st-wi-group-head:hover {
@@ -2295,12 +2299,8 @@ body.st-modern .st-wi-group-head i {
     transition: transform 120ms ease;
 }
 
-body.st-modern .st-wi-group.is-collapsed .st-wi-group-head i {
+body.st-modern .st-wi-group-head.is-collapsed i {
     transform: rotate(-90deg);
-}
-
-body.st-modern .st-wi-group.is-collapsed .st-wi-group-body {
-    display: none;
 }
 
 body.st-modern .st-wi-group-name {
@@ -2321,14 +2321,10 @@ body.st-modern .st-wi-group-cnt {
     font-weight: 500;
 }
 
-body.st-modern .st-wi-group-body {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
 body.st-modern .st-wi-eitem {
-    padding: 9px 10px;
+    height: 66px;
+    flex: 0 0 66px;
+    padding: 8px 10px;
     border-radius: var(--st-r-md);
     border: 1px solid var(--sh-line);
     background: var(--sh-bg-card);
@@ -2336,9 +2332,11 @@ body.st-modern .st-wi-eitem {
     cursor: pointer;
     display: flex;
     flex-direction: column;
+    justify-content: center;
     gap: 5px;
-    content-visibility: auto;
-    contain-intrinsic-size: auto var(--st-wi-eitem-ch, 46px);
+    box-sizing: border-box;
+    overflow: hidden;
+    contain: layout style paint;
     transition: border-color 110ms ease, background-color 110ms ease;
 }
 
@@ -4158,6 +4156,11 @@ body.st-modern #st-wi-apply-order-modal .st-wiao-prev-ellipsis {
     body.st-modern .st-wi-entry-list {
         padding: 8px 10px 24px;
         scrollbar-gutter: auto;
+    }
+
+    body.st-modern .st-wi-eitem {
+        height: 70px;
+        flex-basis: 70px;
     }
 
     body.st-modern .st-wi-edrag {
