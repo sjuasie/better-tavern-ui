@@ -1565,9 +1565,15 @@ body.st-modern .st-wi-bcard {
     cursor: pointer;
     box-sizing: border-box;
     overflow: hidden;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 84px;
     transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+body.st-modern .st-wi-book-grid[data-meta-lines='1'] .st-wi-bcard:not(.is-list-row) {
+    height: 82px;
+}
+
+body.st-modern .st-wi-book-grid:not([data-meta-lines='1']) .st-wi-bcard:not(.is-list-row) {
+    height: 108px;
 }
 
 body.st-modern .st-wi-bcard:hover {
@@ -1627,11 +1633,19 @@ body.st-modern .st-wi-bcard-more-btn.is-pop-open {
 body.st-modern .st-wi-bcard-meta {
     display: flex;
     align-items: center;
+    align-content: flex-start;
     flex-wrap: wrap;
     gap: 5px;
     min-width: 0;
     max-width: 100%;
     min-height: 22px;
+    max-height: 49px;
+    overflow: hidden;
+}
+
+body.st-modern .st-wi-book-grid[data-meta-lines='1'] .st-wi-bcard-meta {
+    flex-wrap: nowrap;
+    max-height: 24px;
 }
 
 body.st-modern .st-wi-bcard-grp {
@@ -1761,8 +1775,8 @@ body.st-modern .st-wi-bcard.is-list-row {
     align-items: center;
     gap: 10px;
     padding: 8px 12px;
-    min-height: 44px;
-    contain-intrinsic-size: auto 46px;
+    height: 46px;
+    min-height: 46px;
 }
 
 body.st-modern .st-wi-bcard.is-list-row:hover {
@@ -1774,8 +1788,9 @@ body.st-modern .st-wi-brow-main {
     min-width: 0;
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 6px 10px;
+    overflow: hidden;
 }
 
 body.st-modern .st-wi-bcard.is-list-row .st-wi-bcard-title {
@@ -1787,9 +1802,10 @@ body.st-modern .st-wi-bcard.is-list-row .st-wi-bcard-title {
 body.st-modern .st-wi-brow-meta {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 5px;
     min-width: 0;
+    overflow: hidden;
 }
 
 body.st-modern .st-wi-brow-right {
@@ -3928,12 +3944,22 @@ body.st-modern #st-wi-apply-order-modal .st-wiao-prev-ellipsis {
         gap: 7px;
     }
 
+    body.st-modern .st-wi-book-grid[data-meta-lines='1'] .st-wi-bcard:not(.is-list-row) {
+        height: 78px;
+    }
+
+    body.st-modern .st-wi-book-grid:not([data-meta-lines='1']) .st-wi-bcard:not(.is-list-row) {
+        height: 102px;
+    }
+
     /* 手机端列表模式：极简双行，右侧开关与 ⋯ 永不折行 */
     body.st-modern .st-wi-bcard.is-list-row {
         flex-wrap: nowrap;
         align-items: center;
         gap: 10px;
         padding: 10px 12px;
+        height: 60px;
+        min-height: 60px;
     }
 
     body.st-modern .st-wi-bcard.is-list-row .st-wi-brow-main {
