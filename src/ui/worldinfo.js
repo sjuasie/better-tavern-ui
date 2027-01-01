@@ -54,7 +54,12 @@ const HUB_VIRTUAL_OVERSCAN_AHEAD = 8;
 const HUB_FAST_SCROLL_VELOCITY_PX = 5500;
 const HUB_FAST_SCROLL_SETTLE_MS = 40;
 const MODAL_LIST_BATCH = 80;
-const ENTRY_BATCH_SIZE = 100;
+const ENTRY_VLIST_GAP = 6;
+const ENTRY_VLIST_GROUP_H = 28;
+const ENTRY_VLIST_ITEM_H_PC = 66;
+const ENTRY_VLIST_ITEM_H_MOB = 70;
+const ENTRY_VLIST_OVERSCAN_BEHIND = 6;
+const ENTRY_VLIST_OVERSCAN_AHEAD = 10;
 
 const POSITIONS = [
     { value: 0, short: '定义前', label: '角色定义之前' },
@@ -222,9 +227,8 @@ const state = {
     lastSelectedEntryUid: null,
     entryBatchPosOpen: false,
     entryDragCleanup: null,
+    activeDraggedEntryUids: null,
     suppressEntryClickUntil: 0,
-    entryMeasureRaf: 0,
-    entryMeasuredContentH: 0,
     entryListKeyCleanup: null,
 
     // 悬浮操作菜单状态
@@ -273,17 +277,29 @@ const hubVgrid = {
     relayoutRaf: 0,
 };
 
-const entryPager = {
+const entryVlist = {
     active: false,
     grouped: false,
     sortId: 'priority',
     isCustomSort: false,
-    flatItems: [],
-    flatRendered: 0,
-    groups: [],
-    groupCursor: 0,
-    itemCursor: 0,
+    rows: [],
+    prefixY: [],
+    totalH: 0,
+    groupKeys: [],
+    uidToRow: new Map(),
+    uidToGroupKey: new Map(),
+    entryRows: [],
+    isMob: false,
+    renderSeq: 0,
+    lastRenderedSeq: -1,
+    lastStartIdx: 0,
+    lastEndIdx: 0,
+    scrollDir: 1,
+    lastScrollTop: 0,
+    trackEl: null,
     tpl: null,
+    resizeObs: null,
+    relayoutRaf: 0,
 };
 
 function log(...args) {
@@ -1239,6 +1255,8 @@ function syncLayerDom() {
     renderEditorMobBar();
     if (state.layer === 'editor' && state.mobEdPane === 'editor') {
         requestAnimationFrame(() => syncContentBoxHeight());
+    } else if (state.layer === 'editor' && state.mobEdPane === 'entries') {
+        scheduleEntryVlistRelayout();
     }
 }
 
@@ -1256,7 +1274,10 @@ function setMobileGroupDrawerOpen(open) {
 async function returnToHub() {
     closeWiPopMenu();
     cancelTokenCalibration();
-    cancelEntryHeightCalibration();
+    if (entryVlist.relayoutRaf) {
+        window.cancelAnimationFrame(entryVlist.relayoutRaf);
+        entryVlist.relayoutRaf = 0;
+    }
     closeTransferModal();
     closeApplyOrderModal();
     closeDeleteModal();
@@ -1273,7 +1294,6 @@ async function openBookEditor(name) {
     if (!name) return;
     closeWiPopMenu();
     cancelTokenCalibration();
-    cancelEntryHeightCalibration();
     closeTransferModal();
     closeApplyOrderModal();
     closeDeleteModal();
@@ -2025,6 +2045,7 @@ async function refreshCurrentBook() {
         if (state.els?.entryList && prevScrollTop > 0) {
             const maxS = Math.max(0, state.els.entryList.scrollHeight - state.els.entryList.clientHeight);
             state.els.entryList.scrollTop = Math.min(prevScrollTop, maxS);
+            handleEntryListScroll();
         }
         renderEditor();
     }
@@ -3655,6 +3676,7 @@ function bindEntryPointerDrag(listEl) {
             }
             if (delta !== 0) {
                 listEl.scrollTop += delta;
+                handleEntryListScroll();
                 updateHitTarget(lastX, lastY);
                 scrollRaf = window.requestAnimationFrame(stepAutoScroll);
             }
@@ -3673,6 +3695,7 @@ function bindEntryPointerDrag(listEl) {
                 ghost.remove();
                 ghost = null;
             }
+            state.activeDraggedEntryUids = null;
             document.body.classList.remove('st-dragging-wi-entry');
             listEl.querySelectorAll('.st-wi-eitem.is-dragging').forEach(el => el.classList.remove('is-dragging'));
             if (state.entryDragCleanup === cleanup) {
@@ -3682,6 +3705,7 @@ function bindEntryPointerDrag(listEl) {
 
         const beginDrag = () => {
             started = true;
+            state.activeDraggedEntryUids = draggedSet;
             document.body.classList.add('st-dragging-wi-entry');
             listEl.querySelectorAll('.st-wi-eitem').forEach(el => {
                 if (draggedSet.has(Number(el.dataset.uid))) el.classList.add('is-dragging');
@@ -3863,8 +3887,8 @@ function buildEntriesFilterPopHtml() {
     const prefs = getPrefs();
     const sortId = SORT_OPTIONS.some(o => o.id === prefs.wiSort) ? prefs.wiSort : 'priority';
     const grouped = Boolean(prefs.wiGroupByPos);
-    const groupEls = [...(state.els?.entryList?.querySelectorAll('.st-wi-group') ?? [])];
-    const allCollapsed = groupEls.length > 1 && groupEls.every(g => g.classList.contains('is-collapsed'));
+    const groupKeys = grouped ? entryVlist.groupKeys : [];
+    const allCollapsed = groupKeys.length > 1 && groupKeys.every(k => state.collapsedGroups.has(k));
     const hasActiveFilter = state.entryFilter !== 'all' || state.posFilter !== 'all';
 
     const statusItems = [
@@ -3910,7 +3934,7 @@ function buildEntriesFilterPopHtml() {
             ${grouped ? '<i class="fa-solid fa-check st-wi-pop-chk"></i>' : ''}
         </button>
         ${
-            grouped && groupEls.length > 1
+            grouped && groupKeys.length > 1
                 ? `<button type="button" class="st-wi-pop-item" data-wipop="toggle-all-groups">
                        <i class="fa-solid ${allCollapsed ? 'fa-angles-down' : 'fa-angles-up'}"></i>
                        <span>${allCollapsed ? '展开全部位置分组' : '折叠全部位置分组'}</span>
@@ -4252,24 +4276,7 @@ function openWiPopMenu(type, anchor, payload = null, { align = 'end', wide = fal
             return;
         }
         if (act === 'toggle-all-groups') {
-            const groupEls = [...(state.els?.entryList?.querySelectorAll('.st-wi-group') ?? [])];
-            const keys = groupEls.map(g => g.dataset.wiGroup).filter(Boolean);
-            const allCollapsed = keys.length > 0 && keys.every(k => state.collapsedGroups.has(k));
-            for (const g of groupEls) {
-                const k = g.dataset.wiGroup;
-                if (!k) continue;
-                if (allCollapsed) {
-                    state.collapsedGroups.delete(k);
-                    g.classList.remove('is-collapsed');
-                } else {
-                    state.collapsedGroups.add(k);
-                    g.classList.add('is-collapsed');
-                }
-            }
-            if (allCollapsed && entryPager.active) {
-                flushMoreEntries(ENTRY_BATCH_SIZE);
-            }
-            syncCollapseAllGroupsButton();
+            toggleAllEntryGroups();
             refreshCurrentPop();
             return;
         }
@@ -5609,7 +5616,7 @@ function renderEditorBanner() {
 }
 
 /* ------------------------------------------------------------------ */
-/* 第二层左侧条目目录：原地局部同步 + content-visibility 高度校准（零抽搐） */
+/* 第二层左侧条目目录：定高扁平虚拟列表 + 原地局部同步（双端零跳动）     */
 /* ------------------------------------------------------------------ */
 
 function isPcEntryListMode() {
@@ -5620,162 +5627,262 @@ function isPcEntryListMode() {
     );
 }
 
-function findEntryItemEl(uid, { ensureRendered = false } = {}) {
-    const listEl = state.els?.entryList;
-    if (!listEl || uid === null || uid === undefined) return null;
+function findEntryItemEl(uid) {
+    const root = entryVlist.trackEl || state.els?.entryList;
+    if (!root || uid === null || uid === undefined) return null;
     const numUid = Number(uid);
     if (!Number.isFinite(numUid)) return null;
-    let found = listEl.querySelector(`.st-wi-eitem[data-uid="${numUid}"]`);
-    if (!found && ensureRendered && entryPager.active) {
-        ensureEntryRendered(numUid);
-        found = listEl.querySelector(`.st-wi-eitem[data-uid="${numUid}"]`);
-    }
-    return found;
+    return root.querySelector(`.st-wi-eitem[data-uid="${numUid}"]`);
 }
 
-function resetEntryPager() {
-    entryPager.active = false;
-    entryPager.grouped = false;
-    entryPager.flatItems = [];
-    entryPager.flatRendered = 0;
-    entryPager.groups = [];
-    entryPager.groupCursor = 0;
-    entryPager.itemCursor = 0;
+function resetEntryVlist() {
+    entryVlist.active = false;
+    entryVlist.grouped = false;
+    entryVlist.rows = [];
+    entryVlist.prefixY = [];
+    entryVlist.totalH = 0;
+    entryVlist.groupKeys = [];
+    entryVlist.uidToRow.clear();
+    entryVlist.uidToGroupKey.clear();
+    entryVlist.entryRows = [];
+    entryVlist.lastRenderedSeq = -1;
+    entryVlist.lastStartIdx = 0;
+    entryVlist.lastEndIdx = 0;
+    entryVlist.lastScrollTop = 0;
+    entryVlist.trackEl = null;
 }
 
-function appendEntryGroupBatch(groupObj, count) {
-    const listEl = state.els?.entryList;
-    if (!listEl || !groupObj || groupObj.rendered >= groupObj.items.length || count <= 0) return 0;
-    const bodyEl = listEl.querySelector(`.st-wi-group[data-wi-group="${CSS.escape(groupObj.key)}"] > .st-wi-group-body`);
-    if (!bodyEl) return 0;
-    const start = groupObj.rendered;
-    const end = Math.min(groupObj.items.length, start + count);
-    const cardOpts = { sortId: entryPager.sortId, isCustomSort: entryPager.isCustomSort };
+function parseEntryVlistFragment(html) {
+    if (!entryVlist.tpl) entryVlist.tpl = document.createElement('template');
+    entryVlist.tpl.innerHTML = html;
+    return entryVlist.tpl.content;
+}
+
+function entryGroupRowHtml(row) {
+    return `<button type="button" class="st-wi-group-head${row.collapsed ? ' is-collapsed' : ''}" data-group-key="${esc(row.key)}">
+        <i class="fa-solid fa-chevron-down"></i>
+        <span class="st-wi-group-name">${esc(row.label)}</span>
+        <span class="st-wi-group-cnt">${row.count}</span>
+    </button>`;
+}
+
+function buildEntryVlistSliceHtml(startIdx, endIdx) {
+    const rows = entryVlist.rows;
+    const cardOpts = { sortId: entryVlist.sortId, isCustomSort: entryVlist.isCustomSort };
     let html = '';
-    for (let i = start; i < end; i++) {
-        html += entryCardHtml(groupObj.items[i], cardOpts);
+    for (let i = startIdx; i < endIdx; i++) {
+        const row = rows[i];
+        html += row.type === 'group' ? entryGroupRowHtml(row) : entryCardHtml(row.entry, cardOpts);
     }
-    bodyEl.insertAdjacentHTML('beforeend', html);
-    groupObj.rendered = end;
-    return end - start;
+    return html;
 }
 
-function hasPendingEntries() {
-    if (!entryPager.active) return false;
-    if (!entryPager.grouped) {
-        return entryPager.flatRendered < entryPager.flatItems.length;
+function rebuildEntryVlistPrefix() {
+    const rows = entryVlist.rows;
+    const n = rows.length;
+    const itemH = entryVlist.isMob ? ENTRY_VLIST_ITEM_H_MOB : ENTRY_VLIST_ITEM_H_PC;
+    const prefixY = new Array(n + 1);
+    prefixY[0] = 0;
+    for (let i = 0; i < n; i++) {
+        const row = rows[i];
+        row.h = row.type === 'group' ? ENTRY_VLIST_GROUP_H : itemH;
+        prefixY[i + 1] = prefixY[i] + row.h + ENTRY_VLIST_GAP;
     }
-    for (let i = 0; i < entryPager.groups.length; i++) {
-        const g = entryPager.groups[i];
-        if (!state.collapsedGroups.has(g.key) && g.rendered < g.items.length) return true;
-    }
-    return false;
+    entryVlist.prefixY = prefixY;
+    entryVlist.totalH = n > 0 ? prefixY[n] - ENTRY_VLIST_GAP : 0;
 }
 
-function flushMoreEntries(batchSize = ENTRY_BATCH_SIZE) {
+function buildEntryVlistRows(sorted, { grouped, sortId, isCustomSort }) {
+    const isMob = window.innerWidth <= PC_TWO_COL_MIN_WIDTH;
+    const itemH = isMob ? ENTRY_VLIST_ITEM_H_MOB : ENTRY_VLIST_ITEM_H_PC;
+    const rows = [];
+    const groupKeys = [];
+    const uidToRow = new Map();
+    const uidToGroupKey = new Map();
+    const entryRows = [];
+
+    if (!grouped) {
+        for (let i = 0; i < sorted.length; i++) {
+            const entry = sorted[i];
+            const uid = Number(entry.uid);
+            uidToRow.set(uid, rows.length);
+            entryRows.push(uid);
+            rows.push({ type: 'entry', uid, entry, groupKey: '', h: itemH });
+        }
+    } else {
+        const groupMap = new Map();
+        for (let i = 0; i < sorted.length; i++) {
+            const entry = sorted[i];
+            const g = entryGroupInfo(entry);
+            let bucket = groupMap.get(g.key);
+            if (!bucket) {
+                bucket = { ...g, items: [] };
+                groupMap.set(g.key, bucket);
+            }
+            bucket.items.push(entry);
+        }
+        const groups = [...groupMap.values()].sort((a, b) => a.rank - b.rank);
+        for (let gi = 0; gi < groups.length; gi++) {
+            const g = groups[gi];
+            const collapsed = state.collapsedGroups.has(g.key);
+            groupKeys.push(g.key);
+            rows.push({
+                type: 'group',
+                key: g.key,
+                label: g.label,
+                count: g.items.length,
+                collapsed,
+                h: ENTRY_VLIST_GROUP_H,
+            });
+            for (let j = 0; j < g.items.length; j++) {
+                const entry = g.items[j];
+                const uid = Number(entry.uid);
+                uidToGroupKey.set(uid, g.key);
+                if (!collapsed) {
+                    uidToRow.set(uid, rows.length);
+                    entryRows.push(uid);
+                    rows.push({ type: 'entry', uid, entry, groupKey: g.key, h: itemH });
+                }
+            }
+        }
+    }
+
+    entryVlist.active = true;
+    entryVlist.grouped = grouped;
+    entryVlist.sortId = sortId;
+    entryVlist.isCustomSort = isCustomSort;
+    entryVlist.rows = rows;
+    entryVlist.groupKeys = groupKeys;
+    entryVlist.uidToRow = uidToRow;
+    entryVlist.uidToGroupKey = uidToGroupKey;
+    entryVlist.entryRows = entryRows;
+    entryVlist.isMob = isMob;
+    rebuildEntryVlistPrefix();
+    entryVlist.renderSeq += 1;
+}
+
+function findEntryRowAtY(y) {
+    const n = entryVlist.rows.length;
+    if (n <= 0 || y <= 0) return 0;
+    const prefixY = entryVlist.prefixY;
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (prefixY[mid] <= y) lo = mid;
+        else hi = mid - 1;
+    }
+    return lo;
+}
+
+function ensureEntryVlistTrack(listEl) {
+    if (entryVlist.trackEl && entryVlist.trackEl.parentElement === listEl) {
+        return entryVlist.trackEl;
+    }
+    const track = document.createElement('div');
+    track.className = 'st-wi-entry-track';
+    listEl.innerHTML = '';
+    listEl.appendChild(track);
+    entryVlist.trackEl = track;
+    return track;
+}
+
+function renderEntryVirtualWindow({ forceFull = false, targetScrollTop = null } = {}) {
     const listEl = state.els?.entryList;
-    if (!listEl || !entryPager.active || batchSize <= 0) return 0;
+    const n = entryVlist.rows.length;
+    if (!entryVlist.active || !listEl || n === 0) return;
 
-    if (!entryPager.grouped) {
-        const start = entryPager.flatRendered;
-        if (start >= entryPager.flatItems.length) {
-            entryPager.active = false;
-            return 0;
-        }
-        const end = Math.min(entryPager.flatItems.length, start + batchSize);
-        const cardOpts = { sortId: entryPager.sortId, isCustomSort: entryPager.isCustomSort };
-        let html = '';
-        for (let i = start; i < end; i++) {
-            html += entryCardHtml(entryPager.flatItems[i], cardOpts);
-        }
-        listEl.insertAdjacentHTML('beforeend', html);
-        entryPager.flatRendered = end;
-        if (end >= entryPager.flatItems.length) {
-            entryPager.active = false;
-        }
-        return end - start;
-    }
+    const track = ensureEntryVlistTrack(listEl);
+    const viewportH = listEl.clientHeight > 0 ? listEl.clientHeight : Math.max(360, window.innerHeight - 160);
+    const rawScrollTop = targetScrollTop !== null ? Math.max(0, targetScrollTop) : Math.max(0, listEl.scrollTop);
+    const relTop = Math.max(0, rawScrollTop - 8);
 
-    let remaining = batchSize;
-    let added = 0;
-    for (let i = 0; i < entryPager.groups.length && remaining > 0; i++) {
-        const g = entryPager.groups[i];
-        if (state.collapsedGroups.has(g.key) || g.rendered >= g.items.length) continue;
-        const n = appendEntryGroupBatch(g, remaining);
-        added += n;
-        remaining -= n;
-    }
-    if (entryPager.groups.every(g => g.rendered >= g.items.length)) {
-        entryPager.active = false;
-    }
-    return added;
-}
+    const firstVis = findEntryRowAtY(relTop);
+    const lastVis = findEntryRowAtY(relTop + viewportH);
+    const behind = entryVlist.scrollDir < 0 ? ENTRY_VLIST_OVERSCAN_AHEAD : ENTRY_VLIST_OVERSCAN_BEHIND;
+    const ahead = entryVlist.scrollDir >= 0 ? ENTRY_VLIST_OVERSCAN_AHEAD : ENTRY_VLIST_OVERSCAN_BEHIND;
+    const newStart = Math.max(0, firstVis - behind);
+    const newEnd = Math.min(n, lastVis + 1 + ahead);
 
-function hydrateEntryGroupIfNeeded(groupKey) {
-    if (!entryPager.active || !entryPager.grouped) return;
-    const g = entryPager.groups.find(x => x.key === groupKey);
-    if (!g || g.rendered >= g.items.length) return;
-    if (g.rendered === 0) {
-        appendEntryGroupBatch(g, ENTRY_BATCH_SIZE);
-    }
-    if (entryPager.groups.every(x => x.rendered >= x.items.length)) {
-        entryPager.active = false;
-    }
-}
+    const canIncremental =
+        !forceFull &&
+        entryVlist.lastRenderedSeq === entryVlist.renderSeq &&
+        newStart < entryVlist.lastEndIdx &&
+        newEnd > entryVlist.lastStartIdx;
 
-function ensureEntryRendered(uid) {
-    if (!entryPager.active) return;
-    const numUid = Number(uid);
-    if (!Number.isFinite(numUid)) return;
-    if (!entryPager.grouped) {
-        const idx = entryPager.flatItems.findIndex(e => Number(e.uid) === numUid);
-        if (idx < 0 || idx < entryPager.flatRendered) return;
-        flushMoreEntries(idx - entryPager.flatRendered + 24);
+    if (canIncremental && newStart === entryVlist.lastStartIdx && newEnd === entryVlist.lastEndIdx) {
         return;
     }
-    for (let i = 0; i < entryPager.groups.length; i++) {
-        const g = entryPager.groups[i];
-        const idx = g.items.findIndex(e => Number(e.uid) === numUid);
-        if (idx >= 0) {
-            if (idx >= g.rendered) {
-                appendEntryGroupBatch(g, idx - g.rendered + 24);
-            }
-            if (entryPager.groups.every(x => x.rendered >= x.items.length)) {
-                entryPager.active = false;
-            }
-            return;
+
+    const padTopPx = entryVlist.prefixY[newStart];
+    const padBotPx = newEnd < n ? Math.max(0, entryVlist.prefixY[n] - entryVlist.prefixY[newEnd]) : 0;
+
+    if (canIncremental) {
+        const oldStart = entryVlist.lastStartIdx;
+        const oldEnd = entryVlist.lastEndIdx;
+        const overlapStart = Math.max(oldStart, newStart);
+        const overlapEnd = Math.min(oldEnd, newEnd);
+
+        for (let i = oldStart; i < overlapStart; i++) {
+            track.firstElementChild?.remove();
         }
+        for (let i = overlapEnd; i < oldEnd; i++) {
+            track.lastElementChild?.remove();
+        }
+        if (newStart < overlapStart) {
+            track.prepend(parseEntryVlistFragment(buildEntryVlistSliceHtml(newStart, overlapStart)));
+        }
+        if (overlapEnd < newEnd) {
+            track.append(parseEntryVlistFragment(buildEntryVlistSliceHtml(overlapEnd, newEnd)));
+        }
+    } else {
+        track.innerHTML = buildEntryVlistSliceHtml(newStart, newEnd);
     }
+
+    track.style.paddingTop = `${padTopPx}px`;
+    track.style.paddingBottom = `${padBotPx}px`;
+    entryVlist.lastRenderedSeq = entryVlist.renderSeq;
+    entryVlist.lastStartIdx = newStart;
+    entryVlist.lastEndIdx = newEnd;
 }
 
 function handleEntryListScroll() {
     const listEl = state.els?.entryList;
-    if (!listEl || !entryPager.active || !hasPendingEntries()) return;
-    if (listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 360) {
-        flushMoreEntries(ENTRY_BATCH_SIZE);
+    if (!listEl || !entryVlist.active) return;
+    const st = listEl.scrollTop;
+    const delta = st - entryVlist.lastScrollTop;
+    if (Math.abs(delta) >= 2) {
+        entryVlist.scrollDir = delta > 0 ? 1 : -1;
     }
+    entryVlist.lastScrollTop = st;
+    renderEntryVirtualWindow({ forceFull: false });
 }
 
-function cancelEntryHeightCalibration() {
-    if (state.entryMeasureRaf) {
-        window.cancelAnimationFrame(state.entryMeasureRaf);
-        state.entryMeasureRaf = 0;
-    }
+function scheduleEntryVlistRelayout() {
+    if (!entryVlist.active || entryVlist.relayoutRaf) return;
+    entryVlist.relayoutRaf = window.requestAnimationFrame(() => {
+        entryVlist.relayoutRaf = 0;
+        if (!entryVlist.active || state.layer !== 'editor') return;
+        const nextMob = window.innerWidth <= PC_TWO_COL_MIN_WIDTH;
+        if (nextMob !== entryVlist.isMob) {
+            entryVlist.isMob = nextMob;
+            rebuildEntryVlistPrefix();
+            entryVlist.renderSeq += 1;
+            renderEntryVirtualWindow({ forceFull: true });
+        } else {
+            renderEntryVirtualWindow({ forceFull: false });
+        }
+    });
 }
 
 function syncCollapseAllGroupsButton() {
     const els = state.els;
-    if (!els?.collapseGroupsBtn || !els.entryList) return;
-    if (!getPrefs().wiGroupByPos) {
+    if (!els?.collapseGroupsBtn) return;
+    if (!getPrefs().wiGroupByPos || entryVlist.groupKeys.length <= 1) {
         els.collapseGroupsBtn.hidden = true;
         return;
     }
-    const groupEls = [...els.entryList.querySelectorAll('.st-wi-group')];
-    if (groupEls.length <= 1) {
-        els.collapseGroupsBtn.hidden = true;
-        return;
-    }
-    const allCollapsed = groupEls.every(g => g.classList.contains('is-collapsed'));
+    const allCollapsed = entryVlist.groupKeys.every(k => state.collapsedGroups.has(k));
     els.collapseGroupsBtn.hidden = false;
     els.collapseGroupsBtn.title = allCollapsed ? '展开全部位置分组' : '折叠全部位置分组';
     els.collapseGroupsBtn.innerHTML = allCollapsed
@@ -5783,57 +5890,24 @@ function syncCollapseAllGroupsButton() {
         : '<i class="fa-solid fa-angles-up"></i>';
 }
 
-function calibrateEntryItemIntrinsicHeight() {
-    state.entryMeasureRaf = 0;
-    const listEl = state.els?.entryList;
-    if (!listEl || !listEl.isConnected || listEl.clientHeight <= 0) return;
-
-    const listRect = listEl.getBoundingClientRect();
-    if (listRect.height <= 0 || listRect.width <= 0) return;
-
-    // 优先取可视区首个已展开 .st-wi-eitem，实测 content-box 高度并写入 --st-wi-eitem-ch（误差 < 1px）
-    let sample = null;
-    if (listEl.scrollTop <= 4) {
-        sample = listEl.querySelector('.st-wi-group:not(.is-collapsed) .st-wi-eitem, :scope > .st-wi-eitem');
+function toggleAllEntryGroups() {
+    const keys = entryVlist.groupKeys;
+    if (!keys || keys.length === 0) return;
+    const allCollapsed = keys.every(k => state.collapsedGroups.has(k));
+    for (let i = 0; i < keys.length; i++) {
+        if (allCollapsed) state.collapsedGroups.delete(keys[i]);
+        else state.collapsedGroups.add(keys[i]);
     }
-    if (!sample) {
-        for (const item of listEl.querySelectorAll('.st-wi-eitem')) {
-            if (item.closest('.st-wi-group.is-collapsed')) continue;
-            const r = item.getBoundingClientRect();
-            if (r.height > 0 && r.bottom > listRect.top && r.top < listRect.bottom) {
-                sample = item;
-                break;
-            }
-        }
-    }
-    if (!sample) return;
-
-    const cs = getComputedStyle(sample);
-    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-    const borderY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-    const rect = sample.getBoundingClientRect();
-    const contentH = rect.height - padY - borderY;
-    if (Number.isFinite(contentH) && contentH >= 20 && contentH <= 180) {
-        const rounded = Math.round(contentH * 100) / 100;
-        if (Math.abs(rounded - state.entryMeasuredContentH) >= 0.5) {
-            state.entryMeasuredContentH = rounded;
-            listEl.style.setProperty('--st-wi-eitem-ch', `${rounded}px`);
-        }
-    }
-}
-
-function scheduleEntryHeightCalibration() {
-    if (state.entryMeasuredContentH > 0 || state.entryMeasureRaf) return;
-    state.entryMeasureRaf = window.requestAnimationFrame(calibrateEntryItemIntrinsicHeight);
+    renderEntries();
 }
 
 function syncActiveEntrySelection(nextUid) {
-    const listEl = state.els?.entryList;
-    if (!listEl) return null;
+    const root = entryVlist.trackEl || state.els?.entryList;
+    if (!root) return null;
     const numUid = nextUid === null || nextUid === undefined ? null : Number(nextUid);
     const hasValidUid = numUid !== null && Number.isFinite(numUid);
 
-    for (const prev of listEl.querySelectorAll('.st-wi-eitem.is-active')) {
+    for (const prev of root.querySelectorAll('.st-wi-eitem.is-active')) {
         if (!hasValidUid || Number(prev.dataset.uid) !== numUid) {
             prev.classList.remove('is-active');
         }
@@ -5841,27 +5915,49 @@ function syncActiveEntrySelection(nextUid) {
 
     if (!hasValidUid) return null;
 
-    const target = findEntryItemEl(numUid, { ensureRendered: true });
+    const target = findEntryItemEl(numUid);
     if (target) {
         target.classList.add('is-active');
         return target;
     }
 
+    if (entryVlist.active && (entryVlist.uidToRow.has(numUid) || entryVlist.uidToGroupKey.has(numUid))) {
+        return null;
+    }
+
     renderEntries();
-    return findEntryItemEl(numUid, { ensureRendered: true });
+    return findEntryItemEl(numUid);
 }
 
 function revealEntryInList(uid) {
-    const itemEl = findEntryItemEl(uid, { ensureRendered: true });
-    if (!itemEl) return;
-    const collapsedGroup = itemEl.closest('.st-wi-group.is-collapsed');
-    if (collapsedGroup) {
-        const gKey = collapsedGroup.dataset.wiGroup;
-        if (gKey) state.collapsedGroups.delete(gKey);
-        collapsedGroup.classList.remove('is-collapsed');
-        syncCollapseAllGroupsButton();
+    const listEl = state.els?.entryList;
+    if (!listEl || !entryVlist.active) return;
+    const numUid = Number(uid);
+    if (!Number.isFinite(numUid)) return;
+
+    if (!entryVlist.uidToRow.has(numUid)) {
+        const gKey = entryVlist.uidToGroupKey.get(numUid);
+        if (!gKey) return;
+        state.collapsedGroups.delete(gKey);
+        renderEntries();
     }
-    itemEl.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
+
+    const rowIdx = entryVlist.uidToRow.get(numUid);
+    if (rowIdx === undefined) return;
+    const row = entryVlist.rows[rowIdx];
+    const rowTop = entryVlist.prefixY[rowIdx] + 8;
+    const rowBot = rowTop + row.h;
+    const viewTop = listEl.scrollTop;
+    const viewH = listEl.clientHeight;
+    if (viewH > 0) {
+        if (rowTop < viewTop + 4) {
+            listEl.scrollTop = Math.max(0, rowTop - 8);
+        } else if (rowBot > viewTop + viewH - 4) {
+            listEl.scrollTop = Math.max(0, rowBot - viewH + 8);
+        }
+    }
+    entryVlist.lastScrollTop = listEl.scrollTop;
+    renderEntryVirtualWindow({ forceFull: false });
 }
 
 function bindEntryListKeyboardNav(listEl) {
@@ -5885,37 +5981,24 @@ function bindEntryListKeyboardNav(listEl) {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
 
-        const items = [...listEl.querySelectorAll('.st-wi-eitem')].filter(
-            el => !el.closest('.st-wi-group.is-collapsed'),
-        );
-        if (items.length === 0) return;
+        const uids = entryVlist.entryRows;
+        if (!entryVlist.active || uids.length === 0) return;
 
         event.preventDefault();
-        const curIdx = items.findIndex(el => Number(el.dataset.uid) === state.selectedUid);
-        const didFlush =
-            event.key === 'ArrowDown' &&
-            entryPager.active &&
-            curIdx >= items.length - 3 &&
-            flushMoreEntries(ENTRY_BATCH_SIZE) > 0;
-        const liveItems = didFlush
-            ? [...listEl.querySelectorAll('.st-wi-eitem')].filter(el => !el.closest('.st-wi-group.is-collapsed'))
-            : items;
+        const curIdx = uids.indexOf(state.selectedUid);
         let nextIdx;
         if (curIdx < 0) {
-            nextIdx = event.key === 'ArrowDown' ? 0 : liveItems.length - 1;
+            nextIdx = event.key === 'ArrowDown' ? 0 : uids.length - 1;
         } else {
-            nextIdx =
-                event.key === 'ArrowDown'
-                    ? Math.min(liveItems.length - 1, curIdx + 1)
-                    : Math.max(0, curIdx - 1);
+            nextIdx = event.key === 'ArrowDown' ? Math.min(uids.length - 1, curIdx + 1) : Math.max(0, curIdx - 1);
         }
-        const nextUid = Number(liveItems[nextIdx]?.dataset.uid);
+        const nextUid = uids[nextIdx];
         if (!Number.isFinite(nextUid) || nextUid === state.selectedUid) return;
 
         state.selectedUid = nextUid;
         state.contentExpanded = defaultContentExpanded();
-        syncActiveEntrySelection(nextUid);
         revealEntryInList(nextUid);
+        syncActiveEntrySelection(nextUid);
         renderEditor();
         state.mobEdPane = 'editor';
         syncLayerDom();
@@ -6000,7 +6083,11 @@ function patchEntryCardInPlace(uid) {
         return false;
     }
 
-    const oldEl = findEntryItemEl(numUid);
+    if (!entryVlist.active) {
+        renderEntries();
+        return false;
+    }
+
     const prefs = getPrefs();
     const sortId = SORT_OPTIONS.some(o => o.id === prefs.wiSort) ? prefs.wiSort : 'priority';
     const grouped = Boolean(prefs.wiGroupByPos);
@@ -6009,35 +6096,45 @@ function patchEntryCardInPlace(uid) {
     const all = getEntriesArray();
     const sorted = getVisibleSortedEntries();
     const expectedUids = getExpectedEntryViewUids(sorted, grouped);
-    const domItems = [...els.entryList.querySelectorAll('.st-wi-eitem')];
 
-    const expectedIdx = expectedUids.indexOf(numUid);
-    const partialOk = entryPager.active && domItems.length <= expectedUids.length && expectedIdx < domItems.length;
-    if (!oldEl || expectedIdx < 0 || (!partialOk && domItems.length !== expectedUids.length)) {
+    const rowIdx = entryVlist.uidToRow.get(numUid);
+    const curGroupKey = entryVlist.uidToGroupKey.get(numUid) ?? '';
+    const nextGroupKey = grouped ? entryGroupInfo(entry).key : '';
+
+    if (rowIdx === undefined || grouped !== entryVlist.grouped || (grouped && curGroupKey !== nextGroupKey)) {
         renderEntries();
         return false;
     }
 
-    if (grouped) {
-        const curGroupKey = oldEl.closest('.st-wi-group')?.dataset.wiGroup ?? '';
-        if (curGroupKey !== entryGroupInfo(entry).key) {
-            renderEntries();
-            return false;
+    const expectedVisibleUids = grouped
+        ? expectedUids.filter(u => !state.collapsedGroups.has(entryVlist.uidToGroupKey.get(u) ?? ''))
+        : expectedUids;
+
+    if (expectedVisibleUids.length !== entryVlist.entryRows.length) {
+        renderEntries();
+        return false;
+    }
+    const curPos = entryVlist.entryRows.indexOf(numUid);
+    if (curPos < 0 || expectedVisibleUids[curPos] !== numUid) {
+        renderEntries();
+        return false;
+    }
+    if (
+        (curPos > 0 && expectedVisibleUids[curPos - 1] !== entryVlist.entryRows[curPos - 1]) ||
+        (curPos < expectedVisibleUids.length - 1 && expectedVisibleUids[curPos + 1] !== entryVlist.entryRows[curPos + 1])
+    ) {
+        renderEntries();
+        return false;
+    }
+
+    entryVlist.rows[rowIdx].entry = entry;
+
+    const oldEl = findEntryItemEl(numUid);
+    if (!oldEl) {
+        if (els.entryCount) {
+            els.entryCount.textContent = `${sorted.length} / ${all.length}`;
         }
-    }
-
-    const domIdx = domItems.indexOf(oldEl);
-    if (domIdx !== expectedIdx) {
-        renderEntries();
-        return false;
-    }
-    const prevDomUid = domIdx > 0 ? Number(domItems[domIdx - 1].dataset.uid) : null;
-    const nextDomUid = domIdx < domItems.length - 1 ? Number(domItems[domIdx + 1].dataset.uid) : null;
-    const prevExpUid = expectedIdx > 0 ? expectedUids[expectedIdx - 1] : null;
-    const nextExpUid = expectedIdx < expectedUids.length - 1 ? expectedUids[expectedIdx + 1] : null;
-    if (prevDomUid !== prevExpUid || nextDomUid !== nextExpUid) {
-        renderEntries();
-        return false;
+        return true;
     }
 
     const active = numUid === state.selectedUid;
@@ -6096,6 +6193,7 @@ function entryCardHtml(entry, { sortId = 'priority', isCustomSort = false } = {}
     const uid = Number(entry.uid);
     const active = uid === state.selectedUid;
     const selected = state.entrySelectMode && state.selectedEntryUids.has(uid);
+    const dragging = Boolean(state.activeDraggedEntryUids?.has(uid));
     const strat = entryStrategyMeta(entry);
     const orderNum = entryNum(entry.order, 100);
     const lampTitle = `${strat.label}${entry.disable ? '（未开启）' : ''} · 点击切换触发方式`;
@@ -6104,7 +6202,7 @@ function entryCardHtml(entry, { sortId = 'priority', isCustomSort = false } = {}
         : '拖动调整顺序（将切换为自定义排序）';
 
     return `
-        <div class="st-wi-eitem${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}${entry.disable ? ' is-disabled' : ''}" data-uid="${uid}">
+        <div class="st-wi-eitem${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}${entry.disable ? ' is-disabled' : ''}${dragging ? ' is-dragging' : ''}" data-uid="${uid}">
             <div class="st-wi-eitem-top">
                 <span class="st-wi-chkbox st-wi-echk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
                 <span class="st-wi-edrag${isCustomSort ? ' is-prominent' : ''}" title="${dragTitle}" aria-label="拖动排序"><i class="fa-solid fa-grip-vertical"></i></span>
@@ -6243,7 +6341,7 @@ function renderEntries({ resetScroll = false } = {}) {
     }
 
     if (!state.selectedBook) {
-        resetEntryPager();
+        resetEntryVlist();
         els.entryCount.textContent = '';
         if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm">返回书库选择一本世界书</div>`;
@@ -6253,7 +6351,7 @@ function renderEntries({ resetScroll = false } = {}) {
     }
 
     if (state.loadingBook) {
-        resetEntryPager();
+        resetEntryVlist();
         els.entryCount.textContent = '';
         if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm"><i class="fa-solid fa-spinner fa-spin"></i> 正在加载条目…</div>`;
@@ -6267,7 +6365,7 @@ function renderEntries({ resetScroll = false } = {}) {
     els.entryCount.textContent = `${sorted.length} / ${all.length}`;
 
     if (sorted.length === 0) {
-        resetEntryPager();
+        resetEntryVlist();
         if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm">${all.length === 0 ? '这本世界书还是空的，点上方「+ 新增」创建条目' : '没有符合当前筛选条件的条目'}</div>`;
         els.entryList.scrollTop = 0;
@@ -6275,94 +6373,22 @@ function renderEntries({ resetScroll = false } = {}) {
         return;
     }
 
-    const cardOpts = { sortId, isCustomSort };
-    resetEntryPager();
-    if (!grouped) {
-        if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
-        if (sorted.length <= ENTRY_BATCH_SIZE) {
-            els.entryList.innerHTML = sorted.map(e => entryCardHtml(e, cardOpts)).join('');
-        } else {
-            entryPager.active = true;
-            entryPager.grouped = false;
-            entryPager.sortId = sortId;
-            entryPager.isCustomSort = isCustomSort;
-            entryPager.flatItems = sorted;
-            entryPager.flatRendered = 0;
-            els.entryList.innerHTML = '';
-            flushMoreEntries(ENTRY_BATCH_SIZE);
-        }
-    } else {
-        const groupMap = new Map();
-        for (const entry of sorted) {
-            const g = entryGroupInfo(entry);
-            if (!groupMap.has(g.key)) groupMap.set(g.key, { ...g, items: [], rendered: 0 });
-            groupMap.get(g.key).items.push(entry);
-        }
-        const groups = [...groupMap.values()].sort((a, b) => a.rank - b.rank);
+    buildEntryVlistRows(sorted, { grouped, sortId, isCustomSort });
+    syncCollapseAllGroupsButton();
 
-        if (sorted.length <= ENTRY_BATCH_SIZE) {
-            els.entryList.innerHTML = groups
-                .map(g => {
-                    const collapsed = state.collapsedGroups.has(g.key);
-                    return `
-                        <div class="st-wi-group${collapsed ? ' is-collapsed' : ''}" data-wi-group="${esc(g.key)}">
-                            <button type="button" class="st-wi-group-head" data-group-key="${esc(g.key)}">
-                                <i class="fa-solid fa-chevron-down"></i>
-                                <span class="st-wi-group-name">${esc(g.label)}</span>
-                                <span class="st-wi-group-cnt">${g.items.length}</span>
-                            </button>
-                            <div class="st-wi-group-body">
-                                ${g.items.map(e => entryCardHtml(e, cardOpts)).join('')}
-                            </div>
-                        </div>`;
-                })
-                .join('');
-        } else {
-            els.entryList.innerHTML = groups
-                .map(g => {
-                    const collapsed = state.collapsedGroups.has(g.key);
-                    return `
-                        <div class="st-wi-group${collapsed ? ' is-collapsed' : ''}" data-wi-group="${esc(g.key)}">
-                            <button type="button" class="st-wi-group-head" data-group-key="${esc(g.key)}">
-                                <i class="fa-solid fa-chevron-down"></i>
-                                <span class="st-wi-group-name">${esc(g.label)}</span>
-                                <span class="st-wi-group-cnt">${g.items.length}</span>
-                            </button>
-                            <div class="st-wi-group-body"></div>
-                        </div>`;
-                })
-                .join('');
-            entryPager.active = true;
-            entryPager.grouped = true;
-            entryPager.sortId = sortId;
-            entryPager.isCustomSort = isCustomSort;
-            entryPager.groups = groups;
-            flushMoreEntries(ENTRY_BATCH_SIZE);
-        }
+    const estMaxScroll = Math.max(0, entryVlist.totalH + 32 - (els.entryList.clientHeight || 0));
+    const targetScrollTop = resetScroll ? 0 : Math.min(prevScrollTop, estMaxScroll);
 
-        syncCollapseAllGroupsButton();
+    renderEntryVirtualWindow({ forceFull: true, targetScrollTop });
+
+    const maxScroll = Math.max(0, els.entryList.scrollHeight - els.entryList.clientHeight);
+    const finalScrollTop = resetScroll ? 0 : Math.min(prevScrollTop, maxScroll);
+    els.entryList.scrollTop = finalScrollTop;
+    entryVlist.lastScrollTop = finalScrollTop;
+    if (Math.abs(finalScrollTop - targetScrollTop) >= 8) {
+        renderEntryVirtualWindow({ forceFull: false });
     }
 
-    if (resetScroll) {
-        els.entryList.scrollTop = 0;
-    } else if (prevScrollTop > 0) {
-        if (entryPager.active) {
-            let guard = 0;
-            while (
-                entryPager.active &&
-                hasPendingEntries() &&
-                els.entryList.scrollHeight < prevScrollTop + els.entryList.clientHeight + 240 &&
-                guard < 20
-            ) {
-                if (flushMoreEntries(ENTRY_BATCH_SIZE) === 0) break;
-                guard += 1;
-            }
-        }
-        const maxScroll = Math.max(0, els.entryList.scrollHeight - els.entryList.clientHeight);
-        els.entryList.scrollTop = Math.min(prevScrollTop, maxScroll);
-    }
-
-    scheduleEntryHeightCalibration();
     renderEntryBatchBar(sorted);
     renderEditorMobBar();
 }
@@ -6998,6 +7024,22 @@ export async function mountWorldInfoView(
     bindEntryPointerDrag(state.els.entryList);
     state.entryListKeyCleanup = bindEntryListKeyboardNav(state.els.entryList);
     state.els.entryList.addEventListener('scroll', handleEntryListScroll, { passive: true });
+    if (typeof ResizeObserver === 'function') {
+        let lastEntryW = 0;
+        let lastEntryH = 0;
+        entryVlist.resizeObs?.disconnect();
+        entryVlist.resizeObs = new ResizeObserver(entries => {
+            const rect = entries[0]?.contentRect;
+            const w = Math.round(rect?.width ?? 0);
+            const h = Math.round(rect?.height ?? 0);
+            if (h > 0 && (Math.abs(h - lastEntryH) >= 16 || w !== lastEntryW)) {
+                lastEntryW = w;
+                lastEntryH = h;
+                scheduleEntryVlistRelayout();
+            }
+        });
+        entryVlist.resizeObs.observe(state.els.entryList);
+    }
 
     /* ---------- 搜索与排序 ---------- */
 
@@ -7573,25 +7615,7 @@ export async function mountWorldInfoView(
                 return;
             }
             if (act === 'toggle-all-groups') {
-                const groupEls = [...(state.els?.entryList?.querySelectorAll('.st-wi-group') ?? [])];
-                if (groupEls.length === 0) return;
-                const keys = groupEls.map(g => g.dataset.wiGroup).filter(Boolean);
-                const allCollapsed = keys.length > 0 && keys.every(k => state.collapsedGroups.has(k));
-                for (const g of groupEls) {
-                    const k = g.dataset.wiGroup;
-                    if (!k) continue;
-                    if (allCollapsed) {
-                        state.collapsedGroups.delete(k);
-                        g.classList.remove('is-collapsed');
-                    } else {
-                        state.collapsedGroups.add(k);
-                        g.classList.add('is-collapsed');
-                    }
-                }
-                if (allCollapsed && entryPager.active) {
-                    flushMoreEntries(ENTRY_BATCH_SIZE);
-                }
-                syncCollapseAllGroupsButton();
+                toggleAllEntryGroups();
                 return;
             }
             if (act === 'backfill-memos') return void backfillEmptyMemos();
@@ -7760,17 +7784,10 @@ export async function mountWorldInfoView(
         const grpBtn = event.target.closest('[data-group-key]');
         if (grpBtn) {
             const k = grpBtn.dataset.groupKey;
-            const willCollapse = !state.collapsedGroups.has(k);
-            if (willCollapse) state.collapsedGroups.add(k);
-            else state.collapsedGroups.delete(k);
-            const groupEl = grpBtn.closest('.st-wi-group');
-            if (groupEl) {
-                groupEl.classList.toggle('is-collapsed', willCollapse);
-                if (!willCollapse) hydrateEntryGroupIfNeeded(k);
-                syncCollapseAllGroupsButton();
-            } else {
-                renderEntries();
-            }
+            if (!k) return;
+            if (state.collapsedGroups.has(k)) state.collapsedGroups.delete(k);
+            else state.collapsedGroups.add(k);
+            renderEntries();
             return;
         }
 
@@ -8161,18 +8178,20 @@ export function unmountWorldInfoView() {
     hubVgrid.special = null;
     hubVgrid.lastRenderedSeq = -1;
     hubVgrid.isFastScrolling = false;
-    entryPager.active = false;
-    entryPager.flatItems = [];
-    entryPager.flatRendered = 0;
-    entryPager.groups = [];
+    if (entryVlist.relayoutRaf) {
+        window.cancelAnimationFrame(entryVlist.relayoutRaf);
+        entryVlist.relayoutRaf = 0;
+    }
+    entryVlist.resizeObs?.disconnect();
+    entryVlist.resizeObs = null;
+    resetEntryVlist();
     state.lastVisibleBooks = [];
     state.selfGlobalUpdateDepth = 0;
+    state.activeDraggedEntryUids = null;
     invalidateBoundCharsCache();
     cancelTokenCalibration();
-    cancelEntryHeightCalibration();
     state.entryListKeyCleanup?.();
     state.entryListKeyCleanup = null;
-    state.entryMeasuredContentH = 0;
     cancelActiveEntryDrag();
     if (state.saveTimer) {
         void flushSave();
