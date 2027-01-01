@@ -4052,11 +4052,12 @@ async function scanBatchLoreCandidates(scope) {
     state.batchLoreRenderLimit = 120;
 }
 
-async function openBatchLoreModal({ scope = 'all', avatars = null } = {}) {
+export async function openBatchLoreModal({ scope = 'all', avatars = null, onDone = null } = {}) {
     if (state.batchLoreBusy) return;
     if (!state.batchLoreEl) buildBatchLoreModalDom();
 
     state.batchLoreSourceAvatars = Array.isArray(avatars) && avatars.length > 0 ? new Set(avatars) : null;
+    state.batchLoreOnDone = typeof onDone === 'function' ? onDone : null;
     const effectiveScope = state.batchLoreSourceAvatars ? 'selected' : scope;
     state.batchLoreQuery = '';
     state.batchLoreCancel = false;
@@ -4083,6 +4084,7 @@ function closeBatchLoreModal() {
     state.batchLoreBookCache.clear();
     state.batchLoreSelected.clear();
     state.batchLoreSourceAvatars = null;
+    state.batchLoreOnDone = null;
     state.batchLoreQuery = '';
     state.batchLoreEl.classList.remove('is-open');
     state.batchLoreEl.setAttribute('aria-hidden', 'true');
@@ -4442,9 +4444,15 @@ async function executeBatchBindEmbeddedWorlds() {
         for (const btn of cancelBtns) {
             if (btn instanceof HTMLButtonElement) btn.disabled = false;
         }
+        const onDone = state.batchLoreOnDone;
         closeBatchLoreModal();
         invalidateShelfSnap();
         render();
+        try {
+            onDone?.();
+        } catch {
+            /* 忽略 */
+        }
     }
 }
 

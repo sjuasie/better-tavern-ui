@@ -14,6 +14,7 @@ import {
     destroyShelf,
     refreshShelf,
     openShelf,
+    openBatchLoreModal,
     closeShelf,
     resetToLibrary,
     ensureWelcomeStateOnHome,
@@ -104,7 +105,7 @@ import {
 } from './ui/notifications.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '1.0101.2';
+const VERSION = '1.0101.3';
 const BUILD_ID = typeof __BTU_BUILD_TAG__ !== 'undefined' ? __BTU_BUILD_TAG__ : `${VERSION}+${Date.now().toString(36)}`;
 const IS_DEV_BUILD = typeof __BTU_DEV__ !== 'undefined' ? __BTU_DEV__ : false;
 const MODULE_URL = import.meta.url;
@@ -519,6 +520,11 @@ async function bootstrap() {
                 void mountWorldInfoLazy(stage, {
                     ...opts,
                     onOpenBatchImport: () => void openImporterLazy(),
+                    onBindEmbeddedWorlds: () =>
+                        void openBatchLoreModal({
+                            scope: 'all',
+                            onDone: () => void refreshWorldInfoIfLoaded(),
+                        }),
                     onOpenCharDetail: idx => void openDetailLazy(idx, { tab: 'chats' }),
                 });
             },
@@ -686,6 +692,7 @@ const api = {
     isDevBuild: IS_DEV_BUILD,
     ctx: getCtx,
     openShelf,
+    openBatchLoreModal,
     closeShelf,
     openWorkspace: openWorkspaceLazy,
     closeWorkspace: closeWorkspaceLazy,

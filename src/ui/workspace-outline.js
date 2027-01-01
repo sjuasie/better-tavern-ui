@@ -518,8 +518,10 @@ export function syncStageOrderAndHidden({ scope, mode, items, setDrawerOpen }) {
         // 为了让未纳管的顶部提示/控件留在最前，所有可见目录项从 100 起步，隐藏项从 90000 起步
         let visOrder = 100;
         let hidOrder = 90000;
+        const managedEls = new Set();
         for (const { itemEl, item } of entries) {
             const ord = item.hidden ? ++hidOrder : ++visOrder;
+            managedEls.add(itemEl);
             itemEl.classList.add('st-ws-order-item');
             itemEl.style.setProperty('--btu-ws-order', String(ord));
             if (item.hidden) {
@@ -527,7 +529,37 @@ export function syncStageOrderAndHidden({ scope, mode, items, setDrawerOpen }) {
                 collapseHiddenBlock(itemEl, setDrawerOpen);
             }
         }
+
+        // 扩展程序页内每个可见 flex 子项都是独立扩展，绝不应因无标题（如纯图/封闭 Shadow DOM）留在 order:0 而飘到页顶；
+        // 统一赋予中立序（50000+），自然落在可见扩展（101+）之后、隐藏扩展（90001+）之前
+        if (host === extColsWrap) {
+            let neutralOrder = 50000;
+            for (const flexItem of collectDirectFlexItems(host)) {
+                if (managedEls.has(flexItem)) continue;
+                const cs = getComputedStyle(flexItem);
+                if (cs.visibility === 'hidden') continue;
+                const rect = flexItem.getBoundingClientRect();
+                if (rect.width < 16 || rect.height < 12) continue;
+                flexItem.classList.add('st-ws-order-item');
+                flexItem.style.setProperty('--btu-ws-order', String(++neutralOrder));
+            }
+        }
     }
+}
+
+function collectDirectFlexItems(container, out = [], depth = 0) {
+    if (!isHtmlElement(container) || depth > 5) return out;
+    for (const child of container.children) {
+        if (!isHtmlElement(child)) continue;
+        const cs = getComputedStyle(child);
+        if (cs.display === 'none') continue;
+        if (cs.display === 'contents') {
+            collectDirectFlexItems(child, out, depth + 1);
+        } else {
+            out.push(child);
+        }
+    }
+    return out;
 }
 
 function isOrderDifferentFromDom(elements) {

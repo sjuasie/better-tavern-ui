@@ -389,6 +389,9 @@ function clearAllClasses(panel) {
     for (const el of panel.querySelectorAll('[data-btu-sec-title]')) {
         delete el.dataset.btuSecTitle;
     }
+    for (const el of panel.querySelectorAll('[data-btu-ext-item]')) {
+        delete el.dataset.btuExtItem;
+    }
 }
 
 function getLayoutMode() {
@@ -859,6 +862,158 @@ function extractCleanTitle(el, fallback = '未命名分组') {
     return fallback;
 }
 
+const READABLE_ALNUM_RE = /[\p{L}\p{N}]/u;
+const EXT_TITLE_SKIP_ANCESTOR_SEL =
+    'button, .menu_button, .right_menu_button, .inline-drawer-content, .popup, dialog, input, select, textarea, script, style, noscript, template, svg, i, .fa';
+
+function cleanExtensionTitleText(raw, maxLen = 36) {
+    const txt = String(raw ?? '')
+        .replace(/\s+/g, ' ')
+        .replace(/[:：]\s*$/, '')
+        .trim();
+    return txt ? txt.slice(0, maxLen) : '';
+}
+
+function isNodeVisibleWithin(node, stopRoot, scopeVisible) {
+    let cur = node;
+    while (cur && cur !== stopRoot) {
+        if (isHtmlElement(cur)) {
+            if (isIgnorableNode(cur)) return false;
+            if (scopeVisible && cur.getClientRects().length === 0 && getComputedStyle(cur).display !== 'contents') {
+                return false;
+            }
+        }
+        cur = cur.parentElement;
+    }
+    return true;
+}
+
+function hasVisibleBlockChildren(el) {
+    if (!isHtmlElement(el) || el.children.length < 2) return false;
+    let blockCount = 0;
+    for (const c of el.children) {
+        if (!isHtmlElement(c) || isIgnorableNode(c)) continue;
+        const d = getComputedStyle(c).display;
+        if (d === 'block' || d === 'flex' || d === 'grid' || d === 'list-item' || d === 'table') {
+            blockCount += 1;
+            if (blockCount >= 2) return true;
+        }
+    }
+    return false;
+}
+
+function extractTitleFromShadowOrSubtree(root, hostEl, scopeVisible) {
+    if (!root) return '';
+    const isShadow = root !== hostEl;
+
+    // Tier 1 扩展：标准标题（含 Shadow DOM 内抽屉/标题，及 h1/h2/h5/h6/legend）
+    if (isShadow) {
+        const shToggle = root.querySelector('.inline-drawer-toggle');
+        if (shToggle && isNodeVisibleWithin(shToggle, root, scopeVisible)) {
+            const txt = readToggleTitle(shToggle, 36);
+            if (txt) return txt;
+        }
+        for (const c of root.querySelectorAll('summary, .standoutHeader, .title_restorable, h1, h2, h3, h4, h5, h6, legend')) {
+            if (!isHtmlElement(c) || c.closest(EXT_TITLE_SKIP_ANCESTOR_SEL)) continue;
+            if (!isNodeVisibleWithin(c, root, scopeVisible)) continue;
+            const txt = readCleanLabelText(c, 36);
+            if (txt && READABLE_ALNUM_RE.test(txt)) return txt;
+        }
+    } else {
+        for (const c of root.querySelectorAll('h1, h2, h5, h6, legend')) {
+            if (!isHtmlElement(c) || c.closest(EXT_TITLE_SKIP_ANCESTOR_SEL)) continue;
+            if (!isNodeVisibleWithin(c, root, scopeVisible)) continue;
+            const txt = readCleanLabelText(c, 36);
+            if (txt && READABLE_ALNUM_RE.test(txt)) return txt;
+        }
+    }
+
+    // Tier 2：自定义卡片中的语义标题节点（排除 subtitle 等副标题类与按钮/抽屉内容）
+    const semanticNodes = root.querySelectorAll(
+        '[class*="title" i], [class*="heading" i], [class*="name" i], header, b, strong',
+    );
+    for (const node of semanticNodes) {
+        if (!isHtmlElement(node) || node === hostEl) continue;
+        if (node.closest(EXT_TITLE_SKIP_ANCESTOR_SEL)) continue;
+        if (!isNodeVisibleWithin(node, root, scopeVisible)) continue;
+        const cls = typeof node.className === 'string' ? node.className : '';
+        if (/\bsub[-_]?title\b|subtitle/i.test(cls)) continue;
+        if (hasVisibleBlockChildren(node)) continue;
+        const txt = readCleanLabelText(node, 36);
+        if (txt && READABLE_ALNUM_RE.test(txt)) return txt;
+    }
+
+    // Tier 3：无语义类的框架/内联样式卡片，按文档序取首个可见非交互首行标题文本（不串副标题/按钮）
+    const doc = hostEl.ownerDocument || document;
+    if (typeof doc.createTreeWalker === 'function') {
+        const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let textNode = walker.nextNode();
+        while (textNode) {
+            const raw = cleanExtensionTitleText(textNode.nodeValue, 60);
+            if (raw && READABLE_ALNUM_RE.test(raw)) {
+                const parent = textNode.parentElement;
+                if (
+                    isHtmlElement(parent) &&
+                    !parent.closest(EXT_TITLE_SKIP_ANCESTOR_SEL) &&
+                    isNodeVisibleWithin(parent, root, scopeVisible)
+                ) {
+                    if (parent !== hostEl && !hasVisibleBlockChildren(parent)) {
+                        const parentTxt = readCleanLabelText(parent, 36);
+                        if (parentTxt && READABLE_ALNUM_RE.test(parentTxt)) return parentTxt;
+                    }
+                    return raw.slice(0, 36);
+                }
+            }
+            textNode = walker.nextNode();
+        }
+    }
+
+    return '';
+}
+
+function extractExtensionBlockTitle(el, scopeVisible = true) {
+    if (!isHtmlElement(el)) return '';
+
+    // Tier 1（优先沿用原 extractCleanTitle，保证既有扩展标题与持久化键 100% 不变）
+    const std = extractCleanTitle(el, '');
+    if (std) return std;
+
+    const fromLight = extractTitleFromShadowOrSubtree(el, el, scopeVisible);
+    if (fromLight) return fromLight;
+
+    if (el.shadowRoot) {
+        const fromShadow = extractTitleFromShadowOrSubtree(el.shadowRoot, el, scopeVisible);
+        if (fromShadow) return fromShadow;
+    }
+
+    // Tier 4：纯按钮 / 图片 / 可访问性属性兜底（绝不回退裸 el.id）
+    const attrLabel = cleanExtensionTitleText(el.getAttribute('aria-label') || el.getAttribute('title'), 36);
+    if (attrLabel && READABLE_ALNUM_RE.test(attrLabel)) return attrLabel;
+
+    const roots = el.shadowRoot ? [el, el.shadowRoot] : [el];
+    for (const root of roots) {
+        const img = root.querySelector?.('img[alt]');
+        if (isHtmlElement(img) && isNodeVisibleWithin(img, root, scopeVisible)) {
+            const alt = cleanExtensionTitleText(img.getAttribute('alt'), 36);
+            if (alt && READABLE_ALNUM_RE.test(alt)) return alt;
+        }
+        const actionEl =
+            root === el && el.matches('button, .menu_button, a')
+                ? el
+                : root.querySelector?.('button, .menu_button, a');
+        if (isHtmlElement(actionEl) && isNodeVisibleWithin(actionEl, root, scopeVisible)) {
+            const btnClone = actionEl.cloneNode(true);
+            if (isHtmlElement(btnClone)) {
+                for (const junk of btnClone.querySelectorAll('i, .fa, svg')) junk.remove();
+            }
+            const btnTxt = cleanExtensionTitleText(btnClone.textContent || actionEl.getAttribute('aria-label') || actionEl.getAttribute('title'), 36);
+            if (btnTxt && READABLE_ALNUM_RE.test(btnTxt)) return btnTxt;
+        }
+    }
+
+    return '';
+}
+
 function releaseHostedPanel() {
     clearTimeout(state.refreshAnchorsTimer);
     state.refreshAnchorsTimer = 0;
@@ -1155,6 +1310,57 @@ function buildAiConfigAnchors(panel, scopeVisible = isRenderedElement(panel, tru
     return flattenSortedGroups(topItem, groups, scopeVisible);
 }
 
+function collectTopLevelExtensionBlocks(col, scopeVisible = true) {
+    const blocks = [];
+    const pushUnwrapped = (node, depth = 0) => {
+        if (!isRenderedElement(node, scopeVisible)) return;
+
+        // 严格依据真实计算样式 display:contents 穿透透明预留槽，不再按 .extension_container 类名盲猜
+        if (depth < 4 && getComputedStyle(node).display === 'contents') {
+            const visibleKids = [...node.children].filter(c => isRenderedElement(c, scopeVisible));
+            if (visibleKids.length === 0) return;
+            if (visibleKids.length === 1) {
+                pushUnwrapped(visibleKids[0], depth + 1);
+                return;
+            }
+            const directDrawers = visibleKids.filter(
+                c => c.classList.contains('inline-drawer') || Boolean(c.querySelector(':scope > .inline-drawer')),
+            );
+            const hasBareHeading = visibleKids.some(c => c.matches('h1, h2, h3, h4, h5, h6'));
+            if (directDrawers.length > 1 || !hasBareHeading) {
+                for (const kid of visibleKids) {
+                    pushUnwrapped(kid, depth + 1);
+                }
+                return;
+            }
+            blocks.push(resolveVisualAnchorEl(node));
+            return;
+        }
+
+        // 兼容酒馆助手等按 [script_id] 包裹多个同级 .inline-drawer 的容器
+        if (node.hasAttribute('script_id')) {
+            const directDrawers = [...node.children].filter(
+                c =>
+                    isRenderedElement(c, scopeVisible) &&
+                    (c.classList.contains('inline-drawer') || Boolean(c.querySelector(':scope > .inline-drawer'))),
+            );
+            if (directDrawers.length > 1) {
+                for (const sub of directDrawers) {
+                    blocks.push(resolveVisualAnchorEl(sub));
+                }
+                return;
+            }
+        }
+
+        blocks.push(node);
+    };
+
+    for (const child of [...col.children]) {
+        pushUnwrapped(child, 0);
+    }
+    return blocks;
+}
+
 function buildExtensionsAnchors(panel, scopeVisible = isRenderedElement(panel, true)) {
     const topItem = { id: '__top__', label: '扩展管理与总览', kind: 'anchor-top', el: panel };
     const cols = [panel.querySelector('#extensions_settings'), panel.querySelector('#extensions_settings2')].filter(Boolean);
@@ -1162,39 +1368,32 @@ function buildExtensionsAnchors(panel, scopeVisible = isRenderedElement(panel, t
         cols[0].parentElement.classList.add('st-ws-stack-cols');
     }
 
+    const shouldTagExtItems = panel.classList.contains('st-ws-mode-ext');
+    if (shouldTagExtItems) {
+        for (const old of panel.querySelectorAll('[data-btu-ext-item]')) {
+            delete old.dataset.btuExtItem;
+        }
+    }
+
     const groups = [];
-    const seenLabels = new Set();
+    const seenEls = new Set();
     let idx = 0;
 
     for (const col of cols) {
         if (!isRenderedElement(col, scopeVisible)) continue;
-        for (const child of [...col.children]) {
-            if (!isRenderedElement(child, scopeVisible)) continue;
-
-            const directDrawers = [...child.children].filter(
-                c =>
-                    isRenderedElement(c, scopeVisible) &&
-                    (c.classList.contains('inline-drawer') || Boolean(c.querySelector(':scope > .inline-drawer'))),
-            );
-            if ((child.classList.contains('extension_container') || child.hasAttribute('script_id')) && directDrawers.length > 1) {
-                for (const sub of directDrawers) {
-                    const targetEl = resolveVisualAnchorEl(sub);
-                    const label = extractCleanTitle(targetEl, '') || extractCleanTitle(sub, '');
-                    if (!label) continue;
-                    const norm = label.toLowerCase();
-                    if (seenLabels.has(norm)) continue;
-                    seenLabels.add(norm);
-                    appendPrimaryWithSubs(groups, { id: `ext-${++idx}`, label, el: targetEl, scopeVisible });
-                }
-            } else {
-                const targetEl = resolveVisualAnchorEl(child);
-                const label = extractCleanTitle(targetEl, '') || extractCleanTitle(child, '');
-                if (!label) continue;
-                const norm = label.toLowerCase();
-                if (seenLabels.has(norm)) continue;
-                seenLabels.add(norm);
-                appendPrimaryWithSubs(groups, { id: `ext-${++idx}`, label, el: targetEl, scopeVisible });
+        const blocks = collectTopLevelExtensionBlocks(col, scopeVisible);
+        for (const block of blocks) {
+            const targetEl = resolveVisualAnchorEl(block);
+            if (!isHtmlElement(targetEl) || seenEls.has(targetEl)) continue;
+            seenEls.add(targetEl);
+            if (shouldTagExtItems) {
+                targetEl.dataset.btuExtItem = '1';
             }
+            const label =
+                extractExtensionBlockTitle(targetEl, scopeVisible) ||
+                (block !== targetEl ? extractExtensionBlockTitle(block, scopeVisible) : '');
+            if (!label) continue;
+            appendPrimaryWithSubs(groups, { id: `ext-${++idx}`, label, el: targetEl, scopeVisible });
         }
     }
 
@@ -1669,7 +1868,12 @@ function bindHostedExtensionsObserver(panel) {
 
     const isStructuralMutation = mut => {
         if (cols.includes(mut.target)) return true;
-        if (isHtmlElement(mut.target) && (mut.target.hasAttribute('script_id') || mut.target.classList.contains('extension_container'))) {
+        if (
+            isHtmlElement(mut.target) &&
+            (mut.target.hasAttribute('script_id') ||
+                mut.target.classList.contains('extension_container') ||
+                cols.includes(mut.target.parentElement))
+        ) {
             return true;
         }
         for (const nodes of [mut.addedNodes, mut.removedNodes]) {
