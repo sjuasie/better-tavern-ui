@@ -2576,11 +2576,18 @@ body.st-modern .st-wi-switch {
     cursor: pointer;
 }
 
-body.st-modern .st-wi-switch input {
-    opacity: 0;
-    width: 0;
-    height: 0;
-    position: absolute;
+body.st-modern .st-wi-switch input[type='checkbox'] {
+    position: absolute !important;
+    inset: 0 !important;
+    opacity: 0 !important;
+    width: 0 !important;
+    height: 0 !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    flex: 0 0 0 !important;
+    pointer-events: none !important;
 }
 
 body.st-modern .st-wi-switch span {

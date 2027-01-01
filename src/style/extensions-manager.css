@@ -378,10 +378,13 @@ body.st-modern #st-ext-manager .st-em-notify-lbl {
     user-select: none;
 }
 
-body.st-modern #st-ext-manager .st-em-notify-lbl input {
-    margin: 0;
-    width: 14px;
-    height: 14px;
+body.st-modern #st-ext-manager .st-em-notify-lbl input[type='checkbox'] {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 14px !important;
+    height: 14px !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
     accent-color: var(--sh-accent);
     cursor: pointer;
 }
@@ -454,23 +457,34 @@ body.st-modern #st-ext-manager .st-em-switch {
     align-items: center;
     width: 36px;
     height: 20px;
+    padding: 0;
+    margin: 0;
     flex: 0 0 auto;
+    box-sizing: border-box;
     cursor: pointer;
 }
 
-body.st-modern #st-ext-manager .st-em-switch input {
-    position: absolute;
-    opacity: 0;
-    width: 0;
-    height: 0;
-    margin: 0;
-    pointer-events: none;
+body.st-modern #st-ext-manager .st-em-switch input[type='checkbox'] {
+    position: absolute !important;
+    inset: 0 !important;
+    opacity: 0 !important;
+    width: 0 !important;
+    height: 0 !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    flex: 0 0 0 !important;
+    pointer-events: none !important;
 }
 
 body.st-modern #st-ext-manager .st-em-slider {
-    position: relative;
+    position: absolute;
+    inset: 0;
     width: 36px;
     height: 20px;
+    flex: 0 0 auto;
+    box-sizing: border-box;
     border-radius: var(--st-r-pill);
     background: var(--sh-line-strong);
     transition: background-color 160ms ease;
@@ -500,6 +514,10 @@ body.st-modern #st-ext-manager .st-em-switch input:checked + .st-em-slider::afte
 body.st-modern #st-ext-manager .st-em-switch input:disabled + .st-em-slider {
     opacity: 0.5;
     cursor: not-allowed;
+}
+
+body.st-modern #st-ext-manager .st-em-switch input:focus-visible + .st-em-slider {
+    box-shadow: 0 0 0 3px var(--sh-ring);
 }
 
 /* 信息区 */
@@ -829,10 +847,13 @@ body.st-modern #st-ext-manager .st-em-sub-chk {
     user-select: none;
 }
 
-body.st-modern #st-ext-manager .st-em-sub-chk input {
-    margin: 0;
-    width: 15px;
-    height: 15px;
+body.st-modern #st-ext-manager .st-em-sub-chk input[type='checkbox'] {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 15px !important;
+    height: 15px !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
     accent-color: var(--sh-accent);
 }
 
