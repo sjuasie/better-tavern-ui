@@ -194,7 +194,9 @@ export function syncModalOpenClass() {
     if (!body) return;
     const open = Boolean(
         document.getElementById('st-detail')?.classList.contains('is-open') ||
-            document.getElementById('st-import-modal')?.classList.contains('is-open'),
+            document.getElementById('st-import-modal')?.classList.contains('is-open') ||
+            document.getElementById('st-ext-manager')?.classList.contains('is-open') ||
+            document.getElementById('st-notif-center')?.classList.contains('is-open'),
     );
     body.classList.toggle('st-modal-open', open);
     syncPopupSkinState();

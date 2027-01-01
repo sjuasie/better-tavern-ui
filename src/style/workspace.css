@@ -992,6 +992,9 @@ body.st-modern #st-workspace .st-ws-order-parent {
 
 body.st-modern #st-workspace .st-ws-order-item {
     order: var(--btu-ws-order, 0) !important;
+}
+
+:where(body.st-modern #st-workspace .st-ws-order-item) {
     max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
@@ -1407,7 +1410,7 @@ body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer > .inli
     overflow-wrap: break-word;
 }
 
-body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer > .inline-drawer-content > * {
+:where(body.st-modern #st-workspace .drawer-content.st-ws-hosted .inline-drawer > .inline-drawer-content > *) {
     max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
@@ -1461,23 +1464,19 @@ body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_set
     box-sizing: border-box;
 }
 
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings > *,
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings2 > *,
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings > .extension_container > *,
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings2 > .extension_container > *,
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext .st-ws-ext-flat-cols > *,
-body.st-modern #st-workspace .st-ws-order-parent > *,
-body.st-modern #st-workspace .drawer-content.st-ws-hosted .st-ws-stack-cols > * {
+/* 零权重防溢出契约：压过浏览器默认 min-width:auto（兼容契约 #12），绝不强压 width:100% 或覆盖扩展自定义布局；
+ * 不再静态穿透 > .extension_container > *，真实顶层扩展块统一由 JS 按 display:contents 拓扑标记 data-btu-ext-item */
+:where(
+    body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings > *,
+    body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings2 > *,
+    body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext [data-btu-ext-item='1'],
+    body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext .st-ws-ext-flat-cols > *,
+    body.st-modern #st-workspace .st-ws-order-parent > *,
+    body.st-modern #st-workspace .drawer-content.st-ws-hosted .st-ws-stack-cols > *
+) {
     max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
-}
-
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings > :not(.extension_container),
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings2 > :not(.extension_container),
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings > .extension_container > *,
-body.st-modern #st-workspace #rm_extensions_block.st-ws-mode-ext #extensions_settings2 > .extension_container > * {
-    width: 100%;
 }
 
 body.st-modern #st-workspace #rm_extensions_block .extensions_url_block .menu_button {
@@ -4124,7 +4123,7 @@ body.st-modern :is(#st-workspace, #st-settings-sheet-modal) .st-phone-preset-btn
         bottom: 0;
     }
 
-    body.st-modern.st-shelf-open #st-workspace :is(.st-ws-stage, .st-ws-sub-list) {
+    body.st-modern.st-shelf-open #st-workspace :is(.st-ws-stage:not(.is-worldinfo):not(.is-tt-assistant), .st-ws-sub-list) {
         padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
     }
 

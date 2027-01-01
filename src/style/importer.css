@@ -91,6 +91,7 @@ body.st-modern #st-import-modal .st-imp-head {
     gap: 10px;
     padding: 14px 18px;
     border-bottom: 1px solid var(--sh-line);
+    background: var(--sh-bg-side);
     box-sizing: border-box;
 }
 
@@ -419,17 +420,23 @@ body.st-modern #st-import-modal .st-imp-bset-note i {
 }
 
 body.st-modern #st-import-modal .st-imp-list {
-    flex: 1 1 0;
-    min-height: 180px;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
-    padding: 12px 18px;
+    padding: 16px 18px;
     display: flex;
     flex-direction: column;
     gap: 10px;
     box-sizing: border-box;
 }
 
-body.st-modern #st-import-modal.is-exp-fast .st-imp-list {
+body.st-modern #st-import-modal.has-queue .st-imp-list {
+    flex: 1 1 0;
+    min-height: 180px;
+    padding: 12px 18px;
+}
+
+body.st-modern #st-import-modal.has-queue.is-exp-fast .st-imp-list {
     flex: 1 1 0;
     min-height: 160px;
 }
@@ -574,11 +581,14 @@ body.st-modern #st-import-modal .st-imp-hero-hint {
 
 /* URL 导入标签页 */
 body.st-modern #st-import-modal .st-imp-url-pane {
+    flex: 1 1 auto;
+    min-height: 0;
     padding: 18px 20px 22px;
     display: flex;
     flex-direction: column;
     gap: 14px;
     overflow-y: auto;
+    box-sizing: border-box;
 }
 
 body.st-modern #st-import-modal .st-imp-url-box {

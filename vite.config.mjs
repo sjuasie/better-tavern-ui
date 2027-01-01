@@ -164,6 +164,7 @@ export default defineConfig(({ mode }) => {
                     'style/workspace': resolve(__dirname, 'src/style/workspace.css'),
                     'style/worldinfo': resolve(__dirname, 'src/style/worldinfo.css'),
                     'style/importer': resolve(__dirname, 'src/style/importer.css'),
+                    'style/extensions-manager': resolve(__dirname, 'src/style/extensions-manager.css'),
                     'style/reader-tools': resolve(__dirname, 'src/style/reader-tools.css'),
                     'themes/skins/paper/shell': resolve(__dirname, 'src/themes/skins/paper/shell.css'),
                     'themes/skins/glass/shell': resolve(__dirname, 'src/themes/skins/glass/shell.css'),

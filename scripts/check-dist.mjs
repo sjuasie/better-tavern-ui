@@ -16,6 +16,7 @@ const REQUIRED_DIST_FILES = [
     'dist/style/workspace.css',
     'dist/style/worldinfo.css',
     'dist/style/importer.css',
+    'dist/style/extensions-manager.css',
     'dist/style/reader-tools.css',
     'dist/themes/skins/paper/shell.css',
     'dist/themes/skins/glass/shell.css',
@@ -525,6 +526,7 @@ if (!syntaxOnly) {
     checkCssBracesAndScope('dist/style/workspace.css');
     checkCssBracesAndScope('dist/style/worldinfo.css');
     checkCssBracesAndScope('dist/style/importer.css');
+    checkCssBracesAndScope('dist/style/extensions-manager.css');
     checkCssBracesAndScope('dist/style/reader-tools.css');
     checkCssBracesAndScope('dist/themes/skins/paper/shell.css');
     checkCssBracesAndScope('dist/themes/skins/glass/shell.css');

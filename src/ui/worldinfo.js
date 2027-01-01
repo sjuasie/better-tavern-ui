@@ -48,6 +48,13 @@ const LONG_PRESS_MOVE_TOL = 8;
 const COLLAPSE_HEIGHT_PX = 360;
 const SEARCH_DEBOUNCE_MS = 150;
 const PC_TWO_COL_MIN_WIDTH = 768;
+const HUB_VIRTUAL_THRESHOLD = 48;
+const HUB_VIRTUAL_OVERSCAN_BEHIND = 5;
+const HUB_VIRTUAL_OVERSCAN_AHEAD = 8;
+const HUB_FAST_SCROLL_VELOCITY_PX = 5500;
+const HUB_FAST_SCROLL_SETTLE_MS = 40;
+const MODAL_LIST_BATCH = 80;
+const ENTRY_BATCH_SIZE = 100;
 
 const POSITIONS = [
     { value: 0, short: '定义前', label: '角色定义之前' },
@@ -130,7 +137,9 @@ const state = {
 
     // 第一层状态
     books: [],
+    lastVisibleBooks: [],
     globalActive: new Set(),
+    selfGlobalUpdateDepth: 0,
     lastClosedGlobalBooks: [], // 一键关闭全部全局世界书后的撤销记忆
     hubFilter: 'all', // all | active | bound | ungrouped | group
     hubGroupId: null,
@@ -163,6 +172,9 @@ const state = {
     groupModalPickSet: new Set(),
     groupModalPickHideBound: false,
     groupModalQuery: '',
+    groupModalSearchTimer: 0,
+    groupModalPickerBooks: [],
+    groupModalRenderedCount: 0,
     groupModalChanges: new Map(), // groupId -> 'add' | 'remove'
 
     // 跨书复制/移动条目弹窗状态
@@ -171,6 +183,9 @@ const state = {
     transferMode: 'copy', // 'copy' | 'move'
     transferUids: [],
     transferQuery: '',
+    transferSearchTimer: 0,
+    transferCandidateBooks: [],
+    transferRenderedCount: 0,
     transferTargetBook: '',
     transferBusy: false,
 
@@ -212,6 +227,10 @@ const state = {
     entryMeasuredContentH: 0,
     entryListKeyCleanup: null,
 
+    // 悬浮操作菜单状态
+    popMenu: null,
+    popOutsideHandler: null,
+
     // 生命周期与回调
     editorResizeObserver: null,
     bookSearchTimer: 0,
@@ -223,7 +242,48 @@ const state = {
     onOpenLegacy: null,
     onClose: null,
     onOpenBatchImport: null,
+    onBindEmbeddedWorlds: null,
     onOpenCharDetail: null,
+};
+
+const hubVgrid = {
+    active: false,
+    books: [],
+    boundMap: null,
+    bookGroupsMap: null,
+    special: null,
+    view: 'grid',
+    metaLines: 2,
+    cols: 1,
+    totalRows: 0,
+    rowStride: 108,
+    layoutKey: '',
+    renderSeq: 0,
+    lastRenderedSeq: -1,
+    lastStartIdx: 0,
+    lastEndIdx: 0,
+    scrollDir: 1,
+    lastScrollTop: 0,
+    lastScrollAt: 0,
+    isFastScrolling: false,
+    fastScrollIdleTimer: 0,
+    strideCache: new Map(),
+    tpl: null,
+    resizeObs: null,
+    relayoutRaf: 0,
+};
+
+const entryPager = {
+    active: false,
+    grouped: false,
+    sortId: 'priority',
+    isCustomSort: false,
+    flatItems: [],
+    flatRendered: 0,
+    groups: [],
+    groupCursor: 0,
+    itemCursor: 0,
+    tpl: null,
 };
 
 function log(...args) {
@@ -1031,66 +1091,72 @@ async function setGlobalBooks(bookNames, enabled, { silentToast = false } = {}) 
     }
 
     let selectedVals = [];
-    if (select instanceof HTMLSelectElement) {
-        let worldNames = Array.isArray(mod?.world_names) ? mod.world_names : state.books;
-        const validOptCount = [...select.options].filter(o => o.value !== '').length;
-        const optNameSet = new Set(
-            [...select.options]
-                .filter(o => o.value !== '')
-                .map(o => {
-                    const idx = Number(o.value);
-                    return Number.isInteger(idx) && idx >= 0 && idx < worldNames.length ? worldNames[idx] : o.text;
-                }),
-        );
-        if (validOptCount === 0 || toChange.some(b => !optNameSet.has(b))) {
-            try {
-                await mod?.updateWorldInfoList?.();
-                worldNames = Array.isArray(mod?.world_names) ? mod.world_names : state.books;
-            } catch {
-                /* 忽略 */
-            }
-        }
-
-        selectedVals = [];
-        for (const opt of select.options) {
-            if (opt.value === '') continue;
-            const idx = Number(opt.value);
-            const nameByIdx = Number.isInteger(idx) && idx >= 0 && idx < worldNames.length ? worldNames[idx] : null;
-            const resolvedName = nameByIdx ?? opt.text;
-            const shouldSelect = nextActive.has(resolvedName);
-            opt.selected = shouldSelect;
-            if (shouldSelect) selectedVals.push(opt.value);
-        }
-
-        // 优先走 jQuery .val().trigger('change')：一次事件同时刷新 Select2 胶囊 UI、
-        // 触发原生 onWorldInfoChange('__notSlashCommand__') 更新 selected_world_info 并持久化保存
-        if (typeof window.jQuery === 'function') {
-            window.jQuery(select).val(selectedVals).trigger('change');
-        } else {
-            select.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-    }
-
-    // 校验原生模块 selected_world_info 是否已同步成功；极端情况下（如节点缺失）通过原生 API 兜底写入
+    // 优先走 jQuery .val().trigger('change')：一次事件同时刷新 Select2 胶囊 UI、
+    // 触发原生 onWorldInfoChange('__notSlashCommand__') 更新 selected_world_info 并持久化保存。
+    // 包裹 selfGlobalUpdateDepth，避免自己广播的 WORLDINFO_SETTINGS_UPDATED 触发重复 syncBookList + 双重全量重绘。
+    state.selfGlobalUpdateDepth += 1;
     try {
-        const syncedArr = Array.isArray(mod?.selected_world_info) ? mod.selected_world_info : null;
-        const isMatched =
-            syncedArr !== null &&
-            syncedArr.length === nextActive.size &&
-            syncedArr.every(b => nextActive.has(b));
-        if (!isMatched && typeof mod?.updateWorldInfoSettings === 'function') {
-            mod.updateWorldInfoSettings({}, [...nextActive]);
-            if (select instanceof HTMLSelectElement && typeof window.jQuery === 'function') {
-                window.jQuery(select).val(selectedVals).trigger('change.select2');
+        if (select instanceof HTMLSelectElement) {
+            let worldNames = Array.isArray(mod?.world_names) ? mod.world_names : state.books;
+            const validOptCount = [...select.options].filter(o => o.value !== '').length;
+            const optNameSet = new Set(
+                [...select.options]
+                    .filter(o => o.value !== '')
+                    .map(o => {
+                        const idx = Number(o.value);
+                        return Number.isInteger(idx) && idx >= 0 && idx < worldNames.length ? worldNames[idx] : o.text;
+                    }),
+            );
+            if (validOptCount === 0 || toChange.some(b => !optNameSet.has(b))) {
+                try {
+                    await mod?.updateWorldInfoList?.();
+                    worldNames = Array.isArray(mod?.world_names) ? mod.world_names : state.books;
+                } catch {
+                    /* 忽略 */
+                }
+            }
+
+            selectedVals = [];
+            for (const opt of select.options) {
+                if (opt.value === '') continue;
+                const idx = Number(opt.value);
+                const nameByIdx = Number.isInteger(idx) && idx >= 0 && idx < worldNames.length ? worldNames[idx] : null;
+                const resolvedName = nameByIdx ?? opt.text;
+                const shouldSelect = nextActive.has(resolvedName);
+                opt.selected = shouldSelect;
+                if (shouldSelect) selectedVals.push(opt.value);
+            }
+
+            if (typeof window.jQuery === 'function') {
+                window.jQuery(select).val(selectedVals).trigger('change');
+            } else {
+                select.dispatchEvent(new Event('change', { bubbles: true }));
             }
         }
-        if (Array.isArray(mod?.selected_world_info)) {
-            state.globalActive = new Set(mod.selected_world_info);
-        } else {
+
+        // 校验原生模块 selected_world_info 是否已同步成功；极端情况下（如节点缺失）通过原生 API 兜底写入
+        try {
+            const syncedArr = Array.isArray(mod?.selected_world_info) ? mod.selected_world_info : null;
+            const isMatched =
+                syncedArr !== null &&
+                syncedArr.length === nextActive.size &&
+                syncedArr.every(b => nextActive.has(b));
+            if (!isMatched && typeof mod?.updateWorldInfoSettings === 'function') {
+                mod.updateWorldInfoSettings({}, [...nextActive]);
+                if (select instanceof HTMLSelectElement && typeof window.jQuery === 'function') {
+                    window.jQuery(select).val(selectedVals).trigger('change.select2');
+                }
+            }
+            if (Array.isArray(mod?.selected_world_info)) {
+                state.globalActive = new Set(mod.selected_world_info);
+            } else {
+                state.globalActive = nextActive;
+            }
+        } catch {
             state.globalActive = nextActive;
         }
-    } catch {
-        state.globalActive = nextActive;
+    } finally {
+        state.selfGlobalUpdateDepth = Math.max(0, state.selfGlobalUpdateDepth - 1);
     }
 
     if (hydratedTemp && runtimeMgr && slotId && !wiPanel?.classList.contains('openDrawer')) {
@@ -1105,7 +1171,15 @@ async function setGlobalBooks(bookNames, enabled, { silentToast = false } = {}) 
         state.lastClosedGlobalBooks = [];
     }
 
-    renderAll();
+    if (state.layer === 'hub') {
+        if (state.hubFilter !== 'active' && state.bookSort !== 'active') {
+            syncHubGlobalActiveUi(toChange);
+        } else {
+            renderHub({ preserveScroll: true });
+        }
+    } else {
+        renderEditorBanner();
+    }
     return toChange.length;
 }
 
@@ -1162,34 +1236,25 @@ function syncLayerDom() {
     if (!studio) return;
     studio.dataset.layer = state.layer;
     studio.dataset.mobEdPane = state.mobEdPane;
-    for (const btn of state.els.edMobTabs ?? []) {
-        btn.classList.toggle('is-active', btn.dataset.edMobPane === state.mobEdPane);
-    }
-    const mobBack = state.els?.edMobBack;
-    if (mobBack) {
-        const inEditor = state.mobEdPane === 'editor';
-        mobBack.dataset.act = inEditor ? 'back-entries' : 'back-hub';
-        mobBack.title = inEditor ? '返回世界书条目总览' : '返回世界书书库';
-        mobBack.classList.toggle('is-to-entries', inEditor);
-        mobBack.innerHTML = inEditor
-            ? '<i class="fa-solid fa-arrow-left"></i><span>条目总览</span>'
-            : '<i class="fa-solid fa-arrow-left"></i><span>书库</span>';
-    }
+    renderEditorMobBar();
     if (state.layer === 'editor' && state.mobEdPane === 'editor') {
         requestAnimationFrame(() => syncContentBoxHeight());
     }
 }
 
 function setMobEdPane(pane) {
+    closeWiPopMenu();
     state.mobEdPane = pane === 'editor' ? 'editor' : 'entries';
     syncLayerDom();
 }
 
 function setMobileGroupDrawerOpen(open) {
+    if (open) closeWiPopMenu();
     state.els?.studio?.classList.toggle('is-gside-open', !!open);
 }
 
 async function returnToHub() {
+    closeWiPopMenu();
     cancelTokenCalibration();
     cancelEntryHeightCalibration();
     closeTransferModal();
@@ -1201,11 +1266,12 @@ async function returnToHub() {
     state.layer = 'hub';
     setMobileGroupDrawerOpen(false);
     syncLayerDom();
-    renderHub();
+    renderHub({ preserveScroll: true });
 }
 
 async function openBookEditor(name) {
     if (!name) return;
+    closeWiPopMenu();
     cancelTokenCalibration();
     cancelEntryHeightCalibration();
     closeTransferModal();
@@ -1319,13 +1385,23 @@ export function handleExternalWorldInfoUpdated(bookName, data) {
 }
 
 function updateSaveIndicator() {
-    const el = state.els?.editor?.querySelector('.st-wi-save-status');
-    if (!el) return;
-    if (state.saveStatus === 'saving') el.textContent = '保存中…';
-    else if (state.saveStatus === 'dirty') el.textContent = '未保存';
-    else if (state.saveStatus === 'error') el.textContent = '保存失败';
-    else el.textContent = '已保存';
-    el.dataset.state = state.saveStatus;
+    const label =
+        state.saveStatus === 'saving'
+            ? '保存中…'
+            : state.saveStatus === 'dirty'
+              ? '未保存'
+              : state.saveStatus === 'error'
+                ? '保存失败'
+                : '已保存';
+    const els = [
+        state.els?.editor?.querySelector('.st-wi-save-status'),
+        state.els?.edMobBar?.querySelector('.st-wi-mob-save-status'),
+    ];
+    for (const el of els) {
+        if (!el) continue;
+        el.textContent = label;
+        el.dataset.state = state.saveStatus;
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1745,12 +1821,12 @@ async function deleteGroupsWithConfirm(groupIds) {
     renderAll();
 }
 
-/* 第二层书本级原生动作（重命名 / 复制整书 / 刷新重载） */
+/* 书本级原生动作（重命名 / 复制整书 / 刷新重载，支持从第一层书库或第二层编辑器调用） */
 
-async function renameCurrentBook() {
-    const oldName = state.selectedBook;
-    if (!oldName || !state.bookData) return;
-    if (state.saveTimer) await flushSave();
+async function renameBookByName(oldName) {
+    if (!oldName) return;
+    const isCurrent = oldName === state.selectedBook && Boolean(state.bookData);
+    if (isCurrent && state.saveTimer) await flushSave();
 
     const newName = await askPrompt(`重命名世界书「${oldName}」：`, oldName, '重命名');
     if (!newName || newName === oldName) return;
@@ -1767,7 +1843,12 @@ async function renameCurrentBook() {
         const mod = await getWiMod();
         const ctx = getCtx();
         const wasGlobal = state.globalActive.has(oldName);
-        const clonedData = structuredClone(state.bookData);
+        const srcData = isCurrent ? state.bookData : await mod.loadWorldInfo(oldName);
+        if (!srcData) {
+            toast('error', `无法读取世界书「${oldName}」`);
+            return;
+        }
+        const clonedData = structuredClone(srcData);
 
         await mod.saveWorldInfo(newName, clonedData, true);
         await mod.deleteWorldInfo(oldName);
@@ -1848,10 +1929,9 @@ async function renameCurrentBook() {
             }
         }
 
-        state.selectedBook = newName;
+        if (state.selectedBook === oldName) state.selectedBook = newName;
         invalidateBoundCharsCache();
-        renderEditorBanner();
-        renderEntries();
+        renderAll();
         toast('success', `已重命名为「${newName}」`);
     } catch (err) {
         log('重命名世界书失败:', err);
@@ -1859,10 +1939,14 @@ async function renameCurrentBook() {
     }
 }
 
-async function duplicateCurrentBook() {
-    const srcName = state.selectedBook;
-    if (!srcName || !state.bookData) return;
-    if (state.saveTimer) await flushSave();
+async function renameCurrentBook() {
+    await renameBookByName(state.selectedBook);
+}
+
+async function duplicateBookByName(srcName, { openAfter = false } = {}) {
+    if (!srcName) return;
+    const isCurrent = srcName === state.selectedBook && Boolean(state.bookData);
+    if (isCurrent && state.saveTimer) await flushSave();
 
     let defaultName = `${srcName} (副本)`;
     try {
@@ -1883,15 +1967,28 @@ async function duplicateCurrentBook() {
 
     try {
         const mod = await getWiMod();
-        await mod.saveWorldInfo(finalName, structuredClone(state.bookData), true);
+        const srcData = isCurrent ? state.bookData : await mod.loadWorldInfo(srcName);
+        if (!srcData) {
+            toast('error', `无法读取世界书「${srcName}」`);
+            return;
+        }
+        await mod.saveWorldInfo(finalName, structuredClone(srcData), true);
         await mod.updateWorldInfoList?.();
         await syncBookList();
         toast('success', `已复制世界书「${finalName}」`);
-        await openBookEditor(finalName);
+        if (openAfter) {
+            await openBookEditor(finalName);
+        } else {
+            renderHub();
+        }
     } catch (err) {
         log('复制世界书失败:', err);
         toast('error', `复制世界书失败：${err.message}`);
     }
+}
+
+async function duplicateCurrentBook() {
+    await duplicateBookByName(state.selectedBook, { openAfter: true });
 }
 
 async function refreshCurrentBook() {
@@ -2198,13 +2295,46 @@ async function batchDeleteEntries() {
 /* 多选状态机（第一层书本 / 第一层分组 / 第二层条目）                      */
 /* ------------------------------------------------------------------ */
 
+function syncBookSelectUi() {
+    const els = state.els;
+    if (!els) return;
+
+    els.studio.classList.toggle('is-wi-book-selecting', state.bookSelectMode);
+    if (els.bookSelectBtn) {
+        els.bookSelectBtn.classList.toggle('is-active', state.bookSelectMode);
+        els.bookSelectBtn.innerHTML = state.bookSelectMode
+            ? `<i class="fa-solid fa-check-double"></i><span>退出多选</span>`
+            : `<i class="fa-regular fa-square-check"></i><span>多选</span>`;
+    }
+
+    if (els.bookGrid) {
+        const cards = els.bookGrid.children;
+        for (let i = 0; i < cards.length; i++) {
+            const card = cards[i];
+            const b = card.dataset?.book;
+            if (!b) continue;
+            const selected = state.bookSelectMode && state.selectedBooks.has(b);
+            if (card.classList.contains('is-selected') !== selected) {
+                card.classList.toggle('is-selected', selected);
+                const chk = card.querySelector('.st-wi-bchk');
+                if (chk) {
+                    chk.classList.toggle('is-checked', selected);
+                    chk.innerHTML = selected ? '<i class="fa-solid fa-check"></i>' : '';
+                }
+            }
+        }
+    }
+
+    renderBookBatchBar(state.lastVisibleBooks);
+}
+
 function enterBookSelectMode(initialBook = null) {
     state.bookSelectMode = true;
     if (initialBook) {
         state.selectedBooks.add(initialBook);
         state.lastSelectedBook = initialBook;
     }
-    renderHubMain();
+    syncBookSelectUi();
 }
 
 function exitBookSelectMode() {
@@ -2212,7 +2342,7 @@ function exitBookSelectMode() {
     state.bookSelectMode = false;
     state.selectedBooks.clear();
     state.lastSelectedBook = null;
-    renderHubMain();
+    syncBookSelectUi();
 }
 
 function toggleBookSelect(bookName, { shiftKey = false } = {}) {
@@ -2220,7 +2350,7 @@ function toggleBookSelect(bookName, { shiftKey = false } = {}) {
     if (!state.bookSelectMode) state.bookSelectMode = true;
 
     if (shiftKey && state.lastSelectedBook && state.lastSelectedBook !== bookName) {
-        const visible = getVisibleHubBooks();
+        const visible = state.lastVisibleBooks.length > 0 ? state.lastVisibleBooks : getVisibleHubBooks();
         const a = visible.indexOf(state.lastSelectedBook);
         const b = visible.indexOf(bookName);
         if (a >= 0 && b >= 0) {
@@ -2231,7 +2361,7 @@ function toggleBookSelect(bookName, { shiftKey = false } = {}) {
                 else state.selectedBooks.delete(visible[i]);
             }
             state.lastSelectedBook = bookName;
-            renderHubMain();
+            syncBookSelectUi();
             return;
         }
     }
@@ -2239,7 +2369,7 @@ function toggleBookSelect(bookName, { shiftKey = false } = {}) {
     if (state.selectedBooks.has(bookName)) state.selectedBooks.delete(bookName);
     else state.selectedBooks.add(bookName);
     state.lastSelectedBook = bookName;
-    renderHubMain();
+    syncBookSelectUi();
 }
 
 function enterGroupSelectMode(initialGroupId = null) {
@@ -2381,9 +2511,13 @@ function openGroupBooksPickerModal(groupId) {
 
 function closeGroupAssignModal() {
     if (!state.groupModalEl) return;
+    window.clearTimeout(state.groupModalSearchTimer);
+    state.groupModalSearchTimer = 0;
     state.groupModalOpen = false;
     state.groupModalBooks = [];
     state.groupModalTargetGroupId = null;
+    state.groupModalPickerBooks = [];
+    state.groupModalRenderedCount = 0;
     state.groupModalPickSet.clear();
     state.groupModalChanges.clear();
     state.groupModalEl.classList.remove('is-open');
@@ -2391,9 +2525,10 @@ function closeGroupAssignModal() {
 }
 
 function computeGroupCoverage(group, books) {
+    const set = new Set(group.books);
     let count = 0;
     for (const b of books) {
-        if (group.books.includes(b)) count += 1;
+        if (set.has(b)) count += 1;
     }
     if (count === 0) return { state: 'none', count };
     if (count === books.length) return { state: 'all', count };
@@ -2420,6 +2555,79 @@ function getVisiblePickerBooks() {
                 Number(state.globalActive.has(b)) - Number(state.globalActive.has(a)) ||
                 zhCollator.compare(a, b),
         );
+}
+
+function buildGroupPickerRowHtml(name, boundMap) {
+    const checked = state.groupModalPickSet.has(name);
+    const isGlobal = state.globalActive.has(name);
+    const boundChars = boundMap.get(name) ?? [];
+    const metaBadge =
+        boundChars.length > 0
+            ? `<span class="st-wigm-diff is-mix" title="绑定角色：${esc(boundChars.map(c => c.name).join('、'))}"><i class="fa-solid fa-link"></i> ${esc(boundChars[0].name)}${boundChars.length > 1 ? ` +${boundChars.length - 1}` : ''}</span>`
+            : `<span class="st-wigm-diff is-done">独立世界书</span>`;
+    return `
+        <button type="button" class="st-wigm-row${checked ? ' is-all' : ''}" data-wigm-book="${esc(name)}">
+            <span class="st-wigm-box">${checked ? '<i class="fa-solid fa-check"></i>' : ''}</span>
+            <span class="st-wi-nav-lamp${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '全局已开启' : '未全局开启'}"></span>
+            <span class="st-wigm-name">${esc(name)}</span>
+            ${metaBadge}
+        </button>`;
+}
+
+function appendGroupPickerBatch(listEl, count = MODAL_LIST_BATCH) {
+    if (!listEl || state.groupModalMode !== 'pick-books') return;
+    const books = state.groupModalPickerBooks;
+    const start = state.groupModalRenderedCount;
+    if (start >= books.length) return;
+    const end = Math.min(books.length, start + count);
+    const boundMap = getBoundCharsMap();
+    let html = '';
+    for (let i = start; i < end; i++) {
+        html += buildGroupPickerRowHtml(books[i], boundMap);
+    }
+    listEl.insertAdjacentHTML('beforeend', html);
+    state.groupModalRenderedCount = end;
+}
+
+function syncGroupModalPickUi(changedRowEl = null) {
+    const root = state.groupModalEl;
+    if (!root || !state.groupModalOpen || state.groupModalMode !== 'pick-books') return;
+    const group = getWorldInfoGroupById(state.groupModalTargetGroupId);
+    const sub = root.querySelector('.st-wigm-sub');
+    const applyBtn = root.querySelector('[data-wigm="apply"]');
+    const toggleAllBtn = root.querySelector('[data-wigm="pick-toggle-all"]');
+    const visibleBooks = state.groupModalPickerBooks;
+    const allVisChecked = visibleBooks.length > 0 && visibleBooks.every(b => state.groupModalPickSet.has(b));
+
+    if (sub && group) sub.textContent = `「${group.name}」 · 已选 ${state.groupModalPickSet.size} 本`;
+    if (applyBtn) {
+        applyBtn.disabled = false;
+        applyBtn.textContent = `保存分组（${state.groupModalPickSet.size} 本）`;
+    }
+    if (toggleAllBtn) {
+        toggleAllBtn.textContent = allVisChecked ? '取消全选' : `全选(${visibleBooks.length})`;
+    }
+
+    if (changedRowEl) {
+        const name = changedRowEl.dataset.wigmBook;
+        const checked = Boolean(name && state.groupModalPickSet.has(name));
+        changedRowEl.classList.toggle('is-all', checked);
+        const box = changedRowEl.querySelector('.st-wigm-box');
+        if (box) box.innerHTML = checked ? '<i class="fa-solid fa-check"></i>' : '';
+        return;
+    }
+
+    const listEl = root.querySelector('.st-wigm-list');
+    if (!listEl) return;
+    for (const row of listEl.querySelectorAll('.st-wigm-row[data-wigm-book]')) {
+        const name = row.dataset.wigmBook;
+        const checked = Boolean(name && state.groupModalPickSet.has(name));
+        if (row.classList.contains('is-all') !== checked) {
+            row.classList.toggle('is-all', checked);
+            const box = row.querySelector('.st-wigm-box');
+            if (box) box.innerHTML = checked ? '<i class="fa-solid fa-check"></i>' : '';
+        }
+    }
 }
 
 function renderGroupAssignModal() {
@@ -2449,8 +2657,13 @@ function renderGroupAssignModal() {
         }
         const boundMap = getBoundCharsMap();
         const visibleBooks = getVisiblePickerBooks();
+        state.groupModalPickerBooks = visibleBooks;
+        state.groupModalRenderedCount = 0;
         const allVisChecked = visibleBooks.length > 0 && visibleBooks.every(b => state.groupModalPickSet.has(b));
-        const boundTotal = state.books.filter(b => (boundMap.get(b)?.length ?? 0) > 0).length;
+        let boundTotal = 0;
+        for (let i = 0; i < state.books.length; i++) {
+            if ((boundMap.get(state.books[i])?.length ?? 0) > 0) boundTotal += 1;
+        }
 
         if (titleEl) titleEl.textContent = '添加世界书到分组';
         if (sub) sub.textContent = `「${group.name}」 · 已选 ${state.groupModalPickSet.size} 本`;
@@ -2471,6 +2684,7 @@ function renderGroupAssignModal() {
             applyBtn.textContent = `保存分组（${state.groupModalPickSet.size} 本）`;
         }
 
+        listEl.scrollTop = 0;
         if (visibleBooks.length === 0) {
             listEl.innerHTML = `<div class="st-wi-empty-sm">${
                 state.books.length === 0
@@ -2482,24 +2696,8 @@ function renderGroupAssignModal() {
             return;
         }
 
-        listEl.innerHTML = visibleBooks
-            .map(name => {
-                const checked = state.groupModalPickSet.has(name);
-                const isGlobal = state.globalActive.has(name);
-                const boundChars = boundMap.get(name) ?? [];
-                const metaBadge =
-                    boundChars.length > 0
-                        ? `<span class="st-wigm-diff is-mix" title="绑定角色：${esc(boundChars.map(c => c.name).join('、'))}"><i class="fa-solid fa-link"></i> ${esc(boundChars[0].name)}${boundChars.length > 1 ? ` +${boundChars.length - 1}` : ''}</span>`
-                        : `<span class="st-wigm-diff is-done">独立世界书</span>`;
-                return `
-                    <button type="button" class="st-wigm-row${checked ? ' is-all' : ''}" data-wigm-book="${esc(name)}">
-                        <span class="st-wigm-box">${checked ? '<i class="fa-solid fa-check"></i>' : ''}</span>
-                        <span class="st-wi-nav-lamp${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '全局已开启' : '未全局开启'}"></span>
-                        <span class="st-wigm-name">${esc(name)}</span>
-                        ${metaBadge}
-                    </button>`;
-            })
-            .join('');
+        listEl.innerHTML = '';
+        appendGroupPickerBatch(listEl, MODAL_LIST_BATCH);
         return;
     }
 
@@ -2621,8 +2819,30 @@ function buildGroupModalDom() {
     const searchIn = root.querySelector('.st-wigm-search');
     searchIn?.addEventListener('input', () => {
         state.groupModalQuery = searchIn.value;
-        renderGroupAssignModal();
+        window.clearTimeout(state.groupModalSearchTimer);
+        if (!state.groupModalQuery.trim()) {
+            state.groupModalSearchTimer = 0;
+            renderGroupAssignModal();
+            return;
+        }
+        state.groupModalSearchTimer = window.setTimeout(() => {
+            state.groupModalSearchTimer = 0;
+            renderGroupAssignModal();
+        }, 120);
     });
+
+    const modalListEl = root.querySelector('.st-wigm-list');
+    modalListEl?.addEventListener(
+        'scroll',
+        () => {
+            if (state.groupModalMode !== 'pick-books') return;
+            if (state.groupModalRenderedCount >= state.groupModalPickerBooks.length) return;
+            if (modalListEl.scrollTop + modalListEl.clientHeight >= modalListEl.scrollHeight - 240) {
+                appendGroupPickerBatch(modalListEl, MODAL_LIST_BATCH);
+            }
+        },
+        { passive: true },
+    );
 
     root.addEventListener('click', event => {
         if (event.target === root) return closeGroupAssignModal();
@@ -2635,19 +2855,19 @@ function buildGroupModalDom() {
             return;
         }
         if (act === 'pick-toggle-all') {
-            const vis = getVisiblePickerBooks();
+            const vis = state.groupModalPickerBooks.length > 0 ? state.groupModalPickerBooks : getVisiblePickerBooks();
             const allChecked = vis.length > 0 && vis.every(b => state.groupModalPickSet.has(b));
             if (allChecked) {
                 for (const b of vis) state.groupModalPickSet.delete(b);
             } else {
                 for (const b of vis) state.groupModalPickSet.add(b);
             }
-            renderGroupAssignModal();
+            syncGroupModalPickUi();
             return;
         }
         if (act === 'pick-clear') {
             state.groupModalPickSet.clear();
-            renderGroupAssignModal();
+            syncGroupModalPickUi();
             return;
         }
         if (act === 'apply') {
@@ -2682,7 +2902,7 @@ function buildGroupModalDom() {
             if (name) {
                 if (state.groupModalPickSet.has(name)) state.groupModalPickSet.delete(name);
                 else state.groupModalPickSet.add(name);
-                renderGroupAssignModal();
+                syncGroupModalPickUi(bookRow);
             }
             return;
         }
@@ -2751,8 +2971,12 @@ function openTransferModal(mode, uids) {
 
 function closeTransferModal() {
     if (!state.transferModalEl) return;
+    window.clearTimeout(state.transferSearchTimer);
+    state.transferSearchTimer = 0;
     state.transferModalOpen = false;
     state.transferUids = [];
+    state.transferCandidateBooks = [];
+    state.transferRenderedCount = 0;
     state.transferTargetBook = '';
     state.transferBusy = false;
     state.transferModalEl.classList.remove('is-open');
@@ -2774,6 +2998,70 @@ function getTransferCandidateBooks() {
                 Number(state.globalActive.has(b)) - Number(state.globalActive.has(a)) ||
                 zhCollator.compare(a, b),
         );
+}
+
+function buildTransferBookRowHtml(name, boundMap) {
+    const selected = name === state.transferTargetBook;
+    const isGlobal = state.globalActive.has(name);
+    const boundChars = boundMap.get(name) ?? [];
+    const metaBadge =
+        boundChars.length > 0
+            ? `<span class="st-wigm-diff is-mix" title="绑定角色：${esc(boundChars.map(c => c.name).join('、'))}"><i class="fa-solid fa-link"></i> ${esc(boundChars[0].name)}${boundChars.length > 1 ? ` +${boundChars.length - 1}` : ''}</span>`
+            : `<span class="st-wigm-diff is-done">独立书</span>`;
+    return `
+        <button type="button" class="st-wigm-row st-witm-row${selected ? ' is-all' : ''}" data-witm-book="${esc(name)}">
+            <span class="st-wigm-box st-witm-radio">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
+            <span class="st-wi-nav-lamp${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '全局已开启' : '未全局开启'}"></span>
+            <span class="st-wigm-name">${esc(name)}</span>
+            ${metaBadge}
+        </button>`;
+}
+
+function appendTransferBookBatch(listEl, count = MODAL_LIST_BATCH) {
+    if (!listEl) return;
+    const books = state.transferCandidateBooks;
+    const start = state.transferRenderedCount;
+    if (start >= books.length) return;
+    const end = Math.min(books.length, start + count);
+    const boundMap = getBoundCharsMap();
+    let html = '';
+    for (let i = start; i < end; i++) {
+        html += buildTransferBookRowHtml(books[i], boundMap);
+    }
+    listEl.insertAdjacentHTML('beforeend', html);
+    state.transferRenderedCount = end;
+}
+
+function syncTransferSelectionUi(selectedRowEl = null) {
+    const root = state.transferModalEl;
+    if (!root || !state.transferModalOpen) return;
+    const isMove = state.transferMode === 'move';
+    const applyBtn = root.querySelector('[data-witm="apply"]');
+    if (applyBtn) {
+        const target = state.transferTargetBook;
+        applyBtn.disabled = state.transferBusy || !target;
+        applyBtn.textContent = state.transferBusy
+            ? isMove
+                ? '正在移动…'
+                : '正在复制…'
+            : target
+              ? `${isMove ? '移动到' : '复制到'}「${target}」`
+              : '请选择目标世界书';
+    }
+    const listEl = root.querySelector('.st-witm-list');
+    if (!listEl) return;
+    for (const prev of listEl.querySelectorAll('.st-witm-row.is-all')) {
+        if (prev !== selectedRowEl) {
+            prev.classList.remove('is-all');
+            const box = prev.querySelector('.st-witm-radio');
+            if (box) box.innerHTML = '';
+        }
+    }
+    if (selectedRowEl) {
+        selectedRowEl.classList.add('is-all');
+        const box = selectedRowEl.querySelector('.st-witm-radio');
+        if (box) box.innerHTML = '<i class="fa-solid fa-check"></i>';
+    }
 }
 
 function renderTransferModal() {
@@ -2823,8 +3111,10 @@ function renderTransferModal() {
     }
     if (cancelBtn) cancelBtn.disabled = state.transferBusy;
 
-    const boundMap = getBoundCharsMap();
     const books = getTransferCandidateBooks();
+    state.transferCandidateBooks = books;
+    state.transferRenderedCount = 0;
+    listEl.scrollTop = 0;
 
     if (books.length === 0) {
         listEl.innerHTML = `<div class="st-wi-empty-sm">${
@@ -2833,24 +3123,8 @@ function renderTransferModal() {
         return;
     }
 
-    listEl.innerHTML = books
-        .map(name => {
-            const selected = name === state.transferTargetBook;
-            const isGlobal = state.globalActive.has(name);
-            const boundChars = boundMap.get(name) ?? [];
-            const metaBadge =
-                boundChars.length > 0
-                    ? `<span class="st-wigm-diff is-mix" title="绑定角色：${esc(boundChars.map(c => c.name).join('、'))}"><i class="fa-solid fa-link"></i> ${esc(boundChars[0].name)}${boundChars.length > 1 ? ` +${boundChars.length - 1}` : ''}</span>`
-                    : `<span class="st-wigm-diff is-done">独立书</span>`;
-            return `
-                <button type="button" class="st-wigm-row st-witm-row${selected ? ' is-all' : ''}" data-witm-book="${esc(name)}">
-                    <span class="st-wigm-box st-witm-radio">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
-                    <span class="st-wi-nav-lamp${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '全局已开启' : '未全局开启'}"></span>
-                    <span class="st-wigm-name">${esc(name)}</span>
-                    ${metaBadge}
-                </button>`;
-        })
-        .join('');
+    listEl.innerHTML = '';
+    appendTransferBookBatch(listEl, MODAL_LIST_BATCH);
 }
 
 async function executeEntryTransfer() {
@@ -2984,8 +3258,29 @@ function buildTransferModalDom() {
     const searchIn = root.querySelector('.st-witm-search');
     searchIn?.addEventListener('input', () => {
         state.transferQuery = searchIn.value;
-        renderTransferModal();
+        window.clearTimeout(state.transferSearchTimer);
+        if (!state.transferQuery.trim()) {
+            state.transferSearchTimer = 0;
+            renderTransferModal();
+            return;
+        }
+        state.transferSearchTimer = window.setTimeout(() => {
+            state.transferSearchTimer = 0;
+            renderTransferModal();
+        }, 120);
     });
+
+    const listEl = root.querySelector('.st-witm-list');
+    listEl?.addEventListener(
+        'scroll',
+        () => {
+            if (state.transferRenderedCount >= state.transferCandidateBooks.length) return;
+            if (listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 240) {
+                appendTransferBookBatch(listEl, MODAL_LIST_BATCH);
+            }
+        },
+        { passive: true },
+    );
 
     root.addEventListener('click', event => {
         if (state.transferBusy) return;
@@ -3001,7 +3296,7 @@ function buildTransferModalDom() {
             const book = row.dataset.witmBook;
             if (book) {
                 state.transferTargetBook = book;
-                renderTransferModal();
+                syncTransferSelectionUi(row);
             }
         }
     });
@@ -3457,14 +3752,16 @@ function bindEntryPointerDrag(listEl) {
 /* ------------------------------------------------------------------ */
 
 function syncContentBoxHeight() {
-    const scrollEl = state.els?.editor?.querySelector('.st-wi-ed-scroll');
-    const wrap = state.els?.editor?.querySelector('.st-wi-content-wrap');
-    const ta = state.els?.editor?.querySelector('.st-wi-textarea');
-    const bar = state.els?.editor?.querySelector('.st-wi-expand-bar');
-    const collapseBtn = state.els?.editor?.querySelector('[data-act="toggle-expand"]');
+    const wrapEl = state.els?.editor;
+    const scrollEl = wrapEl?.querySelector('.st-wi-ed-scroll');
+    const wrap = wrapEl?.querySelector('.st-wi-content-wrap');
+    const ta = wrapEl?.querySelector('.st-wi-textarea');
+    const bar = wrapEl?.querySelector('.st-wi-expand-bar');
+    const collapseBtn = wrapEl?.querySelector('[data-act="toggle-expand"]');
     if (!wrap || !ta) return;
 
     const prevScroll = scrollEl?.scrollTop ?? 0;
+    const prevWrapScroll = wrapEl?.scrollTop ?? 0;
     const supportsFieldSizing =
         typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
 
@@ -3513,33 +3810,622 @@ function syncContentBoxHeight() {
     }
 
     if (scrollEl) scrollEl.scrollTop = prevScroll;
+    if (wrapEl) wrapEl.scrollTop = prevWrapScroll;
+}
+
+/* ------------------------------------------------------------------ */
+/* 统一悬浮菜单系统（更多选项 / 单本操作 / 关联角色列表 / 条目筛选）      */
+/* ------------------------------------------------------------------ */
+
+function closeWiPopMenu() {
+    if (state.popOutsideHandler) {
+        document.removeEventListener('pointerdown', state.popOutsideHandler, true);
+        state.popOutsideHandler = null;
+    }
+    if (state.popMenu?.anchor) {
+        state.popMenu.anchor.classList.remove('is-pop-open');
+        state.popMenu.anchor.setAttribute('aria-expanded', 'false');
+    }
+    if (state.popMenu?.el) {
+        state.popMenu.el.remove();
+    }
+    state.popMenu = null;
+}
+
+function positionWiPopMenu(pop, anchor, { align = 'end' } = {}) {
+    if (!pop || !anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pad = 8;
+    const gap = 6;
+
+    pop.style.left = '0px';
+    pop.style.top = '0px';
+    const pw = pop.offsetWidth;
+    const ph = pop.offsetHeight;
+
+    let left = align === 'start' ? rect.left : rect.right - pw;
+    left = Math.max(pad, Math.min(vw - pw - pad, left));
+
+    let top = rect.bottom + gap;
+    if (top + ph > vh - pad) {
+        const above = rect.top - ph - gap;
+        if (above >= pad) top = above;
+        else top = Math.max(pad, vh - ph - pad);
+    }
+
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+}
+
+function buildEntriesFilterPopHtml() {
+    const prefs = getPrefs();
+    const sortId = SORT_OPTIONS.some(o => o.id === prefs.wiSort) ? prefs.wiSort : 'priority';
+    const grouped = Boolean(prefs.wiGroupByPos);
+    const groupEls = [...(state.els?.entryList?.querySelectorAll('.st-wi-group') ?? [])];
+    const allCollapsed = groupEls.length > 1 && groupEls.every(g => g.classList.contains('is-collapsed'));
+    const hasActiveFilter = state.entryFilter !== 'all' || state.posFilter !== 'all';
+
+    const statusItems = [
+        { id: 'all', label: '全部' },
+        { id: 'enabled', label: '开启' },
+        { id: 'constant', label: '蓝灯' },
+        { id: 'keyword', label: '绿灯' },
+        { id: 'vectorized', label: '紫灯' },
+        { id: 'disabled', label: '未开' },
+    ];
+
+    return `
+        <div class="st-wi-pop-head">
+            <span>筛选与排序</span>
+            ${hasActiveFilter ? `<button type="button" class="st-wi-link-btn" data-wipop="reset-entry-filter">重置</button>` : ''}
+        </div>
+        <div class="st-wi-pop-sec">
+            <span class="st-wi-pop-label">条目状态</span>
+            <div class="st-wi-pop-pills">
+                ${statusItems
+                    .map(
+                        s => `<button type="button" class="st-wi-pop-pill${state.entryFilter === s.id ? ' is-active' : ''}" data-wipop="set-ef" data-val="${s.id}">${s.label}</button>`,
+                    )
+                    .join('')}
+            </div>
+        </div>
+        <div class="st-wi-pop-sec">
+            <span class="st-wi-pop-label">注入位置</span>
+            <select class="st-wi-pop-sel" data-wipop-change="pos">
+                ${POS_FILTERS.map(f => `<option value="${f.id}"${state.posFilter === f.id ? ' selected' : ''}>${f.label}</option>`).join('')}
+            </select>
+        </div>
+        <div class="st-wi-pop-sec">
+            <span class="st-wi-pop-label">排序方式</span>
+            <select class="st-wi-pop-sel" data-wipop-change="sort">
+                ${SORT_OPTIONS.map(s => `<option value="${s.id}"${sortId === s.id ? ' selected' : ''}>${grouped ? '组内 · ' : ''}${s.label}</option>`).join('')}
+            </select>
+        </div>
+        <div class="st-wi-pop-sep"></div>
+        <button type="button" class="st-wi-pop-item${grouped ? ' is-active' : ''}" data-wipop="toggle-group">
+            <i class="fa-solid fa-layer-group"></i>
+            <span>按注入位置分组</span>
+            ${grouped ? '<i class="fa-solid fa-check st-wi-pop-chk"></i>' : ''}
+        </button>
+        ${
+            grouped && groupEls.length > 1
+                ? `<button type="button" class="st-wi-pop-item" data-wipop="toggle-all-groups">
+                       <i class="fa-solid ${allCollapsed ? 'fa-angles-down' : 'fa-angles-up'}"></i>
+                       <span>${allCollapsed ? '展开全部位置分组' : '折叠全部位置分组'}</span>
+                   </button>`
+                : ''
+        }`;
+}
+
+function buildHubMorePopHtml() {
+    const isMob = window.innerWidth <= PC_TWO_COL_MIN_WIDTH;
+    const disabledByBoundView = state.hubFilter === 'bound';
+    const hasBindEmbedded = typeof state.onBindEmbeddedWorlds === 'function';
+
+    if (!isMob) {
+        return `
+            ${
+                hasBindEmbedded
+                    ? `<button type="button" class="st-wi-pop-item" data-wipop="bind-embedded-worlds">
+                           <i class="fa-solid fa-book-bookmark"></i>
+                           <span>绑定内嵌世界书</span>
+                       </button>`
+                    : ''
+            }
+            <button type="button" class="st-wi-pop-item" data-wipop="legacy-wi">
+                <i class="fa-solid fa-sliders"></i>
+                <span>全局扫描设置</span>
+            </button>`;
+    }
+
+    return `
+        <button type="button" class="st-wi-pop-item${state.bookSelectMode ? ' is-active' : ''}" data-wipop="toggle-book-select">
+            <i class="fa-regular fa-square-check"></i>
+            <span>${state.bookSelectMode ? '退出多选' : '多选世界书'}</span>
+        </button>
+        <button type="button" class="st-wi-pop-item" data-wipop="import-book">
+            <i class="fa-solid fa-file-arrow-up"></i>
+            <span>导入世界书</span>
+        </button>
+        ${
+            hasBindEmbedded
+                ? `<button type="button" class="st-wi-pop-item" data-wipop="bind-embedded-worlds">
+                       <i class="fa-solid fa-book-bookmark"></i>
+                       <span>绑定内嵌世界书</span>
+                   </button>`
+                : ''
+        }
+        <div class="st-wi-pop-sep"></div>
+        <button type="button" class="st-wi-pop-item${state.hideBound && !disabledByBoundView ? ' is-active' : ''}" data-wipop="toggle-hide-bound"${disabledByBoundView ? ' disabled' : ''}>
+            <i class="fa-solid fa-link-slash"></i>
+            <span>隐藏角色绑定</span>
+            ${state.hideBound && !disabledByBoundView ? '<i class="fa-solid fa-check st-wi-pop-chk"></i>' : ''}
+        </button>
+        <div class="st-wi-pop-sec">
+            <span class="st-wi-pop-label">排序方式</span>
+            <div class="st-wi-pop-pills">
+                ${BOOK_SORT_OPTIONS.map(
+                    o => `<button type="button" class="st-wi-pop-pill${state.bookSort === o.id ? ' is-active' : ''}" data-wipop="set-book-sort" data-val="${o.id}">${o.label}</button>`,
+                ).join('')}
+            </div>
+        </div>
+        <div class="st-wi-pop-sec">
+            <span class="st-wi-pop-label">展示方式</span>
+            <div class="st-wi-pop-pills is-cols-2">
+                <button type="button" class="st-wi-pop-pill${state.bookView === 'grid' ? ' is-active' : ''}" data-wipop="set-book-view" data-val="grid">
+                    <i class="fa-solid fa-table-cells-large"></i> 卡片
+                </button>
+                <button type="button" class="st-wi-pop-pill${state.bookView === 'list' ? ' is-active' : ''}" data-wipop="set-book-view" data-val="list">
+                    <i class="fa-solid fa-bars-staggered"></i> 列表
+                </button>
+            </div>
+        </div>
+        <div class="st-wi-pop-sep"></div>
+        <button type="button" class="st-wi-pop-item" data-wipop="legacy-wi">
+            <i class="fa-solid fa-sliders"></i>
+            <span>全局扫描设置</span>
+        </button>`;
+}
+
+function buildBookMorePopHtml(bookName) {
+    const activeGroup = state.hubFilter === 'group' ? getWorldInfoGroupById(state.hubGroupId) : null;
+    const inCustomGroup = Boolean(activeGroup);
+    return `
+        <button type="button" class="st-wi-pop-item" data-wipop="assign-book-groups" data-book="${esc(bookName)}">
+            <i class="fa-solid fa-folder-tree"></i>
+            <span>管理分组</span>
+        </button>
+        ${
+            inCustomGroup
+                ? `<button type="button" class="st-wi-pop-item" data-wipop="remove-book-group" data-book="${esc(bookName)}" data-group-id="${esc(activeGroup.id)}">
+                       <i class="fa-solid fa-folder-minus"></i>
+                       <span>移出当前分组</span>
+                   </button>`
+                : ''
+        }
+        <div class="st-wi-pop-sep"></div>
+        <button type="button" class="st-wi-pop-item" data-wipop="rename-one-book" data-book="${esc(bookName)}">
+            <i class="fa-solid fa-pen"></i>
+            <span>重命名</span>
+        </button>
+        <button type="button" class="st-wi-pop-item" data-wipop="dup-one-book" data-book="${esc(bookName)}">
+            <i class="fa-regular fa-clone"></i>
+            <span>复制整本</span>
+        </button>
+        <button type="button" class="st-wi-pop-item" data-wipop="export-one-book" data-book="${esc(bookName)}">
+            <i class="fa-solid fa-download"></i>
+            <span>导出 JSON</span>
+        </button>
+        <div class="st-wi-pop-sep"></div>
+        <button type="button" class="st-wi-pop-item is-danger" data-wipop="delete-one-book" data-book="${esc(bookName)}">
+            <i class="fa-regular fa-trash-can"></i>
+            <span>删除世界书</span>
+        </button>`;
+}
+
+function buildBookCharsPopHtml(bookName) {
+    const boundChars = getBoundCharsMap().get(bookName) ?? [];
+    if (boundChars.length === 0) {
+        return `<div class="st-wi-pop-empty">未绑定角色卡</div>`;
+    }
+    return `
+        <div class="st-wi-pop-head">
+            <span>关联角色 (${boundChars.length})</span>
+        </div>
+        <div class="st-wi-pop-chars">
+            ${boundChars
+                .map(c => {
+                    const thumb = c.thumb || (c.ch ? coverUrl(c.ch) : '');
+                    const av = thumb
+                        ? `<img class="st-wi-bchar-av" src="${esc(thumb)}" alt="" loading="lazy" decoding="async" draggable="false">`
+                        : `<i class="fa-solid fa-user"></i>`;
+                    return `<button type="button" class="st-wi-pop-item" data-wipop="open-char" data-char-idx="${c.idx}">
+                                ${av}
+                                <span>${esc(c.name)}</span>
+                                ${c.isAux ? '<em class="st-wi-bchar-aux">辅</em>' : ''}
+                            </button>`;
+                })
+                .join('')}
+        </div>`;
+}
+
+function buildGroupMorePopHtml(groupId) {
+    const group = getWorldInfoGroupById(groupId);
+    if (!group) return '';
+    const stats = getGroupActiveStats(group);
+    const isProtected = isBackupWorldInfoGroup(group);
+    return `
+        <button type="button" class="st-wi-pop-item" data-wipop="pick-group-books" data-group-id="${esc(group.id)}">
+            <i class="fa-solid fa-plus"></i>
+            <span>添加 / 管理书目</span>
+        </button>
+        <button type="button" class="st-wi-pop-item" data-wipop="group-open-all" data-group-id="${esc(group.id)}"${stats.total === 0 || stats.status === 'all' ? ' disabled' : ''}>
+            <i class="fa-solid fa-toggle-on"></i>
+            <span>本组全开</span>
+        </button>
+        <button type="button" class="st-wi-pop-item" data-wipop="group-close-all" data-group-id="${esc(group.id)}"${stats.activeCount === 0 ? ' disabled' : ''}>
+            <i class="fa-solid fa-toggle-off"></i>
+            <span>本组全关</span>
+        </button>
+        <div class="st-wi-pop-sep"></div>
+        ${
+            isProtected
+                ? ''
+                : `<button type="button" class="st-wi-pop-item" data-wipop="rename-group" data-group-id="${esc(group.id)}">
+                       <i class="fa-solid fa-pen"></i>
+                       <span>重命名分组</span>
+                   </button>`
+        }
+        <button type="button" class="st-wi-pop-item" data-wipop="toggle-hub-group-color">
+            <i class="fa-solid fa-palette"></i>
+            <span>更改颜色</span>
+        </button>
+        ${
+            isProtected
+                ? ''
+                : `<div class="st-wi-pop-sep"></div>
+                   <button type="button" class="st-wi-pop-item is-danger" data-wipop="delete-group" data-group-id="${esc(group.id)}">
+                       <i class="fa-regular fa-trash-can"></i>
+                       <span>删除分组</span>
+                   </button>`
+        }`;
+}
+
+function buildEntriesMorePopHtml() {
+    const isMob = window.innerWidth <= PC_TWO_COL_MIN_WIDTH;
+    const book = state.selectedBook;
+    if (!isMob) {
+        return `
+            <button type="button" class="st-wi-pop-item" data-wipop="backfill-memos">
+                <i class="fa-solid fa-notes-medical"></i>
+                <span>补全空标题</span>
+            </button>
+            <button type="button" class="st-wi-pop-item" data-wipop="apply-order">
+                <i class="fa-solid fa-arrow-down-9-1"></i>
+                <span>应用排序为顺序</span>
+            </button>`;
+    }
+    return `
+        <button type="button" class="st-wi-pop-item${state.entrySelectMode ? ' is-active' : ''}" data-wipop="toggle-entry-select">
+            <i class="fa-regular fa-square-check"></i>
+            <span>${state.entrySelectMode ? '退出多选' : '多选条目'}</span>
+        </button>
+        <button type="button" class="st-wi-pop-item" data-wipop="backfill-memos">
+            <i class="fa-solid fa-notes-medical"></i>
+            <span>补全空标题</span>
+        </button>
+        <button type="button" class="st-wi-pop-item" data-wipop="apply-order">
+            <i class="fa-solid fa-arrow-down-9-1"></i>
+            <span>应用排序为顺序</span>
+        </button>
+        ${
+            book
+                ? `<div class="st-wi-pop-sep"></div>
+                   <button type="button" class="st-wi-pop-item" data-wipop="assign-book-groups" data-book="${esc(book)}">
+                       <i class="fa-solid fa-folder-tree"></i>
+                       <span>管理分组</span>
+                   </button>
+                   <button type="button" class="st-wi-pop-item" data-wipop="refresh-book">
+                       <i class="fa-solid fa-arrows-rotate"></i>
+                       <span>重新加载</span>
+                   </button>
+                   <button type="button" class="st-wi-pop-item" data-wipop="rename-book">
+                       <i class="fa-solid fa-pen"></i>
+                       <span>重命名世界书</span>
+                   </button>
+                   <button type="button" class="st-wi-pop-item" data-wipop="dup-book">
+                       <i class="fa-regular fa-clone"></i>
+                       <span>复制整本</span>
+                   </button>
+                   <button type="button" class="st-wi-pop-item" data-wipop="export-book">
+                       <i class="fa-solid fa-download"></i>
+                       <span>导出 JSON</span>
+                   </button>
+                   <div class="st-wi-pop-sep"></div>
+                   <button type="button" class="st-wi-pop-item is-danger" data-wipop="del-book">
+                       <i class="fa-regular fa-trash-can"></i>
+                       <span>删除世界书</span>
+                   </button>`
+                : ''
+        }`;
+}
+
+function buildEditorMorePopHtml() {
+    return `
+        <button type="button" class="st-wi-pop-item" data-wipop="copy-entry-to-book">
+            <i class="fa-solid fa-file-export"></i>
+            <span>复制到其他世界书</span>
+        </button>
+        <button type="button" class="st-wi-pop-item" data-wipop="move-entry-to-book">
+            <i class="fa-solid fa-right-from-bracket"></i>
+            <span>移动到其他世界书</span>
+        </button>
+        <button type="button" class="st-wi-pop-item" data-wipop="dup-entry">
+            <i class="fa-regular fa-copy"></i>
+            <span>在本书内复制</span>
+        </button>
+        <div class="st-wi-pop-sep"></div>
+        <button type="button" class="st-wi-pop-item is-danger" data-wipop="del-entry">
+            <i class="fa-regular fa-trash-can"></i>
+            <span>删除此条目</span>
+        </button>`;
+}
+
+function openWiPopMenu(type, anchor, payload = null, { align = 'end', wide = false } = {}) {
+    if (!state.els?.studio || !anchor) return;
+    if (state.popMenu && state.popMenu.type === type && state.popMenu.anchor === anchor) {
+        closeWiPopMenu();
+        return;
+    }
+    closeWiPopMenu();
+
+    let html = '';
+    if (type === 'hub-more') html = buildHubMorePopHtml();
+    else if (type === 'book-more') html = buildBookMorePopHtml(payload);
+    else if (type === 'book-chars') html = buildBookCharsPopHtml(payload);
+    else if (type === 'group-more') html = buildGroupMorePopHtml(payload);
+    else if (type === 'entries-more') html = buildEntriesMorePopHtml();
+    else if (type === 'entries-filter') html = buildEntriesFilterPopHtml();
+    else if (type === 'editor-more') html = buildEditorMorePopHtml();
+    if (!html) return;
+
+    const pop = document.createElement('div');
+    pop.className = `st-wi-pop-menu${wide ? ' is-wide' : ''}`;
+    pop.setAttribute('role', 'menu');
+    pop.dataset.popType = type;
+    pop.innerHTML = html;
+
+    state.els.studio.appendChild(pop);
+    anchor.classList.add('is-pop-open');
+    anchor.setAttribute('aria-expanded', 'true');
+    positionWiPopMenu(pop, anchor, { align });
+
+    const refreshCurrentPop = () => {
+        if (!state.popMenu || state.popMenu.el !== pop) return;
+        if (type === 'entries-filter') pop.innerHTML = buildEntriesFilterPopHtml();
+        else if (type === 'hub-more') pop.innerHTML = buildHubMorePopHtml();
+        positionWiPopMenu(pop, anchor, { align });
+    };
+
+    pop.addEventListener('change', event => {
+        const target = event.target;
+        if (!(target instanceof HTMLSelectElement)) return;
+        const kind = target.dataset.wipopChange;
+        if (kind === 'pos') {
+            state.posFilter = target.value;
+            if (state.els?.posSelect) state.els.posSelect.value = state.posFilter;
+            renderEntries({ resetScroll: true });
+            refreshCurrentPop();
+        } else if (kind === 'sort') {
+            setPref('wiSort', target.value);
+            renderEntries({ resetScroll: true });
+            refreshCurrentPop();
+        }
+    });
+
+    pop.addEventListener('click', event => {
+        event.stopPropagation();
+        const btn = event.target.closest('[data-wipop]');
+        if (!btn || btn.disabled) return;
+        const act = btn.dataset.wipop;
+
+        if (act === 'set-ef') {
+            state.entryFilter = btn.dataset.val || 'all';
+            renderEntries({ resetScroll: true });
+            refreshCurrentPop();
+            return;
+        }
+        if (act === 'reset-entry-filter') {
+            state.entryFilter = 'all';
+            state.posFilter = 'all';
+            if (state.els?.posSelect) state.els.posSelect.value = 'all';
+            renderEntries({ resetScroll: true });
+            refreshCurrentPop();
+            return;
+        }
+        if (act === 'toggle-group') {
+            setPref('wiGroupByPos', !getPrefs().wiGroupByPos);
+            renderEntries();
+            refreshCurrentPop();
+            return;
+        }
+        if (act === 'toggle-all-groups') {
+            const groupEls = [...(state.els?.entryList?.querySelectorAll('.st-wi-group') ?? [])];
+            const keys = groupEls.map(g => g.dataset.wiGroup).filter(Boolean);
+            const allCollapsed = keys.length > 0 && keys.every(k => state.collapsedGroups.has(k));
+            for (const g of groupEls) {
+                const k = g.dataset.wiGroup;
+                if (!k) continue;
+                if (allCollapsed) {
+                    state.collapsedGroups.delete(k);
+                    g.classList.remove('is-collapsed');
+                } else {
+                    state.collapsedGroups.add(k);
+                    g.classList.add('is-collapsed');
+                }
+            }
+            if (allCollapsed && entryPager.active) {
+                flushMoreEntries(ENTRY_BATCH_SIZE);
+            }
+            syncCollapseAllGroupsButton();
+            refreshCurrentPop();
+            return;
+        }
+        if (act === 'toggle-hide-bound') {
+            state.hideBound = !state.hideBound;
+            setPref('wiHideBound', state.hideBound);
+            renderHubMain();
+            refreshCurrentPop();
+            return;
+        }
+        if (act === 'set-book-sort') {
+            const next = btn.dataset.val || 'name_asc';
+            state.bookSort = next;
+            setPref('wiBookSort', next);
+            renderHubMain();
+            refreshCurrentPop();
+            return;
+        }
+        if (act === 'set-book-view') {
+            const next = btn.dataset.val === 'list' ? 'list' : 'grid';
+            state.bookView = next;
+            setPref('wiBookView', next);
+            renderHubMain();
+            refreshCurrentPop();
+            return;
+        }
+
+        closeWiPopMenu();
+
+        if (act === 'toggle-book-select') {
+            if (state.bookSelectMode) exitBookSelectMode();
+            else enterBookSelectMode();
+        } else if (act === 'import-book') {
+            void state.onOpenBatchImport?.();
+        } else if (act === 'bind-embedded-worlds') {
+            void state.onBindEmbeddedWorlds?.();
+        } else if (act === 'legacy-wi') {
+            void state.onOpenLegacy?.();
+        } else if (act === 'assign-book-groups') {
+            openGroupAssignModal([btn.dataset.book]);
+        } else if (act === 'remove-book-group') {
+            const book = btn.dataset.book;
+            const gid = btn.dataset.groupId;
+            if (book && gid) {
+                const g = getWorldInfoGroupById(gid);
+                const n = removeBooksFromWorldInfoGroup(gid, [book]);
+                if (n > 0) toast('success', `已将「${book}」移出分组「${g?.name ?? ''}」`);
+                renderHub();
+            }
+        } else if (act === 'rename-one-book') {
+            void renameBookByName(btn.dataset.book);
+        } else if (act === 'dup-one-book') {
+            void duplicateBookByName(btn.dataset.book, { openAfter: false });
+        } else if (act === 'export-one-book') {
+            void exportBooks([btn.dataset.book]);
+        } else if (act === 'delete-one-book') {
+            deleteBooksWithConfirm([btn.dataset.book]);
+        } else if (act === 'open-char') {
+            state.onOpenCharDetail?.(Number(btn.dataset.charIdx));
+        } else if (act === 'pick-group-books') {
+            openGroupBooksPickerModal(btn.dataset.groupId);
+        } else if (act === 'group-open-all') {
+            void toggleGroupGlobal(btn.dataset.groupId, true);
+        } else if (act === 'group-close-all') {
+            void toggleGroupGlobal(btn.dataset.groupId, false);
+        } else if (act === 'rename-group') {
+            void promptRenameGroup(btn.dataset.groupId);
+        } else if (act === 'toggle-hub-group-color') {
+            state.hubGroupColorOpen = !state.hubGroupColorOpen;
+            renderGroupContextBanner();
+        } else if (act === 'delete-group') {
+            void deleteGroupsWithConfirm([btn.dataset.groupId]);
+        } else if (act === 'toggle-entry-select') {
+            if (state.entrySelectMode) exitEntrySelectMode();
+            else enterEntrySelectMode();
+        } else if (act === 'backfill-memos') {
+            void backfillEmptyMemos();
+        } else if (act === 'apply-order') {
+            openApplyOrderModal();
+        } else if (act === 'refresh-book') {
+            void refreshCurrentBook();
+        } else if (act === 'rename-book') {
+            void renameCurrentBook();
+        } else if (act === 'dup-book') {
+            void duplicateCurrentBook();
+        } else if (act === 'export-book') {
+            void exportBooks([state.selectedBook]);
+        } else if (act === 'del-book') {
+            deleteBooksWithConfirm([state.selectedBook]);
+        } else if (act === 'copy-entry-to-book') {
+            openTransferModal('copy', [state.selectedUid]);
+        } else if (act === 'move-entry-to-book') {
+            openTransferModal('move', [state.selectedUid]);
+        } else if (act === 'dup-entry') {
+            void duplicateSelectedEntry();
+        } else if (act === 'del-entry') {
+            void deleteSelectedEntry();
+        }
+    });
+
+    state.popMenu = { type, el: pop, anchor, payload };
+    state.popOutsideHandler = event => {
+        if (pop.contains(event.target) || anchor.contains(event.target)) return;
+        closeWiPopMenu();
+    };
+    document.addEventListener('pointerdown', state.popOutsideHandler, true);
 }
 
 /* ------------------------------------------------------------------ */
 /* 第一层渲染：分组侧栏 / 全局已开启条 / 世界书网格 / 批量栏              */
 /* ------------------------------------------------------------------ */
 
-function renderGroupSidebar() {
+function buildHubSharedContext() {
+    const groups = getWorldInfoGroups();
+    const bookSet = new Set(state.books);
+    const boundMap = getBoundCharsMap();
+    const bookGroupsMap = buildBookToGroupsMap(groups);
+    const groupStatsMap = new Map();
+    for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        groupStatsMap.set(g.id, getGroupActiveStats(g, bookSet));
+    }
+    return { groups, bookSet, boundMap, bookGroupsMap, groupStatsMap };
+}
+
+function renderGroupSidebar(shared = null) {
     const els = state.els;
     if (!els) return;
 
-    const boundMap = getBoundCharsMap();
-    const groups = getWorldInfoGroups();
+    const boundMap = shared?.boundMap || getBoundCharsMap();
+    const groups = shared?.groups || getWorldInfoGroups();
+    const bookSet = shared?.bookSet || new Set(state.books);
+    const groupStatsMap = shared?.groupStatsMap || null;
     const validGroupIds = new Set(groups.map(g => g.id));
     for (const id of [...state.selectedGroupIds]) {
         if (!validGroupIds.has(id)) state.selectedGroupIds.delete(id);
     }
 
     const groupedBooks = new Set();
-    for (const g of groups) {
-        for (const b of g.books) groupedBooks.add(b);
+    for (let i = 0; i < groups.length; i++) {
+        const gb = groups[i].books;
+        for (let j = 0; j < gb.length; j++) groupedBooks.add(gb[j]);
     }
 
     const totalCount = state.books.length;
-    const bookSet = new Set(state.books);
-    const activeCount = state.books.filter(b => state.globalActive.has(b)).length;
-    const boundCount = state.books.filter(b => (boundMap.get(b)?.length ?? 0) > 0).length;
-    const ungroupedCount = state.books.filter(b => !groupedBooks.has(b)).length;
+    let activeCount = 0;
+    let boundCount = 0;
+    let ungroupedCount = 0;
+    for (let i = 0; i < state.books.length; i++) {
+        const b = state.books[i];
+        if (state.globalActive.has(b)) activeCount += 1;
+        if ((boundMap.get(b)?.length ?? 0) > 0) boundCount += 1;
+        if (!groupedBooks.has(b)) ungroupedCount += 1;
+    }
+
+    const statsOf = g => groupStatsMap?.get(g.id) || getGroupActiveStats(g, bookSet);
 
     els.studio.classList.toggle('is-wi-group-selecting', state.groupSelectMode);
 
@@ -3591,7 +4477,7 @@ function renderGroupSidebar() {
         for (const g of groups) {
             const active = state.hubFilter === 'group' && state.hubGroupId === g.id;
             const selected = state.groupSelectMode && state.selectedGroupIds.has(g.id);
-            const stats = getGroupActiveStats(g, bookSet);
+            const stats = statsOf(g);
             const swTitle =
                 stats.status === 'all'
                     ? `分组「${g.name}」已全部开启（${stats.activeCount}/${stats.total}），点击全部关闭`
@@ -3629,21 +4515,30 @@ function renderGroupSidebar() {
     html += `</div>`;
     els.groupScroll.innerHTML = html;
 
-    // 同步手机端「分组」侧栏触发按钮徽标
-    if (els.mobGbtnCnt) {
-        els.mobGbtnCnt.hidden = groups.length === 0;
-        els.mobGbtnCnt.textContent = String(groups.length);
+    // 同步手机端「☰」按钮激活状态点（有已开启分组时轻提示）
+    if (els.mobGbtnDot) {
+        const hasActiveGroup = groups.some(g => statsOf(g).activeCount > 0);
+        els.mobGbtnDot.hidden = !hasActiveGroup;
     }
 
-    // 手机端快捷分类芯片条（直接提供「+ 新建分组」入口，无需先发现侧边栏）
+    // 手机端书架风格胶囊标签栏（左侧 ☰ 分组抽屉 + 系统分类与自定义分组胶囊）
     if (els.mobChips) {
         const chips = [
             `<button type="button" class="st-wi-mchip${state.hubFilter === 'all' ? ' is-active' : ''}" data-hub-filter="all">全部 (${totalCount})</button>`,
-            `<button type="button" class="st-wi-mchip${state.hubFilter === 'active' ? ' is-active' : ''}" data-hub-filter="active"><span class="st-wi-nav-lamp${activeCount > 0 ? ' is-on' : ''}"></span> 已开启 (${activeCount})</button>`,
-            `<button type="button" class="st-wi-mchip${state.hubFilter === 'bound' ? ' is-active' : ''}" data-hub-filter="bound">角色绑定 (${boundCount})</button>`,
+            `<button type="button" class="st-wi-mchip${state.hubFilter === 'active' ? ' is-active' : ''}" data-hub-filter="active">${activeCount > 0 ? '<span class="st-wi-nav-lamp is-on"></span>' : ''}已开启 (${activeCount})</button>`,
             `<button type="button" class="st-wi-mchip${state.hubFilter === 'ungrouped' ? ' is-active' : ''}" data-hub-filter="ungrouped">未分组 (${ungroupedCount})</button>`,
-            `<button type="button" class="st-wi-mchip is-new-group" data-act="new-group"><i class="fa-solid fa-plus"></i> 新建分组</button>`,
+            `<button type="button" class="st-wi-mchip${state.hubFilter === 'bound' ? ' is-active' : ''}" data-hub-filter="bound">角色绑定 (${boundCount})</button>`,
         ];
+        for (const g of groups) {
+            const active = state.hubFilter === 'group' && state.hubGroupId === g.id;
+            const cnt = statsOf(g).total;
+            chips.push(
+                `<button type="button" class="st-wi-mchip${active ? ' is-active' : ''}" data-hub-group="${esc(g.id)}">
+                    <span class="st-wi-gdot-color"${g.color ? ` style="background:${esc(g.color)}"` : ''}></span>
+                    <span>${esc(g.name)} (${cnt})</span>
+                </button>`,
+            );
+        }
         els.mobChips.innerHTML = chips.join('');
     }
 
@@ -3748,50 +4643,50 @@ function renderGroupBatchBar(groups = getWorldInfoGroups()) {
         }`;
 }
 
-function renderActiveStrip() {
+function renderActiveStrip(shared = null) {
     const strip = state.els?.activeStrip;
     if (!strip) return;
 
-    const activeBooks = state.books.filter(b => state.globalActive.has(b));
-    const undoList = state.lastClosedGlobalBooks.filter(b => state.books.includes(b));
-    const groups = getWorldInfoGroups();
-    const activeGroups = groups.filter(g => getGroupActiveStats(g).activeCount > 0);
+    const bookSet = shared?.bookSet || new Set(state.books);
+    let activeBooksCount = 0;
+    for (let i = 0; i < state.books.length; i++) {
+        if (state.globalActive.has(state.books[i])) activeBooksCount += 1;
+    }
+    const undoList = state.lastClosedGlobalBooks.filter(b => bookSet.has(b));
+    const groups = shared?.groups || getWorldInfoGroups();
+    const groupStatsMap = shared?.groupStatsMap || null;
+    let activeGroupsCount = 0;
+    for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        const st = groupStatsMap?.get(g.id) || getGroupActiveStats(g, bookSet);
+        if (st.activeCount > 0) activeGroupsCount += 1;
+    }
     const inActiveView = state.hubFilter === 'active' && !state.hubGroupId;
 
-    // 手机端单栏整合：「批量开启」按钮打开左侧分组边栏进行批量开关
-    const presetBtnHtml = `
-        <button type="button" class="st-wi-preset-open-btn${activeGroups.length > 0 ? ' is-on' : ''}" data-act="toggle-gside" title="打开分组列表，批量开启或管理分组">
-            <i class="fa-solid fa-layer-group"></i>
-            <span>批量开启${groups.length > 0 ? ` (${activeGroups.length}/${groups.length})` : ''}</span>
-        </button>`;
+    // 无开启项且无需撤销时直接隐藏，不白占一整行
+    if (activeBooksCount === 0 && undoList.length === 0) {
+        strip.hidden = true;
+        strip.innerHTML = '';
+        return;
+    }
 
-    if (activeBooks.length === 0) {
+    strip.hidden = false;
+    if (activeBooksCount === 0) {
         strip.classList.add('is-empty');
         strip.innerHTML = `
-            ${presetBtnHtml}
-            <button type="button" class="st-wi-active-jump${inActiveView ? ' is-current' : ''}" data-hub-filter="active" title="查看已全局开启的世界书">
-                <span class="st-wi-nav-lamp"></span>
-                <span class="st-wi-active-label">未开启全局世界书</span>
-                <span class="st-wi-active-hint">点击查看</span>
-                <i class="fa-solid fa-chevron-right st-wi-active-arrow" aria-hidden="true"></i>
-            </button>
-            ${
-                undoList.length > 0
-                    ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs st-wi-undo-btn" data-act="undo-close-global">
-                           <i class="fa-solid fa-rotate-left"></i> 撤销关闭（${undoList.length} 本）
-                       </button>`
-                    : ''
-            }`;
+            <span class="st-wi-active-note">已关闭全部全局世界书</span>
+            <button type="button" class="st-btn st-btn-ghost st-btn-xs st-wi-undo-btn" data-act="undo-close-global">
+                <i class="fa-solid fa-rotate-left"></i> 撤销关闭（${undoList.length} 本）
+            </button>`;
         return;
     }
 
     strip.classList.remove('is-empty');
     strip.innerHTML = `
-        ${presetBtnHtml}
         <button type="button" class="st-wi-active-jump is-on${inActiveView ? ' is-current' : ''}" data-hub-filter="active" title="查看已全局开启的世界书">
             <span class="st-wi-nav-lamp is-on"></span>
-            <span class="st-wi-active-label">已开启 <strong>${activeBooks.length}</strong> 本<span class="st-wi-active-sub">全局世界书</span></span>
-            <span class="st-wi-active-hint">${activeGroups.length > 0 ? `含 ${activeGroups.length} 个开启分组 · ` : ''}点击查看</span>
+            <span class="st-wi-active-label">已开启 <strong>${activeBooksCount}</strong> 本<span class="st-wi-active-sub">全局世界书</span></span>
+            <span class="st-wi-active-hint">${activeGroupsCount > 0 ? `含 ${activeGroupsCount} 个开启分组 · ` : ''}点击查看</span>
             <i class="fa-solid fa-chevron-right st-wi-active-arrow" aria-hidden="true"></i>
         </button>
         <button type="button" class="st-btn st-btn-ghost st-btn-xs st-wi-clear-global-btn" data-act="close-all-global" title="关闭全部全局世界书">
@@ -3799,7 +4694,7 @@ function renderActiveStrip() {
         </button>`;
 }
 
-function renderGroupContextBanner() {
+function renderGroupContextBanner(shared = null) {
     const banner = state.els?.groupBanner;
     if (!banner) return;
 
@@ -3816,15 +4711,29 @@ function renderGroupContextBanner() {
         return;
     }
 
-    const stats = getGroupActiveStats(group);
+    const stats = shared?.groupStatsMap?.get(group.id) || getGroupActiveStats(group, shared?.bookSet || new Set(state.books));
     const isProtected = isBackupWorldInfoGroup(group);
+    const swTitle =
+        stats.status === 'all'
+            ? `已全部开启（${stats.activeCount}/${stats.total}），点击全部关闭`
+            : `已开启 ${stats.activeCount}/${stats.total}，点击全部开启`;
     banner.hidden = false;
     banner.innerHTML = `
         <div class="st-wi-gb-main">
             <div class="st-wi-gb-info">
                 <span class="st-wi-gdot-color is-lg"${group.color ? ` style="background:${esc(group.color)}"` : ''}></span>
                 <span class="st-wi-gb-name">${esc(group.name)}</span>
-                <span class="st-wi-gb-stat">已全局开启 <strong>${stats.activeCount}</strong> / ${stats.total} 本</span>
+                <span class="st-wi-gb-stat"><strong>${stats.activeCount}</strong>/${stats.total} 已开</span>
+            </div>
+            <div class="st-wi-gb-mob-ops">
+                ${
+                    stats.total > 0
+                        ? `<button type="button" class="st-wi-gswitch is-${stats.status}" data-act="toggle-group-global" data-group-id="${esc(group.id)}" title="${esc(swTitle)}"><span></span></button>`
+                        : ''
+                }
+                <button type="button" class="st-icon-btn st-wi-gb-more-btn" data-act="open-group-more" data-group-id="${esc(group.id)}" title="分组操作" aria-expanded="false">
+                    <i class="fa-solid fa-ellipsis"></i>
+                </button>
             </div>
             <div class="st-wi-gb-ops">
                 <button type="button" class="st-btn st-btn-primary st-btn-xs" data-act="pick-group-books" data-group-id="${esc(group.id)}" title="从书库勾选世界书加入或移出此分组">
@@ -3867,12 +4776,23 @@ function renderGroupContextBanner() {
         }`;
 }
 
-function buildBookBindChipsHtml(name, boundChars, special, { maxChars = 3 } = {}) {
+function resolveBoundCharThumb(c) {
+    if (!c) return '';
+    if (c.thumb === undefined) {
+        c.thumb = c.ch ? coverUrl(c.ch) : '';
+    }
+    return c.thumb;
+}
+
+function buildBookBindChipsHtml(name, boundChars, special, { deferImg = false } = {}) {
     const parts = [];
-    for (const c of boundChars.slice(0, maxChars)) {
-        const thumb = c.thumb || (c.ch ? coverUrl(c.ch) : '');
+    if (boundChars.length === 1) {
+        const c = boundChars[0];
+        const thumb = resolveBoundCharThumb(c);
         const avatarHtml = thumb
-            ? `<img class="st-wi-bchar-av" src="${esc(thumb)}" alt="" loading="lazy" decoding="async" draggable="false">`
+            ? deferImg
+                ? `<img class="st-wi-bchar-av" data-src="${esc(thumb)}" alt="" decoding="async" draggable="false">`
+                : `<img class="st-wi-bchar-av" src="${esc(thumb)}" alt="" decoding="async" draggable="false">`
             : `<i class="fa-solid fa-link"></i>`;
         parts.push(
             `<button type="button" class="st-wi-bcard-char" data-char-idx="${c.idx}" title="${c.isAux ? '附加世界书 · ' : '角色主世界书 · '}点击查看角色「${esc(c.name)}」">
@@ -3881,9 +4801,21 @@ function buildBookBindChipsHtml(name, boundChars, special, { maxChars = 3 } = {}
                 ${c.isAux ? `<em class="st-wi-bchar-aux">辅</em>` : ''}
             </button>`,
         );
-    }
-    if (boundChars.length > maxChars) {
-        parts.push(`<span class="st-wi-bcard-more">+${boundChars.length - maxChars}</span>`);
+    } else if (boundChars.length > 1) {
+        const c = boundChars[0];
+        const thumb = resolveBoundCharThumb(c);
+        const avatarHtml = thumb
+            ? deferImg
+                ? `<img class="st-wi-bchar-av" data-src="${esc(thumb)}" alt="" decoding="async" draggable="false">`
+                : `<img class="st-wi-bchar-av" src="${esc(thumb)}" alt="" decoding="async" draggable="false">`
+            : `<i class="fa-solid fa-link"></i>`;
+        parts.push(
+            `<button type="button" class="st-wi-bcard-char" data-act="open-book-chars" data-book="${esc(name)}" title="共绑定 ${boundChars.length} 个角色，点击查看列表" aria-expanded="false">
+                ${avatarHtml}
+                <span>${esc(c.name)}</span>
+                <em class="st-wi-bchar-more">+${boundChars.length - 1}</em>
+            </button>`,
+        );
     }
     if (special.chatBook && special.chatBook === name) {
         parts.push(`<span class="st-wi-bspecial-tag" title="当前对话绑定世界书"><i class="fa-regular fa-comments"></i> 当前对话</span>`);
@@ -3892,25 +4824,46 @@ function buildBookBindChipsHtml(name, boundChars, special, { maxChars = 3 } = {}
         parts.push(`<span class="st-wi-bspecial-tag" title="当前用户设定绑定世界书"><i class="fa-regular fa-user"></i> 用户设定</span>`);
     }
     if (parts.length === 0) {
-        parts.push(`<span class="st-wi-bcard-standalone" title="未绑定到特定角色卡的独立世界书">独立世界书</span>`);
+        parts.push(`<span class="st-wi-bcard-standalone" title="未绑定角色卡的独立世界书">独立</span>`);
     }
     return parts.join('');
 }
 
-function buildBookGroupPillsHtml(name, groups) {
-    return groups
+function buildBookGroupPillsHtml(groups, { max = 3 } = {}) {
+    if (!groups || groups.length === 0) return '';
+    const shown = groups.slice(0, max);
+    const rest = groups.length - shown.length;
+    const html = shown
         .map(
-            g => `<span class="st-wi-bcard-grp-wrap">
-                      <button type="button" class="st-wi-bcard-grp" data-hub-group="${esc(g.id)}" title="筛选分组「${esc(g.name)}」">
-                          <span class="st-wi-gdot-color"${g.color ? ` style="background:${esc(g.color)}"` : ''}></span>
-                          <span>${esc(g.name)}</span>
-                      </button>
-                      <button type="button" class="st-wi-bcard-grp-rm" data-act="remove-book-group" data-book="${esc(name)}" data-group-id="${esc(g.id)}" title="将「${esc(name)}」移出分组「${esc(g.name)}」">
-                          <i class="fa-solid fa-xmark"></i>
-                      </button>
-                  </span>`,
+            g => `<button type="button" class="st-wi-bcard-grp" data-hub-group="${esc(g.id)}" title="筛选分组「${esc(g.name)}」">
+                      <span class="st-wi-gdot-color"${g.color ? ` style="background:${esc(g.color)}"` : ''}></span>
+                      <span>${esc(g.name)}</span>
+                  </button>`,
         )
         .join('');
+    return rest > 0 ? `${html}<span class="st-wi-bcard-more">+${rest}</span>` : html;
+}
+
+function buildListMobileSubHtml(name, boundChars, groups, special) {
+    const segs = [];
+    if (boundChars.length === 1) {
+        segs.push(`<span class="st-wi-brow-sub-item"><i class="fa-solid fa-link"></i> ${esc(boundChars[0].name)}</span>`);
+    } else if (boundChars.length > 1) {
+        segs.push(`<span class="st-wi-brow-sub-item"><i class="fa-solid fa-link"></i> ${boundChars.length} 个角色</span>`);
+    } else if (special.chatBook === name) {
+        segs.push(`<span class="st-wi-brow-sub-item">当前对话</span>`);
+    } else if (special.personaBook === name) {
+        segs.push(`<span class="st-wi-brow-sub-item">用户设定</span>`);
+    } else {
+        segs.push(`<span class="st-wi-brow-sub-item">独立</span>`);
+    }
+    if (groups.length > 0) {
+        const g = groups[0];
+        segs.push(
+            `<span class="st-wi-brow-sub-item"><span class="st-wi-gdot-color"${g.color ? ` style="background:${esc(g.color)}"` : ''}></span>${esc(g.name)}${groups.length > 1 ? ` +${groups.length - 1}` : ''}</span>`,
+        );
+    }
+    return segs.join('<span class="st-wi-brow-sub-dot">·</span>');
 }
 
 function renderBookDragTrashDock() {
@@ -3931,18 +4884,367 @@ function renderBookDragTrashDock() {
         <span class="st-wi-trash-dock-txt">${esc(label)}</span>`;
 }
 
-function renderHubMain() {
+function clearHubVirtualStyles(grid) {
+    if (!grid) return;
+    grid.style.paddingTop = '';
+    grid.style.paddingBottom = '';
+    grid.style.gridTemplateColumns = '';
+}
+
+function parseHubFragment(html) {
+    if (!hubVgrid.tpl) hubVgrid.tpl = document.createElement('template');
+    hubVgrid.tpl.innerHTML = html;
+    return hubVgrid.tpl.content;
+}
+
+function flushDeferredHubImages() {
+    window.clearTimeout(hubVgrid.fastScrollIdleTimer);
+    hubVgrid.fastScrollIdleTimer = 0;
+    hubVgrid.isFastScrolling = false;
+    const grid = state.els?.bookGrid;
+    if (!grid) return;
+    const imgs = grid.querySelectorAll('img.st-wi-bchar-av[data-src]');
+    for (let i = 0; i < imgs.length; i++) {
+        const img = imgs[i];
+        const src = img.getAttribute('data-src');
+        if (src) img.setAttribute('src', src);
+        img.removeAttribute('data-src');
+    }
+}
+
+function buildHubBookCardHtml(name, { boundMap, bookGroupsMap, special, isList, isMob, deferImg = false }) {
+    const isGlobal = state.globalActive.has(name);
+    const selected = state.bookSelectMode && state.selectedBooks.has(name);
+    const groups = bookGroupsMap.get(name) ?? [];
+    const boundChars = boundMap.get(name) ?? [];
+
+    if (isList) {
+        if (isMob) {
+            const mobSubHtml = buildListMobileSubHtml(name, boundChars, groups, special);
+            return `
+                <article class="st-wi-bcard is-list-row${isGlobal ? ' is-global-on' : ''}${selected ? ' is-selected' : ''}" data-book="${esc(name)}" draggable="true">
+                    <span class="st-wi-chkbox st-wi-bchk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
+                    <div class="st-wi-brow-main">
+                        <div class="st-wi-bcard-title" title="${esc(name)}">${esc(name)}</div>
+                        <div class="st-wi-brow-mob-sub">${mobSubHtml}</div>
+                    </div>
+                    <div class="st-wi-brow-right">
+                        <label class="st-wi-switch st-wi-bcard-sw" title="${isGlobal ? '已全局开启（点击关闭）' : '未全局开启（点击全局开启）'}">
+                            <input type="checkbox" data-act="toggle-global-chk" data-book="${esc(name)}"${isGlobal ? ' checked' : ''}>
+                            <span></span>
+                        </label>
+                        <button type="button" class="st-icon-btn st-wi-bcard-more-btn" data-act="open-book-menu" data-book="${esc(name)}" title="更多操作" aria-expanded="false">
+                            <i class="fa-solid fa-ellipsis"></i>
+                        </button>
+                    </div>
+                </article>`;
+        }
+        const groupPillsHtml = buildBookGroupPillsHtml(groups, { max: 2 });
+        const bindChipsHtml = buildBookBindChipsHtml(name, boundChars, special, { deferImg });
+        return `
+            <article class="st-wi-bcard is-list-row${isGlobal ? ' is-global-on' : ''}${selected ? ' is-selected' : ''}" data-book="${esc(name)}" draggable="true">
+                <span class="st-wi-chkbox st-wi-bchk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
+                <div class="st-wi-brow-main">
+                    <div class="st-wi-bcard-title" title="${esc(name)}">${esc(name)}</div>
+                    <div class="st-wi-brow-meta">
+                        ${bindChipsHtml}
+                        ${groupPillsHtml}
+                    </div>
+                </div>
+                <div class="st-wi-brow-right">
+                    <label class="st-wi-switch st-wi-bcard-sw" title="${isGlobal ? '已全局开启（点击关闭）' : '未全局开启（点击全局开启）'}">
+                        <input type="checkbox" data-act="toggle-global-chk" data-book="${esc(name)}"${isGlobal ? ' checked' : ''}>
+                        <span></span>
+                    </label>
+                    <button type="button" class="st-icon-btn st-wi-bcard-more-btn" data-act="open-book-menu" data-book="${esc(name)}" title="更多操作" aria-expanded="false">
+                        <i class="fa-solid fa-ellipsis"></i>
+                    </button>
+                </div>
+            </article>`;
+    }
+
+    const groupPillsHtml = buildBookGroupPillsHtml(groups, { max: 3 });
+    const bindChipsHtml = buildBookBindChipsHtml(name, boundChars, special, { deferImg });
+    return `
+        <article class="st-wi-bcard${isGlobal ? ' is-global-on' : ''}${selected ? ' is-selected' : ''}" data-book="${esc(name)}" draggable="true">
+            <div class="st-wi-bcard-top">
+                <span class="st-wi-chkbox st-wi-bchk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
+                <div class="st-wi-bcard-title" title="${esc(name)}">${esc(name)}</div>
+                <label class="st-wi-switch st-wi-bcard-sw" title="${isGlobal ? '已全局开启（点击关闭）' : '未全局开启（点击全局开启）'}">
+                    <input type="checkbox" data-act="toggle-global-chk" data-book="${esc(name)}"${isGlobal ? ' checked' : ''}>
+                    <span></span>
+                </label>
+                <button type="button" class="st-icon-btn st-wi-bcard-more-btn" data-act="open-book-menu" data-book="${esc(name)}" title="更多操作" aria-expanded="false">
+                    <i class="fa-solid fa-ellipsis"></i>
+                </button>
+            </div>
+            <div class="st-wi-bcard-meta">
+                ${bindChipsHtml}
+                ${groupPillsHtml}
+            </div>
+        </article>`;
+}
+
+function buildHubSliceHtml(startIdx, endIdx, { isMob, deferImg = false } = {}) {
+    const books = hubVgrid.books;
+    const isList = hubVgrid.view === 'list';
+    const ctx = {
+        boundMap: hubVgrid.boundMap,
+        bookGroupsMap: hubVgrid.bookGroupsMap,
+        special: hubVgrid.special,
+        isList,
+        isMob,
+        deferImg,
+    };
+    let html = '';
+    for (let i = startIdx; i < endIdx; i++) {
+        html += buildHubBookCardHtml(books[i], ctx);
+    }
+    return html;
+}
+
+function computeHubVirtualGeometry() {
+    const els = state.els;
+    const grid = els.bookGrid;
+    const scrollEl = els.hubScroll;
+    const isMob = window.innerWidth <= PC_TWO_COL_MIN_WIDTH;
+    const isList = hubVgrid.view === 'list';
+    const metaLines = hubVgrid.metaLines;
+
+    const gridW = grid.clientWidth || Math.max(240, (scrollEl?.clientWidth || window.innerWidth) - (isMob ? 20 : 36));
+    const viewportH = Math.max(240, scrollEl?.clientHeight || window.innerHeight || 640);
+    const colGap = isMob ? 8 : 12;
+    const rowGap = isList ? 6 : isMob ? 8 : 12;
+
+    const cols = isMob || isList ? 1 : Math.max(1, Math.floor((gridW + colGap) / (268 + colGap)));
+    const totalRows = Math.ceil(hubVgrid.books.length / cols);
+    const prefs = getPrefs();
+    const layoutKey = `${hubVgrid.view}|${isMob ? 'm' : 'd'}|${cols}|${metaLines}|${prefs.skin || ''}|${prefs.uiScale || ''}`;
+    const cachedStride = hubVgrid.strideCache.get(layoutKey);
+
+    let estStride = cachedStride || 0;
+    if (!estStride) {
+        if (isList) estStride = (isMob ? 60 : 46) + rowGap;
+        else estStride = (isMob ? (metaLines === 1 ? 78 : 102) : (metaLines === 1 ? 82 : 108)) + rowGap;
+    }
+
+    return {
+        isMob,
+        isList,
+        cols,
+        rowGap,
+        viewportH,
+        totalRows,
+        layoutKey,
+        rowStride: Math.max(40, estStride),
+        hasMeasuredStride: Boolean(cachedStride),
+    };
+}
+
+function measureHubDomRowStride(grid, cols, rowGap) {
+    const children = grid.children;
+    if (!children || children.length === 0) return 0;
+    if (children.length > cols) {
+        const delta = children[cols].offsetTop - children[0].offsetTop;
+        if (Number.isFinite(delta) && delta > 20) return delta;
+    }
+    const rect = children[0].getBoundingClientRect();
+    if (Number.isFinite(rect.height) && rect.height > 20) {
+        return rect.height + rowGap;
+    }
+    return 0;
+}
+
+function renderHubVirtualWindow({ forceFull = false } = {}) {
+    if (!hubVgrid.active || !state.els) return;
+    const { bookGrid: grid, hubScroll: scrollEl } = state.els;
+    const books = hubVgrid.books;
+    if (!grid || !scrollEl || books.length === 0) return;
+
+    const geom = computeHubVirtualGeometry();
+    const prevCols = hubVgrid.cols;
+    const layoutChanged = geom.layoutKey !== hubVgrid.layoutKey;
+
+    if (layoutChanged && !forceFull && hubVgrid.lastRenderedSeq === hubVgrid.renderSeq && prevCols !== geom.cols && scrollEl.scrollTop > 0) {
+        const anchorItem = Math.min(books.length - 1, hubVgrid.lastStartIdx + prevCols);
+        const targetRow = Math.floor(anchorItem / geom.cols);
+        scrollEl.scrollTop = Math.max(0, targetRow * geom.rowStride);
+    }
+
+    hubVgrid.cols = geom.cols;
+    hubVgrid.totalRows = geom.totalRows;
+    hubVgrid.rowStride = geom.rowStride;
+    hubVgrid.layoutKey = geom.layoutKey;
+
+    if (!geom.isList) {
+        grid.style.gridTemplateColumns = `repeat(${geom.cols}, minmax(0, 1fr))`;
+    } else {
+        grid.style.gridTemplateColumns = '';
+    }
+
+    const scrollTop = scrollEl.scrollTop;
+    const firstVisRow = Math.floor(Math.max(0, scrollTop) / geom.rowStride);
+    const visRowCount = Math.max(1, Math.ceil(geom.viewportH / geom.rowStride));
+    const visEndRow = Math.min(geom.totalRows, firstVisRow + visRowCount);
+
+    const behindRows = hubVgrid.scrollDir < 0 ? HUB_VIRTUAL_OVERSCAN_AHEAD : HUB_VIRTUAL_OVERSCAN_BEHIND;
+    const aheadRows = hubVgrid.scrollDir >= 0 ? HUB_VIRTUAL_OVERSCAN_AHEAD : HUB_VIRTUAL_OVERSCAN_BEHIND;
+    const startRow = Math.max(0, Math.min(geom.totalRows - 1, firstVisRow - behindRows));
+    const endRow = Math.max(startRow + 1, Math.min(geom.totalRows, visEndRow + aheadRows));
+
+    const newStartIdx = startRow * geom.cols;
+    const newEndIdx = Math.min(books.length, endRow * geom.cols);
+
+    const canIncremental =
+        !forceFull &&
+        !layoutChanged &&
+        hubVgrid.lastRenderedSeq === hubVgrid.renderSeq &&
+        newStartIdx < hubVgrid.lastEndIdx &&
+        newEndIdx > hubVgrid.lastStartIdx;
+
+    if (canIncremental && newStartIdx === hubVgrid.lastStartIdx && newEndIdx === hubVgrid.lastEndIdx) {
+        return;
+    }
+
+    const padTopPx = startRow * geom.rowStride;
+    const padBotPx = Math.max(0, geom.totalRows - endRow) * geom.rowStride;
+
+    if (canIncremental) {
+        const oldStart = hubVgrid.lastStartIdx;
+        const oldEnd = hubVgrid.lastEndIdx;
+        const overlapStart = Math.max(oldStart, newStartIdx);
+        const overlapEnd = Math.min(oldEnd, newEndIdx);
+
+        for (let i = oldStart; i < overlapStart; i++) {
+            grid.firstElementChild?.remove();
+        }
+        for (let i = overlapEnd; i < oldEnd; i++) {
+            grid.lastElementChild?.remove();
+        }
+        if (newStartIdx < overlapStart) {
+            const topHtml = buildHubSliceHtml(newStartIdx, overlapStart, {
+                isMob: geom.isMob,
+                deferImg: hubVgrid.isFastScrolling,
+            });
+            grid.prepend(parseHubFragment(topHtml));
+        }
+        if (overlapEnd < newEndIdx) {
+            const botHtml = buildHubSliceHtml(overlapEnd, newEndIdx, {
+                isMob: geom.isMob,
+                deferImg: hubVgrid.isFastScrolling,
+            });
+            grid.append(parseHubFragment(botHtml));
+        }
+    } else {
+        grid.innerHTML = buildHubSliceHtml(newStartIdx, newEndIdx, {
+            isMob: geom.isMob,
+            deferImg: hubVgrid.isFastScrolling,
+        });
+    }
+
+    grid.style.paddingTop = `${padTopPx}px`;
+    grid.style.paddingBottom = `${padBotPx}px`;
+    hubVgrid.lastRenderedSeq = hubVgrid.renderSeq;
+    hubVgrid.lastStartIdx = newStartIdx;
+    hubVgrid.lastEndIdx = newEndIdx;
+
+    if (!geom.hasMeasuredStride && grid.children.length > 0) {
+        const measured = measureHubDomRowStride(grid, geom.cols, geom.rowGap);
+        if (measured > 20) {
+            hubVgrid.strideCache.set(geom.layoutKey, measured);
+            hubVgrid.rowStride = measured;
+            if (Math.abs(measured - geom.rowStride) >= 0.5) {
+                grid.style.paddingTop = `${startRow * measured}px`;
+                grid.style.paddingBottom = `${Math.max(0, geom.totalRows - endRow) * measured}px`;
+            }
+        }
+    }
+}
+
+function handleHubScroll() {
+    const scrollEl = state.els?.hubScroll;
+    if (!scrollEl || !hubVgrid.active) return;
+    const st = scrollEl.scrollTop;
+    const now = performance.now();
+    const delta = st - hubVgrid.lastScrollTop;
+    const dt = Math.max(1, now - hubVgrid.lastScrollAt);
+    const velocity = dt < 250 ? (Math.abs(delta) / dt) * 1000 : 0;
+    if (Math.abs(delta) >= 2) {
+        hubVgrid.scrollDir = delta > 0 ? 1 : -1;
+    }
+    hubVgrid.lastScrollTop = st;
+    hubVgrid.lastScrollAt = now;
+
+    if (velocity > HUB_FAST_SCROLL_VELOCITY_PX) {
+        hubVgrid.isFastScrolling = true;
+        window.clearTimeout(hubVgrid.fastScrollIdleTimer);
+        hubVgrid.fastScrollIdleTimer = window.setTimeout(flushDeferredHubImages, HUB_FAST_SCROLL_SETTLE_MS);
+    } else if (hubVgrid.isFastScrolling) {
+        if (velocity <= 2000) {
+            flushDeferredHubImages();
+        } else {
+            window.clearTimeout(hubVgrid.fastScrollIdleTimer);
+            hubVgrid.fastScrollIdleTimer = window.setTimeout(flushDeferredHubImages, HUB_FAST_SCROLL_SETTLE_MS);
+        }
+    }
+
+    renderHubVirtualWindow({ forceFull: false });
+}
+
+function scheduleHubVirtualRelayout() {
+    if (!hubVgrid.active || hubVgrid.relayoutRaf) return;
+    hubVgrid.relayoutRaf = window.requestAnimationFrame(() => {
+        hubVgrid.relayoutRaf = 0;
+        if (!hubVgrid.active || state.layer !== 'hub') return;
+        renderHubVirtualWindow({ forceFull: false });
+    });
+}
+
+function syncHubGlobalActiveUi(changedBooks = null) {
+    const els = state.els;
+    if (!els) return;
+    const changedSet = Array.isArray(changedBooks) && changedBooks.length > 0 ? new Set(changedBooks) : null;
+
+    if (els.bookGrid) {
+        const cards = els.bookGrid.children;
+        for (let i = 0; i < cards.length; i++) {
+            const card = cards[i];
+            const b = card.dataset?.book;
+            if (!b || (changedSet && !changedSet.has(b))) continue;
+            const isGlobal = state.globalActive.has(b);
+            card.classList.toggle('is-global-on', isGlobal);
+            const swInput = card.querySelector('input[data-act="toggle-global-chk"]');
+            if (swInput) {
+                if (swInput.checked !== isGlobal) swInput.checked = isGlobal;
+                const swLabel = swInput.closest('.st-wi-switch');
+                if (swLabel) {
+                    swLabel.title = isGlobal ? '已全局开启（点击关闭）' : '未全局开启（点击全局开启）';
+                }
+            }
+        }
+    }
+
+    const shared = buildHubSharedContext();
+    renderGroupSidebar(shared);
+    renderGroupContextBanner(shared);
+    renderActiveStrip(shared);
+}
+
+function renderHubMain({ shared = null, preserveScroll = false } = {}) {
     const els = state.els;
     if (!els) return;
 
-    const boundMap = getBoundCharsMap();
+    const boundMap = shared?.boundMap || getBoundCharsMap();
     const special = getSpecialBookBindings();
-    const allGroups = getWorldInfoGroups();
-    const bookGroupsMap = buildBookToGroupsMap(allGroups);
+    const allGroups = shared?.groups || getWorldInfoGroups();
+    const bookGroupsMap = shared?.bookGroupsMap || buildBookToGroupsMap(allGroups);
     const visibleBooks = getVisibleHubBooks({ boundMap, groups: allGroups, bookGroupsMap });
+    state.lastVisibleBooks = visibleBooks;
     const hiddenBoundCount = Number(visibleBooks.hiddenBoundCount) || 0;
     const activeGroup = state.hubFilter === 'group' ? getWorldInfoGroupById(state.hubGroupId) : null;
     const isList = state.bookView === 'list';
+    const isMob = window.innerWidth <= PC_TWO_COL_MIN_WIDTH;
+    const metaLines = allGroups.length > 0 ? 2 : 1;
 
     const titleMap = {
         all: '全部世界书',
@@ -3978,6 +5280,7 @@ function renderHubMain() {
 
     els.studio.classList.toggle('is-wi-book-selecting', state.bookSelectMode);
     els.bookGrid.dataset.bookView = state.bookView;
+    els.bookGrid.dataset.metaLines = String(metaLines);
     if (els.bookSelectBtn) {
         els.bookSelectBtn.classList.toggle('is-active', state.bookSelectMode);
         els.bookSelectBtn.innerHTML = state.bookSelectMode
@@ -3985,10 +5288,19 @@ function renderHubMain() {
             : `<i class="fa-regular fa-square-check"></i><span>多选</span>`;
     }
 
-    renderGroupContextBanner();
-    renderActiveStrip();
+    renderGroupContextBanner(shared);
+    renderActiveStrip(shared);
+
+    window.clearTimeout(hubVgrid.fastScrollIdleTimer);
+    hubVgrid.fastScrollIdleTimer = 0;
+    hubVgrid.isFastScrolling = false;
 
     if (visibleBooks.length === 0) {
+        hubVgrid.active = false;
+        hubVgrid.books = [];
+        clearHubVirtualStyles(els.bookGrid);
+        if (els.hubScroll) els.hubScroll.scrollTop = 0;
+
         const isGroupEmpty = state.hubFilter === 'group' && Boolean(activeGroup) && !state.bookQuery.trim();
         const isAllHiddenByBound = hiddenBoundCount > 0 && state.hideBound && state.hubFilter !== 'bound';
         const emptyTitle =
@@ -4025,127 +5337,65 @@ function renderHubMain() {
                 <div class="st-wi-hub-empty-d">${emptyDesc}</div>
                 ${emptyAction}
             </div>`;
-    } else if (isList) {
-        els.bookGrid.innerHTML = visibleBooks
-            .map(name => {
-                const isGlobal = state.globalActive.has(name);
-                const selected = state.bookSelectMode && state.selectedBooks.has(name);
-                const groups = bookGroupsMap.get(name) ?? [];
-                const boundChars = boundMap.get(name) ?? [];
-                const groupPillsHtml = buildBookGroupPillsHtml(name, groups);
-                const bindChipsHtml = buildBookBindChipsHtml(name, boundChars, special, { maxChars: 2 });
-                const inCustomGroup = state.hubFilter === 'group' && Boolean(activeGroup);
-
-                return `
-                    <article class="st-wi-bcard is-list-row${isGlobal ? ' is-global-on' : ''}${selected ? ' is-selected' : ''}" data-book="${esc(name)}" draggable="true">
-                        <span class="st-wi-chkbox st-wi-bchk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
-                        <span class="st-wi-bcard-lamp${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '全局已开启' : '未全局开启'}"></span>
-                        <div class="st-wi-brow-main">
-                            <div class="st-wi-bcard-title" title="${esc(name)}">${esc(name)}</div>
-                            <div class="st-wi-brow-meta">
-                                ${bindChipsHtml}
-                                ${groupPillsHtml}
-                            </div>
-                        </div>
-                        <div class="st-wi-brow-right">
-                            <button type="button" class="st-wi-bcard-addgrp" data-act="assign-book-groups" data-book="${esc(name)}" title="管理本书所属分组">
-                                <i class="fa-solid fa-folder-plus"></i><span>分组</span>
-                            </button>
-                            ${
-                                inCustomGroup
-                                    ? `<button type="button" class="st-icon-btn" data-act="remove-book-group" data-book="${esc(name)}" data-group-id="${esc(activeGroup.id)}" title="移出当前分组「${esc(activeGroup.name)}」">
-                                           <i class="fa-solid fa-folder-minus"></i>
-                                       </button>`
-                                    : ''
-                            }
-                            <label class="st-wi-switch st-wi-bcard-sw" title="${isGlobal ? '已全局开启（点击关闭）' : '未全局开启（点击全局开启）'}">
-                                <input type="checkbox" data-act="toggle-global-chk" data-book="${esc(name)}"${isGlobal ? ' checked' : ''}>
-                                <span></span>
-                            </label>
-                            <button type="button" class="st-icon-btn" data-act="export-one-book" data-book="${esc(name)}" title="导出 JSON">
-                                <i class="fa-solid fa-download"></i>
-                            </button>
-                            <button type="button" class="st-icon-btn st-wi-del-btn" data-act="delete-one-book" data-book="${esc(name)}" title="删除此世界书（需确认）">
-                                <i class="fa-regular fa-trash-can"></i>
-                            </button>
-                        </div>
-                    </article>`;
-            })
-            .join('');
+    } else if (visibleBooks.length >= HUB_VIRTUAL_THRESHOLD) {
+        hubVgrid.active = true;
+        hubVgrid.books = visibleBooks;
+        hubVgrid.boundMap = boundMap;
+        hubVgrid.bookGroupsMap = bookGroupsMap;
+        hubVgrid.special = special;
+        hubVgrid.view = state.bookView;
+        hubVgrid.metaLines = metaLines;
+        hubVgrid.renderSeq += 1;
+        if (!preserveScroll && els.hubScroll) {
+            els.hubScroll.scrollTop = 0;
+            hubVgrid.lastScrollTop = 0;
+        }
+        renderHubVirtualWindow({ forceFull: true });
     } else {
-        els.bookGrid.innerHTML = visibleBooks
-            .map(name => {
-                const isGlobal = state.globalActive.has(name);
-                const selected = state.bookSelectMode && state.selectedBooks.has(name);
-                const groups = bookGroupsMap.get(name) ?? [];
-                const boundChars = boundMap.get(name) ?? [];
-                const groupPillsHtml = buildBookGroupPillsHtml(name, groups);
-                const bindChipsHtml = buildBookBindChipsHtml(name, boundChars, special, { maxChars: 3 });
-                const inCustomGroup = state.hubFilter === 'group' && Boolean(activeGroup);
-
-                return `
-                    <article class="st-wi-bcard${isGlobal ? ' is-global-on' : ''}${selected ? ' is-selected' : ''}" data-book="${esc(name)}" draggable="true">
-                        <div class="st-wi-bcard-top">
-                            <span class="st-wi-chkbox st-wi-bchk${selected ? ' is-checked' : ''}" aria-hidden="true">${selected ? '<i class="fa-solid fa-check"></i>' : ''}</span>
-                            <span class="st-wi-bcard-lamp${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '全局已开启' : '未全局开启'}"></span>
-                            <div class="st-wi-bcard-title" title="${esc(name)}">${esc(name)}</div>
-                            <label class="st-wi-switch st-wi-bcard-sw" title="${isGlobal ? '已全局开启（点击关闭）' : '未全局开启（点击全局开启）'}">
-                                <input type="checkbox" data-act="toggle-global-chk" data-book="${esc(name)}"${isGlobal ? ' checked' : ''}>
-                                <span></span>
-                            </label>
-                        </div>
-
-                        <div class="st-wi-bcard-binds" aria-label="关联角色与来源">
-                            ${bindChipsHtml}
-                        </div>
-
-                        <div class="st-wi-bcard-tags">
-                            ${groupPillsHtml}
-                            <button type="button" class="st-wi-bcard-addgrp" data-act="assign-book-groups" data-book="${esc(name)}" title="管理本书所属分组">
-                                <i class="fa-solid fa-plus"></i> 分组
-                            </button>
-                        </div>
-
-                        <div class="st-wi-bcard-foot">
-                            <span class="st-wi-bcard-hint">${isGlobal ? '已全局开启 · ' : ''}点击编辑条目</span>
-                            <div class="st-wi-bcard-ops">
-                                ${
-                                    inCustomGroup
-                                        ? `<button type="button" class="st-icon-btn" data-act="remove-book-group" data-book="${esc(name)}" data-group-id="${esc(activeGroup.id)}" title="移出当前分组「${esc(activeGroup.name)}」">
-                                               <i class="fa-solid fa-folder-minus"></i>
-                                           </button>`
-                                        : ''
-                                }
-                                <button type="button" class="st-icon-btn" data-act="export-one-book" data-book="${esc(name)}" title="导出 JSON">
-                                    <i class="fa-solid fa-download"></i>
-                                </button>
-                                <button type="button" class="st-icon-btn st-wi-del-btn" data-act="delete-one-book" data-book="${esc(name)}" title="删除此世界书（需确认）">
-                                    <i class="fa-regular fa-trash-can"></i>
-                                </button>
-                            </div>
-                        </div>
-                    </article>`;
-            })
-            .join('');
+        hubVgrid.active = false;
+        hubVgrid.books = visibleBooks;
+        clearHubVirtualStyles(els.bookGrid);
+        if (!preserveScroll && els.hubScroll) {
+            els.hubScroll.scrollTop = 0;
+        }
+        const ctx = { boundMap, bookGroupsMap, special, isList, isMob, deferImg: false };
+        els.bookGrid.innerHTML = visibleBooks.map(name => buildHubBookCardHtml(name, ctx)).join('');
     }
 
     renderBookBatchBar(visibleBooks);
 }
 
-function renderBookBatchBar(visibleBooks = getVisibleHubBooks()) {
+function renderBookBatchBar(visibleBooks = state.lastVisibleBooks) {
     renderBookDragTrashDock();
 
     const bar = state.els?.bookBatchBar;
+    const mobSelHead = state.els?.mobSelHead;
     if (!bar) return;
 
     const show = state.bookSelectMode;
     bar.hidden = !show;
+    if (mobSelHead) mobSelHead.hidden = !show;
     if (!show) return;
 
-    const selBooks = [...state.selectedBooks].filter(b => state.books.includes(b));
-    const selCount = selBooks.length;
+    const bookSet = new Set(state.books);
+    let selCount = 0;
+    for (const b of state.selectedBooks) {
+        if (bookSet.has(b)) selCount += 1;
+    }
     const allVisSelected = visibleBooks.length > 0 && visibleBooks.every(b => state.selectedBooks.has(b));
     const inCustomGroup = state.hubFilter === 'group' && Boolean(state.hubGroupId);
+
+    if (mobSelHead) {
+        mobSelHead.innerHTML = `
+            <div class="st-wi-msel-left">
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-bbar="exit">完成</button>
+                <span class="st-wi-msel-cnt">已选 <strong>${selCount}</strong> 本</span>
+            </div>
+            <div class="st-wi-msel-right">
+                <button type="button" class="st-wi-link-btn" data-bbar="select-all">${allVisSelected ? '取消全选' : `全选(${visibleBooks.length})`}</button>
+                <button type="button" class="st-wi-link-btn" data-bbar="invert">反选</button>
+            </div>`;
+    }
 
     bar.innerHTML = `
         <div class="st-wi-bbar-left">
@@ -4160,10 +5410,10 @@ function renderBookBatchBar(visibleBooks = getVisibleHubBooks()) {
         </div>
         <div class="st-wi-bbar-ops">
             <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-bbar="global-on"${selCount === 0 ? ' disabled' : ''}>
-                <i class="fa-solid fa-toggle-on"></i><span>批量开启</span>
+                <i class="fa-solid fa-toggle-on"></i><span>开启</span>
             </button>
             <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-bbar="global-off"${selCount === 0 ? ' disabled' : ''}>
-                <i class="fa-solid fa-toggle-off"></i><span>批量关闭</span>
+                <i class="fa-solid fa-toggle-off"></i><span>关闭</span>
             </button>
             <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-bbar="groups"${selCount === 0 ? ' disabled' : ''}>
                 <i class="fa-solid fa-folder-tree"></i><span>分组</span>
@@ -4171,7 +5421,7 @@ function renderBookBatchBar(visibleBooks = getVisibleHubBooks()) {
             ${
                 inCustomGroup
                     ? `<button type="button" class="st-btn st-btn-ghost st-btn-xs" data-bbar="remove-cur-group"${selCount === 0 ? ' disabled' : ''}>
-                           <i class="fa-solid fa-folder-minus"></i><span>移出本组</span>
+                           <i class="fa-solid fa-folder-minus"></i><span>移出</span>
                        </button>`
                     : ''
             }
@@ -4181,18 +5431,109 @@ function renderBookBatchBar(visibleBooks = getVisibleHubBooks()) {
             <button type="button" class="st-btn st-btn-danger st-btn-xs" data-bbar="delete"${selCount === 0 ? ' disabled' : ''}>
                 <i class="fa-solid fa-trash-can"></i><span>删除${selCount > 0 ? `(${selCount})` : ''}</span>
             </button>
-            <button type="button" class="st-btn st-btn-primary st-btn-xs" data-bbar="exit">完成</button>
+            <button type="button" class="st-btn st-btn-primary st-btn-xs st-wi-bbar-done" data-bbar="exit">完成</button>
         </div>`;
 }
 
-function renderHub() {
-    renderGroupSidebar();
-    renderHubMain();
+function renderHub({ preserveScroll = false } = {}) {
+    const shared = buildHubSharedContext();
+    renderGroupSidebar(shared);
+    renderHubMain({ shared, preserveScroll });
 }
 
 /* ------------------------------------------------------------------ */
 /* 第二层渲染：返回横幅 + 左侧条目目录（含批量）+ 右侧宽敞编辑器           */
 /* ------------------------------------------------------------------ */
+
+function renderEditorMobBar() {
+    const bar = state.els?.edMobBar;
+    if (!bar) return;
+
+    const book = state.selectedBook;
+    const isGlobal = Boolean(book) && state.globalActive.has(book);
+    const totalEntries = getEntriesArray().length;
+
+    // 手机端第三层：条目编辑页（单行 44px：← 返回条目列表 + 标题/保存状态 + 启停 + ⋮ 更多；无 × 按钮）
+    if (state.mobEdPane === 'editor') {
+        const entry = state.selectedUid !== null ? state.bookData?.entries?.[state.selectedUid] : null;
+        const enabled = entry ? !entry.disable : false;
+        const saveLabel =
+            state.saveStatus === 'saving'
+                ? '保存中…'
+                : state.saveStatus === 'dirty'
+                  ? '未保存'
+                  : state.saveStatus === 'error'
+                    ? '保存失败'
+                    : '已保存';
+        bar.innerHTML = `
+            <div class="st-wi-mob-bar-left">
+                <button type="button" class="st-icon-btn st-wi-mob-nav-back" data-act="back-entries" title="返回条目列表" aria-label="返回条目列表">
+                    <i class="fa-solid fa-arrow-left"></i>
+                </button>
+                <span class="st-wi-mob-bar-title">编辑条目</span>
+                <span class="st-wi-mob-save-status" data-state="${state.saveStatus}">${saveLabel}</span>
+            </div>
+            <div class="st-wi-mob-bar-acts">
+                ${
+                    entry
+                        ? `<label class="st-wi-ed-enable st-wi-mob-en-pill${enabled ? ' is-on' : ''}" title="${enabled ? '已开启，点击关闭' : '未开启，点击开启'}">
+                               <input type="checkbox" data-act="toggle-entry" data-uid="${entry.uid}"${enabled ? ' checked' : ''}>
+                               <span class="st-wi-ed-edot"></span>
+                               <span>${enabled ? '已开' : '未开'}</span>
+                           </label>
+                           <button type="button" class="st-icon-btn st-wi-mob-more-btn" data-act="open-editor-more" title="更多操作" aria-expanded="false">
+                               <i class="fa-solid fa-ellipsis-vertical"></i>
+                           </button>`
+                        : ''
+                }
+            </div>`;
+        return;
+    }
+
+    // 手机端第二层多选态：原地切换为多选顶栏
+    if (state.entrySelectMode) {
+        const visible = getVisibleSortedEntries();
+        const visUids = visible.map(e => Number(e.uid));
+        const allVisSel = visUids.length > 0 && visUids.every(u => state.selectedEntryUids.has(u));
+        bar.innerHTML = `
+            <div class="st-wi-mob-bar-left">
+                <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-ebar="exit">完成</button>
+                <span class="st-wi-msel-cnt">已选 <strong>${state.selectedEntryUids.size}</strong> 条</span>
+            </div>
+            <div class="st-wi-mob-bar-acts">
+                <button type="button" class="st-wi-link-btn" data-ebar="select-all">${allVisSel ? '取消全选' : `全选(${visUids.length})`}</button>
+                <button type="button" class="st-wi-link-btn" data-ebar="invert">反选</button>
+            </div>`;
+        return;
+    }
+
+    // 手机端第二层常规态：← 返回书库 + 书名/条目数 + 全局开关 + 新增 + ⋮ 更多（无 × 按钮）
+    bar.innerHTML = `
+        <div class="st-wi-mob-bar-left">
+            <button type="button" class="st-icon-btn st-wi-mob-nav-back" data-act="back-hub" title="返回世界书书库" aria-label="返回世界书书库">
+                <i class="fa-solid fa-arrow-left"></i>
+            </button>
+            <span class="st-wi-mob-bar-title" title="${esc(book)}">${esc(book || '世界书')}</span>
+            <span class="st-wi-mob-bar-cnt">${totalEntries}</span>
+        </div>
+        <div class="st-wi-mob-bar-acts">
+            ${
+                book
+                    ? `<label class="st-wi-edb-global st-wi-mob-en-pill${isGlobal ? ' is-on' : ''}" title="${isGlobal ? '全局已开，点击关闭' : '未全局开启，点击开启'}">
+                           <input type="checkbox" data-act="toggle-global-chk" data-book="${esc(book)}"${isGlobal ? ' checked' : ''}>
+                           <span class="st-wi-edb-gdot"></span>
+                           <span>${isGlobal ? '全局' : '未开'}</span>
+                       </label>`
+                    : ''
+            }
+            <button type="button" class="st-btn st-btn-primary st-btn-xs st-wi-mob-add-btn" data-act="new-entry" title="新增条目">
+                <i class="fa-solid fa-plus"></i>
+            </button>
+            <button type="button" class="st-icon-btn st-wi-mob-more-btn" data-act="open-entries-more" title="更多操作" aria-expanded="false">
+                <i class="fa-solid fa-ellipsis-vertical"></i>
+            </button>
+        </div>`;
+}
 
 function renderEditorBanner() {
     const banner = state.els?.edBanner;
@@ -4259,14 +5600,12 @@ function renderEditorBanner() {
                        <span class="st-wi-ed-div" aria-hidden="true"></span>`
                     : ''
             }
-            <button type="button" class="st-btn st-btn-ghost st-wi-close-btn" data-act="close-studio" title="退出世界书">
-                <i class="fa-solid fa-xmark"></i><span>关闭</span>
+            <button type="button" class="st-icon-btn st-wi-close-btn" data-act="close-studio" title="退出世界书" aria-label="退出世界书">
+                <i class="fa-solid fa-xmark"></i>
             </button>
         </div>`;
 
-    if (state.els?.edMobTitle) {
-        state.els.edMobTitle.textContent = book || '世界书';
-    }
+    renderEditorMobBar();
 }
 
 /* ------------------------------------------------------------------ */
@@ -4281,12 +5620,140 @@ function isPcEntryListMode() {
     );
 }
 
-function findEntryItemEl(uid) {
+function findEntryItemEl(uid, { ensureRendered = false } = {}) {
     const listEl = state.els?.entryList;
     if (!listEl || uid === null || uid === undefined) return null;
     const numUid = Number(uid);
     if (!Number.isFinite(numUid)) return null;
-    return listEl.querySelector(`.st-wi-eitem[data-uid="${numUid}"]`);
+    let found = listEl.querySelector(`.st-wi-eitem[data-uid="${numUid}"]`);
+    if (!found && ensureRendered && entryPager.active) {
+        ensureEntryRendered(numUid);
+        found = listEl.querySelector(`.st-wi-eitem[data-uid="${numUid}"]`);
+    }
+    return found;
+}
+
+function resetEntryPager() {
+    entryPager.active = false;
+    entryPager.grouped = false;
+    entryPager.flatItems = [];
+    entryPager.flatRendered = 0;
+    entryPager.groups = [];
+    entryPager.groupCursor = 0;
+    entryPager.itemCursor = 0;
+}
+
+function appendEntryGroupBatch(groupObj, count) {
+    const listEl = state.els?.entryList;
+    if (!listEl || !groupObj || groupObj.rendered >= groupObj.items.length || count <= 0) return 0;
+    const bodyEl = listEl.querySelector(`.st-wi-group[data-wi-group="${CSS.escape(groupObj.key)}"] > .st-wi-group-body`);
+    if (!bodyEl) return 0;
+    const start = groupObj.rendered;
+    const end = Math.min(groupObj.items.length, start + count);
+    const cardOpts = { sortId: entryPager.sortId, isCustomSort: entryPager.isCustomSort };
+    let html = '';
+    for (let i = start; i < end; i++) {
+        html += entryCardHtml(groupObj.items[i], cardOpts);
+    }
+    bodyEl.insertAdjacentHTML('beforeend', html);
+    groupObj.rendered = end;
+    return end - start;
+}
+
+function hasPendingEntries() {
+    if (!entryPager.active) return false;
+    if (!entryPager.grouped) {
+        return entryPager.flatRendered < entryPager.flatItems.length;
+    }
+    for (let i = 0; i < entryPager.groups.length; i++) {
+        const g = entryPager.groups[i];
+        if (!state.collapsedGroups.has(g.key) && g.rendered < g.items.length) return true;
+    }
+    return false;
+}
+
+function flushMoreEntries(batchSize = ENTRY_BATCH_SIZE) {
+    const listEl = state.els?.entryList;
+    if (!listEl || !entryPager.active || batchSize <= 0) return 0;
+
+    if (!entryPager.grouped) {
+        const start = entryPager.flatRendered;
+        if (start >= entryPager.flatItems.length) {
+            entryPager.active = false;
+            return 0;
+        }
+        const end = Math.min(entryPager.flatItems.length, start + batchSize);
+        const cardOpts = { sortId: entryPager.sortId, isCustomSort: entryPager.isCustomSort };
+        let html = '';
+        for (let i = start; i < end; i++) {
+            html += entryCardHtml(entryPager.flatItems[i], cardOpts);
+        }
+        listEl.insertAdjacentHTML('beforeend', html);
+        entryPager.flatRendered = end;
+        if (end >= entryPager.flatItems.length) {
+            entryPager.active = false;
+        }
+        return end - start;
+    }
+
+    let remaining = batchSize;
+    let added = 0;
+    for (let i = 0; i < entryPager.groups.length && remaining > 0; i++) {
+        const g = entryPager.groups[i];
+        if (state.collapsedGroups.has(g.key) || g.rendered >= g.items.length) continue;
+        const n = appendEntryGroupBatch(g, remaining);
+        added += n;
+        remaining -= n;
+    }
+    if (entryPager.groups.every(g => g.rendered >= g.items.length)) {
+        entryPager.active = false;
+    }
+    return added;
+}
+
+function hydrateEntryGroupIfNeeded(groupKey) {
+    if (!entryPager.active || !entryPager.grouped) return;
+    const g = entryPager.groups.find(x => x.key === groupKey);
+    if (!g || g.rendered >= g.items.length) return;
+    if (g.rendered === 0) {
+        appendEntryGroupBatch(g, ENTRY_BATCH_SIZE);
+    }
+    if (entryPager.groups.every(x => x.rendered >= x.items.length)) {
+        entryPager.active = false;
+    }
+}
+
+function ensureEntryRendered(uid) {
+    if (!entryPager.active) return;
+    const numUid = Number(uid);
+    if (!Number.isFinite(numUid)) return;
+    if (!entryPager.grouped) {
+        const idx = entryPager.flatItems.findIndex(e => Number(e.uid) === numUid);
+        if (idx < 0 || idx < entryPager.flatRendered) return;
+        flushMoreEntries(idx - entryPager.flatRendered + 24);
+        return;
+    }
+    for (let i = 0; i < entryPager.groups.length; i++) {
+        const g = entryPager.groups[i];
+        const idx = g.items.findIndex(e => Number(e.uid) === numUid);
+        if (idx >= 0) {
+            if (idx >= g.rendered) {
+                appendEntryGroupBatch(g, idx - g.rendered + 24);
+            }
+            if (entryPager.groups.every(x => x.rendered >= x.items.length)) {
+                entryPager.active = false;
+            }
+            return;
+        }
+    }
+}
+
+function handleEntryListScroll() {
+    const listEl = state.els?.entryList;
+    if (!listEl || !entryPager.active || !hasPendingEntries()) return;
+    if (listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 360) {
+        flushMoreEntries(ENTRY_BATCH_SIZE);
+    }
 }
 
 function cancelEntryHeightCalibration() {
@@ -4374,18 +5841,18 @@ function syncActiveEntrySelection(nextUid) {
 
     if (!hasValidUid) return null;
 
-    const target = findEntryItemEl(numUid);
+    const target = findEntryItemEl(numUid, { ensureRendered: true });
     if (target) {
         target.classList.add('is-active');
         return target;
     }
 
     renderEntries();
-    return findEntryItemEl(numUid);
+    return findEntryItemEl(numUid, { ensureRendered: true });
 }
 
 function revealEntryInList(uid) {
-    const itemEl = findEntryItemEl(uid);
+    const itemEl = findEntryItemEl(uid, { ensureRendered: true });
     if (!itemEl) return;
     const collapsedGroup = itemEl.closest('.st-wi-group.is-collapsed');
     if (collapsedGroup) {
@@ -4425,16 +5892,24 @@ function bindEntryListKeyboardNav(listEl) {
 
         event.preventDefault();
         const curIdx = items.findIndex(el => Number(el.dataset.uid) === state.selectedUid);
+        const didFlush =
+            event.key === 'ArrowDown' &&
+            entryPager.active &&
+            curIdx >= items.length - 3 &&
+            flushMoreEntries(ENTRY_BATCH_SIZE) > 0;
+        const liveItems = didFlush
+            ? [...listEl.querySelectorAll('.st-wi-eitem')].filter(el => !el.closest('.st-wi-group.is-collapsed'))
+            : items;
         let nextIdx;
         if (curIdx < 0) {
-            nextIdx = event.key === 'ArrowDown' ? 0 : items.length - 1;
+            nextIdx = event.key === 'ArrowDown' ? 0 : liveItems.length - 1;
         } else {
             nextIdx =
                 event.key === 'ArrowDown'
-                    ? Math.min(items.length - 1, curIdx + 1)
+                    ? Math.min(liveItems.length - 1, curIdx + 1)
                     : Math.max(0, curIdx - 1);
         }
-        const nextUid = Number(items[nextIdx]?.dataset.uid);
+        const nextUid = Number(liveItems[nextIdx]?.dataset.uid);
         if (!Number.isFinite(nextUid) || nextUid === state.selectedUid) return;
 
         state.selectedUid = nextUid;
@@ -4481,6 +5956,7 @@ function syncEntrySelectUi() {
     }
 
     renderEntryBatchBar(state.entrySelectMode ? getVisibleSortedEntries() : []);
+    renderEditorMobBar();
 }
 
 function getExpectedEntryViewUids(sorted, grouped) {
@@ -4536,7 +6012,8 @@ function patchEntryCardInPlace(uid) {
     const domItems = [...els.entryList.querySelectorAll('.st-wi-eitem')];
 
     const expectedIdx = expectedUids.indexOf(numUid);
-    if (!oldEl || expectedIdx < 0 || domItems.length !== expectedUids.length) {
+    const partialOk = entryPager.active && domItems.length <= expectedUids.length && expectedIdx < domItems.length;
+    if (!oldEl || expectedIdx < 0 || (!partialOk && domItems.length !== expectedUids.length)) {
         renderEntries();
         return false;
     }
@@ -4757,7 +6234,16 @@ function renderEntries({ resetScroll = false } = {}) {
         btn.classList.toggle('is-active', btn.dataset.ef === state.entryFilter);
     }
 
+    if (els.mobEntryFilterBtn) {
+        const activeFilterCnt = (state.entryFilter !== 'all' ? 1 : 0) + (state.posFilter !== 'all' ? 1 : 0);
+        els.mobEntryFilterBtn.classList.toggle('is-active', activeFilterCnt > 0);
+        els.mobEntryFilterBtn.innerHTML = `<i class="fa-solid fa-filter"></i><span>筛选</span>${
+            activeFilterCnt > 0 ? `<em class="st-wi-hb-cnt">${activeFilterCnt}</em>` : ''
+        }`;
+    }
+
     if (!state.selectedBook) {
+        resetEntryPager();
         els.entryCount.textContent = '';
         if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm">返回书库选择一本世界书</div>`;
@@ -4767,6 +6253,7 @@ function renderEntries({ resetScroll = false } = {}) {
     }
 
     if (state.loadingBook) {
+        resetEntryPager();
         els.entryCount.textContent = '';
         if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm"><i class="fa-solid fa-spinner fa-spin"></i> 正在加载条目…</div>`;
@@ -4780,6 +6267,7 @@ function renderEntries({ resetScroll = false } = {}) {
     els.entryCount.textContent = `${sorted.length} / ${all.length}`;
 
     if (sorted.length === 0) {
+        resetEntryPager();
         if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
         els.entryList.innerHTML = `<div class="st-wi-empty-sm">${all.length === 0 ? '这本世界书还是空的，点上方「+ 新增」创建条目' : '没有符合当前筛选条件的条目'}</div>`;
         els.entryList.scrollTop = 0;
@@ -4788,34 +6276,69 @@ function renderEntries({ resetScroll = false } = {}) {
     }
 
     const cardOpts = { sortId, isCustomSort };
+    resetEntryPager();
     if (!grouped) {
         if (els.collapseGroupsBtn) els.collapseGroupsBtn.hidden = true;
-        els.entryList.innerHTML = sorted.map(e => entryCardHtml(e, cardOpts)).join('');
+        if (sorted.length <= ENTRY_BATCH_SIZE) {
+            els.entryList.innerHTML = sorted.map(e => entryCardHtml(e, cardOpts)).join('');
+        } else {
+            entryPager.active = true;
+            entryPager.grouped = false;
+            entryPager.sortId = sortId;
+            entryPager.isCustomSort = isCustomSort;
+            entryPager.flatItems = sorted;
+            entryPager.flatRendered = 0;
+            els.entryList.innerHTML = '';
+            flushMoreEntries(ENTRY_BATCH_SIZE);
+        }
     } else {
         const groupMap = new Map();
         for (const entry of sorted) {
             const g = entryGroupInfo(entry);
-            if (!groupMap.has(g.key)) groupMap.set(g.key, { ...g, items: [] });
+            if (!groupMap.has(g.key)) groupMap.set(g.key, { ...g, items: [], rendered: 0 });
             groupMap.get(g.key).items.push(entry);
         }
         const groups = [...groupMap.values()].sort((a, b) => a.rank - b.rank);
 
-        els.entryList.innerHTML = groups
-            .map(g => {
-                const collapsed = state.collapsedGroups.has(g.key);
-                return `
-                    <div class="st-wi-group${collapsed ? ' is-collapsed' : ''}" data-wi-group="${esc(g.key)}">
-                        <button type="button" class="st-wi-group-head" data-group-key="${esc(g.key)}">
-                            <i class="fa-solid fa-chevron-down"></i>
-                            <span class="st-wi-group-name">${esc(g.label)}</span>
-                            <span class="st-wi-group-cnt">${g.items.length}</span>
-                        </button>
-                        <div class="st-wi-group-body">
-                            ${g.items.map(e => entryCardHtml(e, cardOpts)).join('')}
-                        </div>
-                    </div>`;
-            })
-            .join('');
+        if (sorted.length <= ENTRY_BATCH_SIZE) {
+            els.entryList.innerHTML = groups
+                .map(g => {
+                    const collapsed = state.collapsedGroups.has(g.key);
+                    return `
+                        <div class="st-wi-group${collapsed ? ' is-collapsed' : ''}" data-wi-group="${esc(g.key)}">
+                            <button type="button" class="st-wi-group-head" data-group-key="${esc(g.key)}">
+                                <i class="fa-solid fa-chevron-down"></i>
+                                <span class="st-wi-group-name">${esc(g.label)}</span>
+                                <span class="st-wi-group-cnt">${g.items.length}</span>
+                            </button>
+                            <div class="st-wi-group-body">
+                                ${g.items.map(e => entryCardHtml(e, cardOpts)).join('')}
+                            </div>
+                        </div>`;
+                })
+                .join('');
+        } else {
+            els.entryList.innerHTML = groups
+                .map(g => {
+                    const collapsed = state.collapsedGroups.has(g.key);
+                    return `
+                        <div class="st-wi-group${collapsed ? ' is-collapsed' : ''}" data-wi-group="${esc(g.key)}">
+                            <button type="button" class="st-wi-group-head" data-group-key="${esc(g.key)}">
+                                <i class="fa-solid fa-chevron-down"></i>
+                                <span class="st-wi-group-name">${esc(g.label)}</span>
+                                <span class="st-wi-group-cnt">${g.items.length}</span>
+                            </button>
+                            <div class="st-wi-group-body"></div>
+                        </div>`;
+                })
+                .join('');
+            entryPager.active = true;
+            entryPager.grouped = true;
+            entryPager.sortId = sortId;
+            entryPager.isCustomSort = isCustomSort;
+            entryPager.groups = groups;
+            flushMoreEntries(ENTRY_BATCH_SIZE);
+        }
 
         syncCollapseAllGroupsButton();
     }
@@ -4823,12 +6346,25 @@ function renderEntries({ resetScroll = false } = {}) {
     if (resetScroll) {
         els.entryList.scrollTop = 0;
     } else if (prevScrollTop > 0) {
+        if (entryPager.active) {
+            let guard = 0;
+            while (
+                entryPager.active &&
+                hasPendingEntries() &&
+                els.entryList.scrollHeight < prevScrollTop + els.entryList.clientHeight + 240 &&
+                guard < 20
+            ) {
+                if (flushMoreEntries(ENTRY_BATCH_SIZE) === 0) break;
+                guard += 1;
+            }
+        }
         const maxScroll = Math.max(0, els.entryList.scrollHeight - els.entryList.clientHeight);
         els.entryList.scrollTop = Math.min(prevScrollTop, maxScroll);
     }
 
     scheduleEntryHeightCalibration();
     renderEntryBatchBar(sorted);
+    renderEditorMobBar();
 }
 
 function renderEditor() {
@@ -4838,6 +6374,7 @@ function renderEditor() {
     if (!state.selectedBook) {
         host.innerHTML = `
             <div class="st-wi-placeholder"><i class="fa-solid fa-book-atlas"></i><p>请先选择一本世界书</p></div>`;
+        renderEditorMobBar();
         return;
     }
 
@@ -4845,6 +6382,7 @@ function renderEditor() {
     if (!entry) {
         host.innerHTML = `
             <div class="st-wi-placeholder"><i class="fa-regular fa-file-lines"></i><p>在左侧选择一条设定，或点击「+ 新增」创建条目</p></div>`;
+        renderEditorMobBar();
         return;
     }
 
@@ -4854,6 +6392,11 @@ function renderEditor() {
     const contentText = String(entry.content ?? '');
     const triVal = v => (v === null || v === undefined ? 'null' : v ? 'true' : 'false');
     const delayRecChecked = Boolean(entry.delayUntilRecursion);
+    const hasKey2 = Array.isArray(entry.keysecondary) && entry.keysecondary.filter(Boolean).length > 0;
+    const probNum = entryNum(entry.probability, 100);
+    const mobAdvBadges = [];
+    if (hasKey2) mobAdvBadges.push('次关键词');
+    if (probNum !== 100) mobAdvBadges.push(`概率 ${probNum}%`);
 
     host.innerHTML = `
         <div class="st-wi-ed-top">
@@ -4871,10 +6414,9 @@ function renderEditor() {
             </div>
             <div class="st-wi-ed-ops">
                 <span class="st-wi-save-status" data-state="${state.saveStatus}">已保存</span>
-                <button type="button" class="st-icon-btn" data-act="copy-entry-to-book" title="复制到其他世界书"><i class="fa-solid fa-file-export"></i></button>
-                <button type="button" class="st-icon-btn" data-act="move-entry-to-book" title="移动到其他世界书"><i class="fa-solid fa-right-from-bracket"></i></button>
-                <button type="button" class="st-icon-btn" data-act="dup-entry" title="在本书内复制条目"><i class="fa-regular fa-copy"></i></button>
-                <button type="button" class="st-icon-btn st-wi-del-btn" data-act="del-entry" title="删除此条目（需确认）"><i class="fa-regular fa-trash-can"></i></button>
+                <button type="button" class="st-icon-btn" data-act="open-editor-more" title="更多操作" aria-expanded="false">
+                    <i class="fa-solid fa-ellipsis"></i>
+                </button>
             </div>
         </div>
 
@@ -4885,7 +6427,7 @@ function renderEditor() {
                         <span>主关键词（逗号分隔）</span>
                         <input type="text" data-field="key" value="${esc((entry.key ?? []).join(', '))}" placeholder="例如：克鲁克森林, 艾尔哈特, 魔法">
                     </label>
-                    <div class="st-wi-field">
+                    <div class="st-wi-field st-wi-mob-foldable">
                         <span>次关键词与匹配逻辑</span>
                         <div class="st-wi-key2-row">
                             <input type="text" data-field="keysecondary" value="${esc((entry.keysecondary ?? []).join(', '))}" placeholder="可选次关键词…">
@@ -4913,25 +6455,30 @@ function renderEditor() {
                                    <span>Outlet 出口名称（{{outlet::名称}}）</span>
                                    <input type="text" data-field="outletName" value="${esc(entry.outletName ?? '')}" placeholder="输入 Outlet 名称…">
                                </label>`
-                            : `<label class="st-wi-field${pos === 4 ? '' : ' is-dim'}">
+                            : `<label class="st-wi-field${pos === 4 ? '' : ' is-dim st-wi-mob-hide-dim'}">
                                    <span>深度 (@D)</span>
                                    <input type="number" min="0" data-field="depth" value="${entryNum(entry.depth, 4)}"${pos === 4 ? '' : ' disabled'}>
                                </label>
-                               <label class="st-wi-field${pos === 4 ? '' : ' is-dim'}">
+                               <label class="st-wi-field${pos === 4 ? '' : ' is-dim st-wi-mob-hide-dim'}">
                                    <span>注入角色</span>
                                    <select data-field="role"${pos === 4 ? '' : ' disabled'}>
                                        ${ROLES.map(r => `<option value="${r.value}"${Number(entry.role ?? 0) === r.value ? ' selected' : ''}>${r.short}</option>`).join('')}
                                    </select>
                                </label>`
                     }
-                    <label class="st-wi-field">
+                    <label class="st-wi-field st-wi-mob-foldable">
                         <span>概率 (%)</span>
-                        <input type="number" min="0" max="100" data-field="probability" value="${entryNum(entry.probability, 100)}">
+                        <input type="number" min="0" max="100" data-field="probability" value="${probNum}">
                     </label>
                 </div>
 
                 <details class="st-wi-adv">
-                    <summary><i class="fa-solid fa-sliders"></i> 高级触发设置</summary>
+                    <summary>
+                        <i class="fa-solid fa-sliders"></i>
+                        <span>更多触发设置</span>
+                        ${mobAdvBadges.length > 0 ? `<em class="st-wi-adv-badge">${esc(mobAdvBadges.join(' · '))}</em>` : ''}
+                        <i class="fa-solid fa-chevron-down st-wi-adv-arrow" aria-hidden="true"></i>
+                    </summary>
                     <div class="st-wi-adv-body">
                         <div class="st-wi-props-grid">
                             <label class="st-wi-field">
@@ -4993,7 +6540,7 @@ function renderEditor() {
 
             <div class="st-wi-card st-wi-content-card">
                 <div class="st-wi-content-head">
-                    <span class="st-wi-content-title"><i class="fa-regular fa-file-lines"></i> 设定正文内容</span>
+                    <span class="st-wi-content-title"><i class="fa-regular fa-file-lines"></i> 正文内容</span>
                     <div class="st-wi-content-tools">
                         <span class="st-wi-content-stat">${contentText.length} 字 · 约 ${approxTokens(contentText)} Tokens</span>
                         <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="toggle-expand" hidden></button>
@@ -5011,6 +6558,15 @@ function renderEditor() {
             </div>
         </div>`;
 
+    const advDetails = host.querySelector('.st-wi-adv');
+    const cfgCard = host.querySelector('.st-wi-cfg-card');
+    if (advDetails && cfgCard) {
+        advDetails.addEventListener('toggle', () => {
+            cfgCard.classList.toggle('is-adv-open', advDetails.open);
+        });
+    }
+
+    renderEditorMobBar();
     requestAnimationFrame(() => syncContentBoxHeight());
     if (contentText.trim()) {
         scheduleTokenCalibration(entry.uid, contentText, { immediate: true });
@@ -5088,7 +6644,7 @@ function clearAllWiDrags() {
 /* ------------------------------------------------------------------ */
 
 export async function refreshWorldInfoView() {
-    if (!state.els) return;
+    if (!state.els || state.selfGlobalUpdateDepth > 0) return;
     await syncBookList();
     renderAll();
     if (state.groupModalOpen) renderGroupAssignModal();
@@ -5097,7 +6653,7 @@ export async function refreshWorldInfoView() {
 
 export async function mountWorldInfoView(
     host,
-    { bookName = '', onOpenLegacy, onClose, onOpenBatchImport, onOpenCharDetail } = {},
+    { bookName = '', onOpenLegacy, onClose, onOpenBatchImport, onBindEmbeddedWorlds, onOpenCharDetail } = {},
 ) {
     unmountWorldInfoView();
 
@@ -5105,6 +6661,7 @@ export async function mountWorldInfoView(
     state.onOpenLegacy = onOpenLegacy ?? null;
     state.onClose = onClose ?? null;
     state.onOpenBatchImport = onOpenBatchImport ?? null;
+    state.onBindEmbeddedWorlds = onBindEmbeddedWorlds ?? null;
     state.onOpenCharDetail = onOpenCharDetail ?? null;
     const prefs = getPrefs();
     state.bookSort = prefs.wiBookSort || 'name_asc';
@@ -5128,31 +6685,44 @@ export async function mountWorldInfoView(
                     <div class="st-wi-gcol-scroll"></div>
                     <div class="st-wi-gcol-batch-bar" hidden></div>
                     <div class="st-wi-col-foot">
-                        <button type="button" class="st-btn st-btn-ghost st-wi-legacy-btn" data-act="legacy-wi">
-                            <i class="fa-solid fa-sliders"></i> 全局扫描设置
-                        </button>
+                        <details class="st-wi-side-tools">
+                            <summary>
+                                <i class="fa-solid fa-toolbox"></i>
+                                <span>更多工具</span>
+                                <i class="fa-solid fa-chevron-down st-wi-side-tools-arrow" aria-hidden="true"></i>
+                            </summary>
+                            <div class="st-wi-side-tools-body">
+                                ${
+                                    state.onBindEmbeddedWorlds
+                                        ? `<button type="button" class="st-wi-side-tool-btn" data-act="bind-embedded-worlds" title="从角色卡导入并绑定内嵌世界书">
+                                               <i class="fa-solid fa-book-bookmark"></i><span>绑定内嵌世界书</span>
+                                           </button>`
+                                        : ''
+                                }
+                                <button type="button" class="st-wi-side-tool-btn" data-act="legacy-wi" title="打开世界书全局扫描设置">
+                                    <i class="fa-solid fa-sliders"></i><span>全局扫描设置</span>
+                                </button>
+                            </div>
+                        </details>
                     </div>
                     <div class="st-col-resizer st-wi-resizer-books" title="拖动调整分组栏宽度" aria-hidden="true"><span></span></div>
                 </aside>
 
                 <section class="st-wi-hub-main">
                     <header class="st-wi-hub-head">
-                        <div class="st-wi-hub-heading">
-                            <button type="button" class="st-wi-mob-gbtn" data-act="toggle-gside" title="打开世界书分组与分类侧栏">
-                                <i class="fa-solid fa-layer-group"></i>
-                                <span>分组</span>
-                                <em class="st-wi-mob-gcnt" hidden>0</em>
-                            </button>
-                            <h2 class="st-wi-hub-title">全部世界书</h2>
-                            <span class="st-wi-hub-count"></span>
-                            <button type="button" class="st-wi-select-btn" data-act="toggle-book-select" title="多选世界书">
-                                <i class="fa-regular fa-square-check"></i><span>多选</span>
-                            </button>
+                        <div class="st-wi-hub-head-left">
+                            <div class="st-wi-hub-heading">
+                                <h2 class="st-wi-hub-title">全部世界书</h2>
+                                <span class="st-wi-hub-count"></span>
+                            </div>
+                            <div class="st-wi-mob-search-wrap">
+                                <input type="search" class="st-wi-mob-book-search" placeholder="搜索世界书、分组或角色…" autocomplete="off" spellcheck="false">
+                            </div>
                         </div>
 
-                        <div class="st-wi-hub-tools-wrap">
-                            <input type="search" class="st-wi-book-search" placeholder="搜索世界书、分组或角色…" autocomplete="off" spellcheck="false">
-                            <div class="st-wi-hub-tools">
+                        <div class="st-wi-hub-head-acts">
+                            <div class="st-wi-hub-tools-wrap">
+                                <input type="search" class="st-wi-book-search" placeholder="搜索世界书、分组或角色…" autocomplete="off" spellcheck="false">
                                 <button type="button" class="st-wi-filter-pill st-wi-hidebound-btn" data-act="toggle-hide-bound" title="隐藏已绑定角色卡的世界书，仅显示独立世界书">
                                     <i class="fa-solid fa-link-slash"></i><span>隐藏角色绑定</span>
                                 </button>
@@ -5163,23 +6733,43 @@ export async function mountWorldInfoView(
                                 <select class="st-wi-book-sort" title="世界书排序">
                                     ${BOOK_SORT_OPTIONS.map(o => `<option value="${o.id}">${o.label}</option>`).join('')}
                                 </select>
+                                <button type="button" class="st-wi-select-btn" data-act="toggle-book-select" title="多选世界书">
+                                    <i class="fa-regular fa-square-check"></i><span>多选</span>
+                                </button>
                                 <button type="button" class="st-btn st-btn-primary st-btn-xs st-wi-new-btn" data-act="new-book" title="新建世界书">
                                     <i class="fa-solid fa-plus"></i><span>新建</span>
                                 </button>
                                 <button type="button" class="st-btn st-btn-ghost st-btn-xs" data-act="import-book" title="批量导入世界书">
                                     <i class="fa-solid fa-file-arrow-up"></i><span>导入</span>
                                 </button>
-                                <button type="button" class="st-btn st-btn-ghost st-wi-close-btn" data-act="close-studio" title="退出世界书">
-                                    <i class="fa-solid fa-xmark"></i><span>关闭</span>
-                                </button>
                             </div>
+                            <button type="button" class="st-icon-btn st-wi-hub-more-btn" data-act="open-hub-more" title="选项与设置" aria-label="选项与设置" aria-expanded="false">
+                                <i class="fa-solid fa-sliders"></i>
+                            </button>
+                            <button type="button" class="st-btn st-btn-primary st-btn-xs st-wi-mob-new-btn" data-act="new-book" title="新建世界书">
+                                <i class="fa-solid fa-plus"></i><span>新建</span>
+                            </button>
+                            <button type="button" class="st-icon-btn st-wi-close-btn" data-act="close-studio" title="退出世界书" aria-label="退出世界书">
+                                <i class="fa-solid fa-xmark"></i>
+                            </button>
                         </div>
                     </header>
 
-                    <div class="st-wi-mob-chips" aria-label="分类快捷切换"></div>
+                    <div class="st-wi-mob-sel-head" hidden></div>
+
+                    <div class="st-wi-mob-chips-wrap">
+                        <div class="st-wi-mob-chips-bar">
+                            <button type="button" class="st-wi-mob-gbtn" data-act="toggle-gside" title="打开分组目录" aria-label="打开分组目录">
+                                <i class="fa-solid fa-bars" aria-hidden="true"></i>
+                                <span class="st-wi-mob-gdot" hidden></span>
+                            </button>
+                            <div class="st-wi-mob-chips" aria-label="世界书分类与分组"></div>
+                        </div>
+                    </div>
+
                     <div class="st-wi-preset-bar" hidden></div>
                     <div class="st-wi-group-banner" hidden></div>
-                    <div class="st-wi-active-strip" aria-label="正在打开的全局世界书"></div>
+                    <div class="st-wi-active-strip" aria-label="正在打开的全局世界书" hidden></div>
                     <div class="st-wi-book-batch-bar" hidden></div>
                     <div class="st-wi-trash-dock" data-drop-delete-wi="books" hidden></div>
 
@@ -5193,44 +6783,35 @@ export async function mountWorldInfoView(
             <div class="st-wi-editor-layer">
                 <header class="st-wi-ed-banner"></header>
 
-                <nav class="st-wi-ed-mob-bar" aria-label="世界书导航">
-                    <button type="button" class="st-btn st-btn-ghost st-wi-mob-back" data-act="back-hub">
-                        <i class="fa-solid fa-arrow-left"></i> 书库
-                    </button>
-                    <div class="st-wi-mob-tabs">
-                        <button type="button" class="st-wi-mob-tab is-active" data-ed-mob-pane="entries">条目</button>
-                        <button type="button" class="st-wi-mob-tab" data-ed-mob-pane="editor">编辑</button>
-                    </div>
-                    <button type="button" class="st-btn st-btn-ghost st-wi-mob-close" data-act="close-studio">
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
-                </nav>
+                <nav class="st-wi-ed-mob-bar" aria-label="世界书导航"></nav>
 
                 <div class="st-wi-ed-split">
                     <section class="st-wi-col-entries">
                         <div class="st-wi-col-head">
                             <div class="st-wi-cur-book">
-                                <span class="st-wi-cur-book-title">条目总览</span>
+                                <span class="st-wi-cur-book-title">条目</span>
                                 <span class="st-wi-entry-count"></span>
                             </div>
                             <div class="st-wi-book-actions">
-                                <button type="button" class="st-icon-btn st-wi-etool-btn" data-act="backfill-memos" title="用主关键词自动补全空标题">
-                                    <i class="fa-solid fa-notes-medical"></i>
-                                </button>
-                                <button type="button" class="st-icon-btn st-wi-etool-btn" data-act="apply-order" title="应用当前排序为顺序 (Order)">
-                                    <i class="fa-solid fa-arrow-down-9-1"></i>
-                                </button>
                                 <button type="button" class="st-wi-head-pill st-wi-eselect-btn" data-act="toggle-entry-select" title="多选条目">
                                     <i class="fa-regular fa-square-check"></i><span>多选</span>
                                 </button>
                                 <button type="button" class="st-btn st-btn-primary st-btn-xs" data-act="new-entry">
                                     <i class="fa-solid fa-plus"></i> 新增
                                 </button>
+                                <button type="button" class="st-icon-btn st-wi-etool-btn" data-act="open-entries-more" title="更多条目工具" aria-expanded="false">
+                                    <i class="fa-solid fa-ellipsis"></i>
+                                </button>
                             </div>
                         </div>
 
                         <div class="st-wi-entry-tools">
-                            <input type="search" class="st-wi-entry-search" placeholder="搜索标题、关键词、正文或 UID…" autocomplete="off" spellcheck="false">
+                            <div class="st-wi-entry-search-row">
+                                <input type="search" class="st-wi-entry-search" placeholder="搜索标题、关键词或正文…" autocomplete="off" spellcheck="false">
+                                <button type="button" class="st-wi-filter-pill st-wi-mob-efilter-btn" data-act="open-entries-filter" title="筛选与排序" aria-expanded="false">
+                                    <i class="fa-solid fa-filter"></i><span>筛选</span>
+                                </button>
+                            </div>
                             <div class="st-wi-sort-row">
                                 <select class="st-wi-pos-sel" title="按注入位置/深度筛选">
                                     ${POS_FILTERS.map(f => `<option value="${f.id}">${f.label}</option>`).join('')}
@@ -5294,24 +6875,28 @@ export async function mountWorldInfoView(
         hubCount: studio.querySelector('.st-wi-hub-count'),
         bookSelectBtn: studio.querySelector('.st-wi-select-btn'),
         bookSearch: studio.querySelector('.st-wi-book-search'),
+        mobBookSearch: studio.querySelector('.st-wi-mob-book-search'),
         hideBoundBtn: studio.querySelector('.st-wi-hidebound-btn'),
         bookViewBtns: [...studio.querySelectorAll('[data-wi-view]')],
         bookSortSelect: studio.querySelector('.st-wi-book-sort'),
-        mobGbtnCnt: studio.querySelector('.st-wi-mob-gcnt'),
+        mobGbtnDot: studio.querySelector('.st-wi-mob-gdot'),
+        mobChipsWrap: studio.querySelector('.st-wi-mob-chips-wrap'),
         mobChips: studio.querySelector('.st-wi-mob-chips'),
+        mobSelHead: studio.querySelector('.st-wi-mob-sel-head'),
         presetBar: studio.querySelector('.st-wi-preset-bar'),
         groupBanner: studio.querySelector('.st-wi-group-banner'),
         activeStrip: studio.querySelector('.st-wi-active-strip'),
+        hubScroll: studio.querySelector('.st-wi-hub-scroll'),
         bookGrid: studio.querySelector('.st-wi-book-grid'),
         bookBatchBar: studio.querySelector('.st-wi-book-batch-bar'),
         bookTrashDock: studio.querySelector('.st-wi-trash-dock'),
 
         edBanner: studio.querySelector('.st-wi-ed-banner'),
-        edMobBack: studio.querySelector('.st-wi-mob-back'),
-        edMobTabs: [...studio.querySelectorAll('[data-ed-mob-pane]')],
+        edMobBar: studio.querySelector('.st-wi-ed-mob-bar'),
         entrySelectBtn: studio.querySelector('.st-wi-eselect-btn'),
         entryCount: studio.querySelector('.st-wi-entry-count'),
         entrySearch: studio.querySelector('.st-wi-entry-search'),
+        mobEntryFilterBtn: studio.querySelector('.st-wi-mob-efilter-btn'),
         posSelect: studio.querySelector('.st-wi-pos-sel'),
         sortSelect: studio.querySelector('.st-wi-sort-sel'),
         groupToggle: studio.querySelector('.st-wi-grp-btn'),
@@ -5350,6 +6935,26 @@ export async function mountWorldInfoView(
             }
         });
         state.editorResizeObserver.observe(editorCol);
+    }
+
+    if (state.els.hubScroll) {
+        state.els.hubScroll.addEventListener('scroll', handleHubScroll, { passive: true });
+        if (typeof ResizeObserver === 'function') {
+            let lastHubW = 0;
+            let lastHubH = 0;
+            hubVgrid.resizeObs?.disconnect();
+            hubVgrid.resizeObs = new ResizeObserver(entries => {
+                const rect = entries[0]?.contentRect;
+                const w = Math.round(rect?.width ?? 0);
+                const h = Math.round(rect?.height ?? 0);
+                if (w > 0 && (w !== lastHubW || Math.abs(h - lastHubH) >= 24)) {
+                    lastHubW = w;
+                    lastHubH = h;
+                    scheduleHubVirtualRelayout();
+                }
+            });
+            hubVgrid.resizeObs.observe(state.els.hubScroll);
+        }
     }
 
     /* ---------- 长按手势（书本卡片 / 左侧分组 / 第二层条目） ---------- */
@@ -5392,6 +6997,7 @@ export async function mountWorldInfoView(
 
     bindEntryPointerDrag(state.els.entryList);
     state.entryListKeyCleanup = bindEntryListKeyboardNav(state.els.entryList);
+    state.els.entryList.addEventListener('scroll', handleEntryListScroll, { passive: true });
 
     /* ---------- 搜索与排序 ---------- */
 
@@ -5406,8 +7012,14 @@ export async function mountWorldInfoView(
         true,
     );
 
-    state.els.bookSearch.addEventListener('input', () => {
-        state.bookQuery = state.els.bookSearch.value;
+    const handleBookSearchInput = sourceInput => {
+        state.bookQuery = sourceInput.value;
+        if (state.els.bookSearch && state.els.bookSearch !== sourceInput) {
+            state.els.bookSearch.value = state.bookQuery;
+        }
+        if (state.els.mobBookSearch && state.els.mobBookSearch !== sourceInput) {
+            state.els.mobBookSearch.value = state.bookQuery;
+        }
         window.clearTimeout(state.bookSearchTimer);
         if (!state.bookQuery.trim()) {
             state.bookSearchTimer = 0;
@@ -5418,7 +7030,10 @@ export async function mountWorldInfoView(
             state.bookSearchTimer = 0;
             renderHubMain();
         }, SEARCH_DEBOUNCE_MS);
-    });
+    };
+
+    state.els.bookSearch.addEventListener('input', () => handleBookSearchInput(state.els.bookSearch));
+    state.els.mobBookSearch?.addEventListener('input', () => handleBookSearchInput(state.els.mobBookSearch));
 
     state.els.bookSortSelect.addEventListener('change', () => {
         state.bookSort = state.els.bookSortSelect.value;
@@ -5739,29 +7354,31 @@ export async function mountWorldInfoView(
             if (bbarAct === 'exit') return exitBookSelectMode();
             if (bbarAct === 'clear') {
                 state.selectedBooks.clear();
-                renderHubMain();
+                syncBookSelectUi();
                 return;
             }
             if (bbarAct === 'select-all') {
-                const vis = getVisibleHubBooks();
+                const vis = state.lastVisibleBooks.length > 0 ? state.lastVisibleBooks : getVisibleHubBooks();
                 const allSel = vis.length > 0 && vis.every(b => state.selectedBooks.has(b));
                 if (allSel) {
                     for (const b of vis) state.selectedBooks.delete(b);
                 } else {
                     for (const b of vis) state.selectedBooks.add(b);
                 }
-                renderHubMain();
+                syncBookSelectUi();
                 return;
             }
             if (bbarAct === 'invert') {
-                for (const b of getVisibleHubBooks()) {
+                const vis = state.lastVisibleBooks.length > 0 ? state.lastVisibleBooks : getVisibleHubBooks();
+                for (const b of vis) {
                     if (state.selectedBooks.has(b)) state.selectedBooks.delete(b);
                     else state.selectedBooks.add(b);
                 }
-                renderHubMain();
+                syncBookSelectUi();
                 return;
             }
-            const sel = [...state.selectedBooks].filter(b => state.books.includes(b));
+            const bookSet = new Set(state.books);
+            const sel = [...state.selectedBooks].filter(b => bookSet.has(b));
             if (sel.length === 0) return;
             if (bbarAct === 'global-on') {
                 void setGlobalBooks(sel, true).then(n => {
@@ -5971,6 +7588,9 @@ export async function mountWorldInfoView(
                         g.classList.add('is-collapsed');
                     }
                 }
+                if (allCollapsed && entryPager.active) {
+                    flushMoreEntries(ENTRY_BATCH_SIZE);
+                }
                 syncCollapseAllGroupsButton();
                 return;
             }
@@ -6003,9 +7623,53 @@ export async function mountWorldInfoView(
                 syncContentBoxHeight();
                 return;
             }
+            if (act === 'open-hub-more') {
+                event.stopPropagation();
+                openWiPopMenu('hub-more', actEl, null, { align: 'end', wide: window.innerWidth <= PC_TWO_COL_MIN_WIDTH });
+                return;
+            }
+            if (act === 'open-book-menu') {
+                event.stopPropagation();
+                openWiPopMenu('book-more', actEl, actEl.dataset.book, { align: 'end' });
+                return;
+            }
+            if (act === 'open-book-chars') {
+                event.stopPropagation();
+                if (!state.bookSelectMode) {
+                    openWiPopMenu('book-chars', actEl, actEl.dataset.book, { align: 'start', wide: true });
+                }
+                return;
+            }
+            if (act === 'open-group-more') {
+                event.stopPropagation();
+                openWiPopMenu('group-more', actEl, actEl.dataset.groupId, { align: 'end' });
+                return;
+            }
+            if (act === 'open-entries-more') {
+                event.stopPropagation();
+                openWiPopMenu('entries-more', actEl, null, { align: 'end' });
+                return;
+            }
+            if (act === 'open-entries-filter') {
+                event.stopPropagation();
+                openWiPopMenu('entries-filter', actEl, null, { align: 'end', wide: true });
+                return;
+            }
+            if (act === 'open-editor-more') {
+                event.stopPropagation();
+                openWiPopMenu('editor-more', actEl, null, { align: 'end' });
+                return;
+            }
             if (act === 'new-book') return void createNewBook();
             if (act === 'import-book') return void state.onOpenBatchImport?.();
-            if (act === 'legacy-wi') return void state.onOpenLegacy?.();
+            if (act === 'bind-embedded-worlds') {
+                setMobileGroupDrawerOpen(false);
+                return void state.onBindEmbeddedWorlds?.();
+            }
+            if (act === 'legacy-wi') {
+                setMobileGroupDrawerOpen(false);
+                return void state.onOpenLegacy?.();
+            }
             if (act === 'new-entry') return void createEntry();
             if (act === 'export-book') return void exportBooks([state.selectedBook]);
             if (act === 'del-book') return void deleteBooksWithConfirm([state.selectedBook]);
@@ -6102,6 +7766,7 @@ export async function mountWorldInfoView(
             const groupEl = grpBtn.closest('.st-wi-group');
             if (groupEl) {
                 groupEl.classList.toggle('is-collapsed', willCollapse);
+                if (!willCollapse) hydrateEntryGroupIfNeeded(k);
                 syncCollapseAllGroupsButton();
             } else {
                 renderEntries();
@@ -6300,6 +7965,11 @@ export async function mountWorldInfoView(
 
     state.escHandler = event => {
         if (event.key !== 'Escape') return;
+        if (state.popMenu) {
+            event.stopPropagation();
+            closeWiPopMenu();
+            return;
+        }
         if (state.entryDragCleanup) {
             event.stopPropagation();
             cancelActiveEntryDrag();
@@ -6412,6 +8082,10 @@ export async function mountWorldInfoView(
 
 export function handleWorldInfoBack() {
     if (!state.els) return false;
+    if (state.popMenu) {
+        closeWiPopMenu();
+        return true;
+    }
     if (state.delModalOpen) {
         if (!state.delModalBusy) closeDeleteModal();
         return true;
@@ -6463,10 +8137,36 @@ export function handleWorldInfoBack() {
 }
 
 export function unmountWorldInfoView() {
+    closeWiPopMenu();
     window.clearTimeout(state.bookSearchTimer);
     state.bookSearchTimer = 0;
     window.clearTimeout(state.entrySearchTimer);
     state.entrySearchTimer = 0;
+    window.clearTimeout(state.groupModalSearchTimer);
+    state.groupModalSearchTimer = 0;
+    window.clearTimeout(state.transferSearchTimer);
+    state.transferSearchTimer = 0;
+    window.clearTimeout(hubVgrid.fastScrollIdleTimer);
+    hubVgrid.fastScrollIdleTimer = 0;
+    if (hubVgrid.relayoutRaf) {
+        window.cancelAnimationFrame(hubVgrid.relayoutRaf);
+        hubVgrid.relayoutRaf = 0;
+    }
+    hubVgrid.resizeObs?.disconnect();
+    hubVgrid.resizeObs = null;
+    hubVgrid.active = false;
+    hubVgrid.books = [];
+    hubVgrid.boundMap = null;
+    hubVgrid.bookGroupsMap = null;
+    hubVgrid.special = null;
+    hubVgrid.lastRenderedSeq = -1;
+    hubVgrid.isFastScrolling = false;
+    entryPager.active = false;
+    entryPager.flatItems = [];
+    entryPager.flatRendered = 0;
+    entryPager.groups = [];
+    state.lastVisibleBooks = [];
+    state.selfGlobalUpdateDepth = 0;
     invalidateBoundCharsCache();
     cancelTokenCalibration();
     cancelEntryHeightCalibration();

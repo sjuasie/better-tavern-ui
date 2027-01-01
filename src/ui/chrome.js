@@ -25,8 +25,9 @@ import {
     isWorkspaceOpenLazy as isWorkspaceOpen,
 } from './lazy-loader.js';
 import { esc, getCtx, coverUrl, isTauriTavern, isDomNode, isDomElement, isHtmlElement } from '../shelf/util.js';
+import { onNotificationBadgeChange, openNotificationCenter } from './notifications.js';
 import { applyThemePalette, scheduleThemePalette } from '../themes/palette.js';
-import { getPrefs, onPrefsChange } from '../shelf/prefs.js';
+import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
 import {
     solveMobileReaderLayout,
     solveDesktopReaderLayout,
@@ -86,6 +87,9 @@ const OWN_OVERLAY_IDS = new Set([
     'st-read-note-pop',
     'st-read-drawer',
     'st-import-modal',
+    'st-ext-manager',
+    'st-notif-stack',
+    'st-notif-center',
     'st-drop-veil',
     'st-update-modal',
     'st-tag-manager',
@@ -298,7 +302,11 @@ let readCharAvatar = null;
 let readCharFallback = null;
 let readFavBtn = null;
 let readSettingsBtn = null;
+let readNotifBtn = null;
+let readNotifDot = null;
+let unsubReadNotifBadge = null;
 let readMoreBtn = null;
+let readExpandBtn = null;
 let readMorePopover = null;
 let readMoreOpen = false;
 let readMoreItems = [];
@@ -306,6 +314,7 @@ let readHint = null;
 let onOpenShelfCb = null;
 let onCharDetailCb = null;
 let onOpenReaderNotesCb = null;
+let onOpenExtensionsManagerCb = null;
 
 let holderHomeParent = null;
 let holderNextSibling = null;
@@ -445,7 +454,65 @@ const FA_MODIFIER_CLASSES = new Set([
     'fa-flip-both',
 ]);
 
+const BUILTIN_FA_GLYPHS = {
+    'fa-sliders': '"\\f1de"',
+    'fa-plug': '"\\f1e6"',
+    'fa-plug-circle-check': '"\\e55c"',
+    'fa-plug-circle-exclamation': '"\\e55d"',
+    'fa-plug-circle-xmark': '"\\e560"',
+    'fa-font': '"\\f031"',
+    'fa-a': '"\\41"',
+    'fa-book-atlas': '"\\f558"',
+    'fa-user-cog': '"\\f4fe"',
+    'fa-user-gear': '"\\f4fe"',
+    'fa-image': '"\\f03e"',
+    'fa-panorama': '"\\e209"',
+    'fa-cubes': '"\\f1b3"',
+    'fa-face-smile': '"\\f118"',
+    'fa-smile': '"\\f118"',
+    'fa-address-card': '"\\f2bb"',
+    'fa-address-book': '"\\f2b9"',
+    'fa-gear': '"\\f013"',
+    'fa-cog': '"\\f013"',
+    'fa-puzzle-piece': '"\\f12e"',
+    'fa-star': '"\\f005"',
+    'fa-magic-wand-sparkles': '"\\e2ca"',
+    'fa-wand-magic-sparkles': '"\\e2ca"',
+    'fa-bars': '"\\f0c9"',
+    'fa-wrench': '"\\f0ad"',
+    'fa-table': '"\\f0ce"',
+    'fa-database': '"\\f1c0"',
+    'fa-book': '"\\f02d"',
+    'fa-paintbrush': '"\\f1fc"',
+    'fa-palette': '"\\f53f"',
+    'fa-robot': '"\\f544"',
+    'fa-feather': '"\\f52d"',
+    'fa-scroll': '"\\f70e"',
+    'fa-sparkles': '"\\f890"',
+};
+
+const ICON_AUDIT_STYLE_PROPS = [
+    '--btu-fallback-glyph',
+    '--btu-fallback-font',
+    '--btu-fallback-weight',
+    '--btu-host-glyph',
+    '--btu-host-font',
+    '--btu-host-weight',
+    '--btu-host-style',
+    '--btu-host-color',
+    '--btu-host-shadow',
+    '--btu-host-bg-color',
+    '--btu-host-bg-image',
+    '--btu-host-bg-size',
+    '--btu-host-bg-pos',
+    '--btu-host-bg-repeat',
+    '--btu-host-mask-image',
+    '--btu-host-filter',
+    '--btu-host-radius',
+];
+
 const faGlyphCache = new Map();
+let faStylesheetGlyphMap = null;
 const remoteUrlHealthCache = new Map(); // url -> 'pending' | 'ok' | 'error'
 
 const RAIL_THEME_PROPS = [
@@ -606,9 +673,73 @@ function probeRemoteImageUrl(url) {
     return 'pending';
 }
 
+function stripCssContentAltText(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s || s === 'none' || s === 'normal') return '';
+    // 兼容 CSS content 替代文本语法，如 "\"Λ\" / \"\""
+    return s.replace(/\s*\/\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*$/, '').trim();
+}
+
+function unquoteCssContent(raw) {
+    const cleaned = stripCssContentAltText(raw);
+    if (!cleaned) return '';
+    const m = cleaned.match(/^(["'])([\s\S]*)\1$/);
+    if (!m) return '';
+    // 还原常见转义字符（如 \0020、\"、\\）
+    return m[2].replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, (_, hex, ch) => {
+        if (hex) {
+            const cp = Number.parseInt(hex, 16);
+            return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+        }
+        return ch || '';
+    });
+}
+
+function extractVisibleContentText(raw) {
+    const text = unquoteCssContent(raw);
+    return text.trim().length > 0 ? text : '';
+}
+
+function toCssQuotedContent(raw) {
+    const cleaned = stripCssContentAltText(raw);
+    if (!cleaned) return '';
+    if (/^(["'])[\s\S]*\1$/.test(cleaned)) return cleaned;
+    return JSON.stringify(cleaned);
+}
+
 function isEmptyCssContent(val) {
-    const s = String(val ?? '').trim();
-    return !s || s === 'none' || s === 'normal' || s === '""' || s === "''";
+    return extractVisibleContentText(val).length === 0;
+}
+
+function isElementVisibleStyle(cs) {
+    if (!cs) return false;
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
+    const op = Number.parseFloat(cs.opacity);
+    if (Number.isFinite(op) && op < 0.05) return false;
+    return true;
+}
+
+function isPseudoGenerated(cs) {
+    if (!isElementVisibleStyle(cs)) return false;
+    const raw = String(cs.content ?? '').trim();
+    if (!raw || raw === 'none' || raw === 'normal') return false;
+    return true;
+}
+
+function isDecorativeGradientStrip(cs) {
+    if (!cs) return false;
+    const bgImg = cs.backgroundImage && cs.backgroundImage !== 'none' ? cs.backgroundImage : '';
+    const maskImg =
+        (cs.maskImage && cs.maskImage !== 'none' ? cs.maskImage : '') ||
+        (cs.webkitMaskImage && cs.webkitMaskImage !== 'none' ? cs.webkitMaskImage : '');
+    if (!bgImg || maskImg || /url\(/i.test(bgImg)) return false;
+    // 无 url() 的纯渐变伪元素若一边厚度 < 4px（例如 openIcon::after 1.5px 底部发光细线），属于装饰条而非图标图形
+    const wStr = String(cs.width || '').trim();
+    const hStr = String(cs.height || '').trim();
+    const w = wStr.endsWith('px') ? Number.parseFloat(wStr) : Number.NaN;
+    const h = hStr.endsWith('px') ? Number.parseFloat(hStr) : Number.NaN;
+    if ((Number.isFinite(w) && w > 0 && w < 4) || (Number.isFinite(h) && h > 0 && h < 4)) return true;
+    return false;
 }
 
 function hasCssGraphic(cs) {
@@ -620,22 +751,141 @@ function hasCssGraphic(cs) {
     return false;
 }
 
+function hasRenderedGraphic(cs, isPseudo = false) {
+    if (!cs) return false;
+    if (isPseudo ? !isPseudoGenerated(cs) : !isElementVisibleStyle(cs)) return false;
+    if (!hasCssGraphic(cs)) return false;
+    if (isPseudo && isDecorativeGradientStrip(cs)) return false;
+    return true;
+}
+
+function hasRenderedGlyph(cs, isPseudo = false) {
+    if (!cs) return false;
+    if (isPseudo ? !isPseudoGenerated(cs) : !isElementVisibleStyle(cs)) return false;
+    return extractVisibleContentText(cs.content).length > 0;
+}
+
 function hasMaskGraphic(cs) {
     if (!cs) return false;
     const maskImg = cs.maskImage || cs.webkitMaskImage;
     return Boolean(maskImg && maskImg !== 'none');
 }
 
-function resolveFontAwesomeGlyph(iconEl) {
+function needsGraphicSizeFix(cs) {
+    if (!cs) return false;
+    if (cs.display === 'inline') return true;
+    const wStr = String(cs.width || '').trim();
+    const hStr = String(cs.height || '').trim();
+    if (wStr === 'auto' || hStr === 'auto') return true;
+    if (wStr.endsWith('px')) {
+        const w = Number.parseFloat(wStr);
+        if (Number.isFinite(w) && w < 4) return true;
+    }
+    if (hStr.endsWith('px')) {
+        const h = Number.parseFloat(hStr);
+        if (Number.isFinite(h) && h < 4) return true;
+    }
+    return false;
+}
+
+function isFontAwesomeFamily(fontFamily) {
+    return /font\s*awesome/i.test(String(fontFamily || ''));
+}
+
+function isPrivateUseGlyph(text) {
+    if (!text) return false;
+    const cp = text.codePointAt(0);
+    return Number.isFinite(cp) && cp >= 0xe000 && cp <= 0xf8ff;
+}
+
+function hasActiveCustomStyle() {
+    const el = document.getElementById('custom-style');
+    return Boolean(el && String(el.textContent || '').trim().length > 0);
+}
+
+function getFontAwesomeStylesheetGlyph(classNames) {
+    if (!faStylesheetGlyphMap) {
+        faStylesheetGlyphMap = new Map();
+        try {
+            for (const sheet of document.styleSheets) {
+                const owner = sheet.ownerNode;
+                if (owner instanceof Element && owner.id === 'custom-style') continue;
+                const href = String(sheet.href || '');
+                // 跳过本插件与非 FA 的内联样式，只扫描含 FontAwesome 规则的样式表
+                if (owner instanceof Element && owner.tagName === 'STYLE' && !/font\s*awesome/i.test(owner.textContent || '')) {
+                    continue;
+                }
+                if (href && !/font-?awesome|fontawesome|all(\.min)?\.css/i.test(href)) continue;
+                let rules;
+                try {
+                    rules = sheet.cssRules;
+                } catch {
+                    continue;
+                }
+                if (!rules) continue;
+                for (const rule of rules) {
+                    if (!(rule instanceof CSSStyleRule)) continue;
+                    const sel = rule.selectorText || '';
+                    if (!sel.includes('.fa-')) continue;
+                    const faVar = rule.style.getPropertyValue('--fa').trim();
+                    const contentVal = rule.style.getPropertyValue('content').trim();
+                    const resolved =
+                        !isEmptyCssContent(faVar) ? toCssQuotedContent(faVar) : !isEmptyCssContent(contentVal) ? toCssQuotedContent(contentVal) : '';
+                    if (!resolved) continue;
+                    const matches = sel.match(/\.fa-[a-z0-9-]+/gi);
+                    if (!matches) continue;
+                    for (const token of matches) {
+                        const cls = token.slice(1);
+                        if (!FA_STYLE_CLASSES.has(cls) && !FA_MODIFIER_CLASSES.has(cls) && !faStylesheetGlyphMap.has(cls)) {
+                            faStylesheetGlyphMap.set(cls, resolved);
+                        }
+                    }
+                }
+            }
+        } catch {
+            /* 忽略跨域样式表错误 */
+        }
+    }
+    for (const cls of classNames) {
+        const hit = faStylesheetGlyphMap.get(cls);
+        if (hit) return hit;
+    }
+    return '';
+}
+
+function resolveFontAwesomeStyleInfo(iconEl) {
     const classes = [...iconEl.classList];
     const styles = classes.filter(c => FA_STYLE_CLASSES.has(c));
     const names = classes.filter(c => c.startsWith('fa-') && !FA_STYLE_CLASSES.has(c) && !FA_MODIFIER_CLASSES.has(c));
-    if (names.length === 0) return '"\\f12e"';
+
+    const isBrands = classes.includes('fa-brands') || classes.includes('fab');
+    const isRegular = classes.includes('fa-regular') || classes.includes('far');
+    const fontFamily = isBrands
+        ? '"Font Awesome 6 Brands", "Font Awesome 5 Brands", "FontAwesome"'
+        : '"Font Awesome 6 Free", "Font Awesome 5 Free", "FontAwesome"';
+    const fontWeight = isRegular && !isBrands ? '400' : '900';
+
+    if (names.length === 0) return { glyph: '"\\f12e"', fontFamily, fontWeight };
+
+    for (const name of names) {
+        if (BUILTIN_FA_GLYPHS[name]) {
+            return { glyph: BUILTIN_FA_GLYPHS[name], fontFamily, fontWeight };
+        }
+    }
 
     const classStr = [...(styles.length > 0 ? styles : ['fa-solid']), ...names].join(' ');
-    if (faGlyphCache.has(classStr)) return faGlyphCache.get(classStr);
+    if (faGlyphCache.has(classStr)) {
+        return { glyph: faGlyphCache.get(classStr), fontFamily, fontWeight };
+    }
+
+    const fromSheet = getFontAwesomeStylesheetGlyph(names);
+    if (fromSheet) {
+        faGlyphCache.set(classStr, fromSheet);
+        return { glyph: fromSheet, fontFamily, fontWeight };
+    }
 
     let glyph = '"\\f12e"';
+    let resolvedReal = false;
     try {
         const probe = document.createElement('i');
         probe.className = classStr;
@@ -643,25 +893,39 @@ function resolveFontAwesomeGlyph(iconEl) {
         probe.style.cssText =
             'position:fixed;left:-9999px;top:-9999px;visibility:hidden;pointer-events:none;font-size:16px;line-height:1;';
         document.body.appendChild(probe);
-        const raw = getComputedStyle(probe, '::before').content;
+        const pCs = getComputedStyle(probe);
+        const faVar = pCs.getPropertyValue('--fa').trim();
+        const raw = !isEmptyCssContent(faVar) ? faVar : getComputedStyle(probe, '::before').content;
         probe.remove();
-        if (!isEmptyCssContent(raw)) glyph = raw;
+        if (!isEmptyCssContent(raw)) {
+            glyph = toCssQuotedContent(raw) || raw;
+            resolvedReal = true;
+        }
     } catch {
         /* 兜底使用拼图字形 */
     }
-    faGlyphCache.set(classStr, glyph);
-    return glyph;
+    if (resolvedReal || !hasActiveCustomStyle()) {
+        faGlyphCache.set(classStr, glyph);
+    }
+    return { glyph, fontFamily, fontWeight };
+}
+
+function resolveFontAwesomeGlyph(iconEl) {
+    return resolveFontAwesomeStyleInfo(iconEl).glyph;
 }
 
 function clearRailThemeSurface() {
-    if (!rail) return;
-    rail.classList.remove('has-theme-surface');
-    for (const prop of RAIL_THEME_PROPS) rail.style.removeProperty(prop);
+    for (const host of [rail, railPopupMenu]) {
+        if (!host) continue;
+        host.classList.remove('has-theme-surface');
+        for (const prop of RAIL_THEME_PROPS) host.style.removeProperty(prop);
+    }
 }
 
 function clearReadRightThemeSurface() {
-    for (const host of [readLeft, readRight]) {
+    for (const host of [readLeft, readRight, readJumps, readMorePopover]) {
         if (!host) continue;
+        host.classList.remove('has-theme-surface');
         for (const prop of RR_THEME_PROPS) host.style.removeProperty(prop);
     }
 }
@@ -814,61 +1078,66 @@ function syncThemeChromeSurface() {
     const hasUrlImg = /url\(/i.test(sample.bgImage);
     const isHorizontalStrip = hasUrlImg && /repeat-x/i.test(sample.bgRepeat);
 
-    if (!railLocked && rail) {
-        rail.classList.add('has-theme-surface');
+    if (!railLocked && (rail || railPopupMenu)) {
+        const railHosts = [rail, railPopupMenu].filter(Boolean);
+        const setRailProp = (prop, val) => {
+            for (const h of railHosts) {
+                if (val === null || val === undefined || val === '') h.style.removeProperty(prop);
+                else h.style.setProperty(prop, val);
+            }
+        };
+        for (const h of railHosts) h.classList.add('has-theme-surface');
+
         if (sample.bgColorStr) {
-            rail.style.setProperty('--st-theme-rail-bg', sample.bgColorStr);
+            setRailProp('--st-theme-rail-bg', sample.bgColorStr);
         } else {
             // 若社区主题仅写了半透明渐变（如富士山下），以 --sh-bg-rail 托底，防止透出杂乱壁纸
-            rail.style.removeProperty('--st-theme-rail-bg');
+            setRailProp('--st-theme-rail-bg', null);
         }
 
         if (sample.bgImage && !isHorizontalStrip) {
-            rail.style.setProperty('--st-theme-rail-bg-image', sample.bgImage);
-            rail.style.setProperty('--st-theme-rail-bg-size', sample.bgSize || 'cover');
-            rail.style.setProperty('--st-theme-rail-bg-pos', sample.bgPos || 'center');
-            rail.style.setProperty('--st-theme-rail-bg-repeat', sample.bgRepeat || 'no-repeat');
+            setRailProp('--st-theme-rail-bg-image', sample.bgImage);
+            setRailProp('--st-theme-rail-bg-size', sample.bgSize || 'cover');
+            setRailProp('--st-theme-rail-bg-pos', sample.bgPos || 'center');
+            setRailProp('--st-theme-rail-bg-repeat', sample.bgRepeat || 'no-repeat');
         } else {
             // 桌面竖栏不硬塞横向 repeat-x 贴图，保留主题木色/实底，手机横向底栏则 1:1 复刻贴图
-            rail.style.setProperty('--st-theme-rail-bg-image', 'none');
-            rail.style.removeProperty('--st-theme-rail-bg-size');
-            rail.style.removeProperty('--st-theme-rail-bg-pos');
-            rail.style.removeProperty('--st-theme-rail-bg-repeat');
+            setRailProp('--st-theme-rail-bg-image', 'none');
+            setRailProp('--st-theme-rail-bg-size', null);
+            setRailProp('--st-theme-rail-bg-pos', null);
+            setRailProp('--st-theme-rail-bg-repeat', null);
         }
 
         if (isHorizontalStrip && sample.bgImage) {
-            rail.style.setProperty('--st-theme-rail-mob-bg-image', sample.bgImage);
-            rail.style.setProperty('--st-theme-rail-mob-bg-size', sample.bgSize || 'auto 100%');
-            rail.style.setProperty('--st-theme-rail-mob-bg-pos', sample.bgPos || 'left center');
-            rail.style.setProperty('--st-theme-rail-mob-bg-repeat', sample.bgRepeat || 'repeat-x');
+            setRailProp('--st-theme-rail-mob-bg-image', sample.bgImage);
+            setRailProp('--st-theme-rail-mob-bg-size', sample.bgSize || 'auto 100%');
+            setRailProp('--st-theme-rail-mob-bg-pos', sample.bgPos || 'left center');
+            setRailProp('--st-theme-rail-mob-bg-repeat', sample.bgRepeat || 'repeat-x');
         } else {
-            rail.style.removeProperty('--st-theme-rail-mob-bg-image');
-            rail.style.removeProperty('--st-theme-rail-mob-bg-size');
-            rail.style.removeProperty('--st-theme-rail-mob-bg-pos');
-            rail.style.removeProperty('--st-theme-rail-mob-bg-repeat');
+            setRailProp('--st-theme-rail-mob-bg-image', null);
+            setRailProp('--st-theme-rail-mob-bg-size', null);
+            setRailProp('--st-theme-rail-mob-bg-pos', null);
+            setRailProp('--st-theme-rail-mob-bg-repeat', null);
         }
 
-        if (sample.blur) rail.style.setProperty('--st-theme-rail-blur', sample.blur);
-        else rail.style.removeProperty('--st-theme-rail-blur');
-
-        if (sample.borderColor) rail.style.setProperty('--st-theme-rail-border', sample.borderColor);
-        else rail.style.removeProperty('--st-theme-rail-border');
+        setRailProp('--st-theme-rail-blur', sample.blur || null);
+        setRailProp('--st-theme-rail-border', sample.borderColor || null);
 
         // 根据同步出的底板亮度自动保证侧栏文字、分隔线与悬停高对比度（例如深棕木底配暖白字、浅粉蓝渐变底配深灰蓝字）
         if (isLightSurface === true) {
-            rail.style.setProperty('--st-theme-rail-fg', 'rgba(28, 36, 48, 0.94)');
-            rail.style.setProperty('--st-theme-rail-fg2', 'rgba(46, 56, 72, 0.78)');
-            rail.style.setProperty('--st-theme-rail-hover', 'rgba(20, 32, 48, 0.08)');
-            rail.style.setProperty('--st-theme-rail-active-bg', 'rgba(255, 255, 255, 0.68)');
-            rail.style.setProperty('--st-theme-rail-active-fg', 'var(--sh-accent-fg)');
-            rail.style.setProperty('--st-theme-rail-line', 'rgba(28, 36, 48, 0.14)');
+            setRailProp('--st-theme-rail-fg', 'rgba(28, 36, 48, 0.94)');
+            setRailProp('--st-theme-rail-fg2', 'rgba(46, 56, 72, 0.78)');
+            setRailProp('--st-theme-rail-hover', 'rgba(20, 32, 48, 0.08)');
+            setRailProp('--st-theme-rail-active-bg', 'rgba(255, 255, 255, 0.68)');
+            setRailProp('--st-theme-rail-active-fg', 'var(--sh-accent-fg)');
+            setRailProp('--st-theme-rail-line', 'rgba(28, 36, 48, 0.14)');
         } else if (isLightSurface === false) {
-            rail.style.setProperty('--st-theme-rail-fg', 'rgba(248, 246, 242, 0.95)');
-            rail.style.setProperty('--st-theme-rail-fg2', 'rgba(242, 238, 230, 0.80)');
-            rail.style.setProperty('--st-theme-rail-hover', 'rgba(255, 255, 255, 0.12)');
-            rail.style.setProperty('--st-theme-rail-active-bg', 'rgba(255, 255, 255, 0.18)');
-            rail.style.setProperty('--st-theme-rail-active-fg', '#ffffff');
-            rail.style.setProperty('--st-theme-rail-line', 'rgba(255, 255, 255, 0.16)');
+            setRailProp('--st-theme-rail-fg', 'rgba(248, 246, 242, 0.95)');
+            setRailProp('--st-theme-rail-fg2', 'rgba(242, 238, 230, 0.80)');
+            setRailProp('--st-theme-rail-hover', 'rgba(255, 255, 255, 0.12)');
+            setRailProp('--st-theme-rail-active-bg', 'rgba(255, 255, 255, 0.18)');
+            setRailProp('--st-theme-rail-active-fg', '#ffffff');
+            setRailProp('--st-theme-rail-line', 'rgba(255, 255, 255, 0.16)');
         } else {
             for (const p of [
                 '--st-theme-rail-fg',
@@ -878,13 +1147,14 @@ function syncThemeChromeSurface() {
                 '--st-theme-rail-active-fg',
                 '--st-theme-rail-line',
             ]) {
-                rail.style.removeProperty(p);
+                setRailProp(p, null);
             }
         }
     }
 
-    if (!rrLocked && (readLeft || readRight)) {
-        const readHosts = [readLeft, readRight].filter(Boolean);
+    if (!rrLocked && (readLeft || readRight || readJumps || readMorePopover)) {
+        const readHosts = [readLeft, readRight, readJumps, readMorePopover].filter(Boolean);
+        for (const h of readHosts) h.classList.add('has-theme-surface');
         const setReadProp = (prop, val) => {
             for (const h of readHosts) {
                 if (val === null || val === undefined || val === '') h.style.removeProperty(prop);
@@ -982,7 +1252,126 @@ function clearIconAuditAttrs(icon) {
     delete icon.dataset.btuIconFix;
     delete icon.dataset.btuIconSize;
     delete icon.dataset.btuIconMaskBg;
-    icon.style.removeProperty('--btu-fallback-glyph');
+    for (const prop of ICON_AUDIT_STYLE_PROPS) {
+        icon.style.removeProperty(prop);
+    }
+}
+
+function extractGraphicSpecFromCs(srcCs, fallbackColorCs = null) {
+    const bgImage = srcCs.backgroundImage && srcCs.backgroundImage !== 'none' ? srcCs.backgroundImage : '';
+    const maskImage =
+        (srcCs.maskImage && srcCs.maskImage !== 'none' ? srcCs.maskImage : '') ||
+        (srcCs.webkitMaskImage && srcCs.webkitMaskImage !== 'none' ? srcCs.webkitMaskImage : '');
+    const remoteUrls = [...extractRemoteImageUrls(bgImage), ...extractRemoteImageUrls(maskImage)];
+    const hasLocalGraphic = /data:|gradient\(/i.test(bgImage) || /data:|gradient\(/i.test(maskImage);
+    if (remoteUrls.length > 0 && !hasLocalGraphic) {
+        const statuses = remoteUrls.map(u => probeRemoteImageUrl(u));
+        if (statuses.every(s => s === 'error')) return null;
+    }
+
+    const rawPos = String(srcCs.backgroundPosition || '').trim();
+    const isCustomSpritePos =
+        Boolean(rawPos) &&
+        rawPos !== '0% 0%' &&
+        rawPos !== '50% 50%' &&
+        rawPos !== 'center' &&
+        rawPos !== 'center center' &&
+        rawPos !== '0px 0px';
+    const rawBgSize = String(srcCs.backgroundSize || '').trim();
+    const safeBgSize = isCustomSpritePos
+        ? rawBgSize || 'contain'
+        : rawBgSize === 'cover' || rawBgSize === 'contain'
+          ? rawBgSize
+          : bgImage && !/url\(/i.test(bgImage)
+            ? '100% 100%'
+            : 'contain';
+
+    let bgColor = '';
+    if (maskImage) {
+        const parsedBg = parseRgbaStr(srcCs.backgroundColor);
+        if (parsedBg && parsedBg.a >= 0.08) {
+            bgColor = srcCs.backgroundColor;
+        } else {
+            const colorStr = srcCs.color || fallbackColorCs?.color || '';
+            const parsedFg = parseRgbaStr(colorStr);
+            bgColor = parsedFg && parsedFg.a >= 0.08 ? colorStr : 'currentColor';
+        }
+    }
+
+    return {
+        bgImage,
+        bgSize: safeBgSize,
+        bgPos: isCustomSpritePos ? rawPos : 'center',
+        bgRepeat: isCustomSpritePos ? srcCs.backgroundRepeat || 'no-repeat' : 'no-repeat',
+        bgColor,
+        maskImage,
+        filter: srcCs.filter && srcCs.filter !== 'none' ? srcCs.filter : '',
+        borderRadius: srcCs.borderRadius && srcCs.borderRadius !== '0px' ? srcCs.borderRadius : '',
+    };
+}
+
+function readHostIconVisual(icon, surfaceInfo = null) {
+    const toggle = icon.closest('.drawer-toggle');
+    const drawer = toggle?.closest('.drawer');
+    const ownLabels = new Set(
+        [toggle?.dataset?.btuLabel, toggle?.dataset?.btuLabelFull]
+            .map(v => String(v || '').trim())
+            .filter(Boolean),
+    );
+
+    const candidates = [];
+    if (toggle) {
+        candidates.push({ el: toggle, pseudo: '::before', checkLabel: false });
+        candidates.push({ el: toggle, pseudo: '::after', checkLabel: true });
+    }
+    if (drawer) {
+        candidates.push({ el: drawer, pseudo: '::before', checkLabel: false });
+        candidates.push({ el: drawer, pseudo: '::after', checkLabel: false });
+    }
+
+    for (const cand of candidates) {
+        let cs;
+        try {
+            cs = getComputedStyle(cand.el, cand.pseudo);
+        } catch {
+            continue;
+        }
+
+        if (hasRenderedGraphic(cs, true)) {
+            const graphic = extractGraphicSpecFromCs(cs, toggle ? getComputedStyle(toggle) : null);
+            if (graphic) return { kind: 'host-graphic', graphic };
+            continue;
+        }
+
+        if (hasRenderedGlyph(cs, true)) {
+            const text = extractVisibleContentText(cs.content);
+            if (!text) continue;
+            if (cand.checkLabel && ownLabels.has(text.trim())) continue;
+            const fontSize = Number.parseFloat(cs.fontSize);
+            if (Number.isFinite(fontSize) && fontSize < 6) continue;
+            const fgColor = parseRgbaStr(cs.color);
+            let safeColor = '';
+            if (fgColor && fgColor.a >= 0.25) {
+                const lowContrast =
+                    Boolean(surfaceInfo?.repColor) &&
+                    Math.abs(relativeLuminance(fgColor) - relativeLuminance(surfaceInfo.repColor)) < 0.14;
+                if (!lowContrast) safeColor = cs.color;
+            }
+            return {
+                kind: 'host-glyph',
+                glyph: {
+                    content: toCssQuotedContent(cs.content),
+                    text,
+                    fontFamily: cs.fontFamily || '',
+                    fontWeight: cs.fontWeight || '400',
+                    fontStyle: cs.fontStyle || 'normal',
+                    color: safeColor,
+                    textShadow: cs.textShadow && cs.textShadow !== 'none' ? cs.textShadow : '',
+                },
+            };
+        }
+    }
+    return null;
 }
 
 function auditDrawerIcons(surfaceInfo = null) {
@@ -1002,20 +1391,20 @@ function auditDrawerIcons(surfaceInfo = null) {
         hasChildVisual: icon.children.length > 0 || String(icon.textContent || '').trim().length > 0,
     }));
 
-    // 1. 视觉锁定模式（手动关闭同步或启用内置皮肤）：先批量解析缓存字形，再一次性写回 DOM，零循环内重排
+    // 1. 视觉锁定模式（手动关闭同步或启用内置皮肤）：先批量解析防污染 FA 字形，再一次性写回 DOM，零循环内重排
     if (visualLocked) {
-        const glyphs = entries.map(item => (item.hasChildVisual ? '' : resolveFontAwesomeGlyph(item.icon)));
+        const infos = entries.map(item => (item.hasChildVisual ? null : resolveFontAwesomeStyleInfo(item.icon)));
         for (let i = 0; i < entries.length; i++) {
             const { icon, hasChildVisual } = entries[i];
-            delete icon.dataset.btuIconFix;
-            delete icon.dataset.btuIconSize;
-            delete icon.dataset.btuIconMaskBg;
+            clearIconAuditAttrs(icon);
             if (hasChildVisual) {
                 icon.dataset.btuIconKind = 'child';
-                icon.style.removeProperty('--btu-fallback-glyph');
             } else {
+                const info = infos[i];
                 icon.dataset.btuIconKind = 'glyph';
-                icon.style.setProperty('--btu-fallback-glyph', glyphs[i]);
+                icon.style.setProperty('--btu-fallback-glyph', info.glyph);
+                icon.style.setProperty('--btu-fallback-font', info.fontFamily);
+                icon.style.setProperty('--btu-fallback-weight', info.fontWeight);
                 icon.dataset.btuIconFix = 'restore-glyph';
             }
         }
@@ -1024,16 +1413,15 @@ function auditDrawerIcons(surfaceInfo = null) {
 
     // 2. 同步社区主题样式模式：先批量清除旧修复标记以还原真实层叠，再统一读取样式，最后统一写入修复结果
     for (const { icon, hasChildVisual } of entries) {
-        delete icon.dataset.btuIconFix;
-        delete icon.dataset.btuIconSize;
-        delete icon.dataset.btuIconMaskBg;
+        clearIconAuditAttrs(icon);
         if (hasChildVisual) {
             icon.dataset.btuIconKind = 'child';
-            icon.style.removeProperty('--btu-fallback-glyph');
         }
     }
 
     const plannedWrites = [];
+    const hostSampleQueue = [];
+
     for (const { icon, hasChildVisual } of entries) {
         if (hasChildVisual) continue;
 
@@ -1048,24 +1436,28 @@ function auditDrawerIcons(surfaceInfo = null) {
             continue;
         }
 
-        const beforeHasGraphic = hasCssGraphic(beforeCs);
-        const afterHasGraphic = hasCssGraphic(afterCs);
-        const elHasGraphic = hasCssGraphic(elCs);
+        const beforeHasGraphic = hasRenderedGraphic(beforeCs, true);
+        const afterHasGraphic = hasRenderedGraphic(afterCs, true);
+        const elHasGraphic = hasRenderedGraphic(elCs, false);
 
         if (beforeHasGraphic || afterHasGraphic || elHasGraphic) {
-            const remoteUrls = [
-                ...extractRemoteImageUrls(beforeCs.backgroundImage),
-                ...extractRemoteImageUrls(beforeCs.maskImage || beforeCs.webkitMaskImage),
-                ...extractRemoteImageUrls(afterCs.backgroundImage),
-                ...extractRemoteImageUrls(afterCs.maskImage || afterCs.webkitMaskImage),
-                ...extractRemoteImageUrls(elCs.backgroundImage),
-                ...extractRemoteImageUrls(elCs.maskImage || elCs.webkitMaskImage),
-            ];
-            const hasLocalGraphic =
-                /data:|gradient\(/i.test(beforeCs.backgroundImage || '') ||
-                /data:|gradient\(/i.test(beforeCs.maskImage || beforeCs.webkitMaskImage || '') ||
-                /data:|gradient\(/i.test(afterCs.backgroundImage || '') ||
-                /data:|gradient\(/i.test(elCs.backgroundImage || '');
+            const activeGraphicCsList = [
+                beforeHasGraphic ? beforeCs : null,
+                afterHasGraphic ? afterCs : null,
+                elHasGraphic ? elCs : null,
+            ].filter(Boolean);
+            const remoteUrls = [];
+            let hasLocalGraphic = false;
+            for (const gCs of activeGraphicCsList) {
+                const bg = gCs.backgroundImage || '';
+                const mk = gCs.maskImage || gCs.webkitMaskImage || '';
+                for (const u of [...extractRemoteImageUrls(bg), ...extractRemoteImageUrls(mk)]) {
+                    if (!remoteUrls.includes(u)) remoteUrls.push(u);
+                }
+                if (/data:|gradient\(/i.test(bg) || /data:|gradient\(/i.test(mk)) {
+                    hasLocalGraphic = true;
+                }
+            }
 
             if (remoteUrls.length > 0 && !hasLocalGraphic) {
                 const statuses = remoteUrls.map(u => probeRemoteImageUrl(u));
@@ -1075,35 +1467,46 @@ function auditDrawerIcons(surfaceInfo = null) {
                 }
             }
 
-            let fixSize = false;
-            let fixMaskBg = false;
-            if (beforeHasGraphic && icon.getClientRects().length > 0) {
-                const bw = Number.parseFloat(beforeCs.width);
-                const bh = Number.parseFloat(beforeCs.height);
-                if (
-                    beforeCs.display === 'inline' ||
-                    (Number.isFinite(bw) && bw < 4) ||
-                    (Number.isFinite(bh) && bh < 4)
-                ) {
-                    fixSize = true;
-                }
+            let fixSizeTarget = '';
+            let fixMaskBgTarget = '';
+            if (beforeHasGraphic) {
+                if (needsGraphicSizeFix(beforeCs)) fixSizeTarget = 'before';
                 if (hasMaskGraphic(beforeCs)) {
                     const mBg = parseRgbaStr(beforeCs.backgroundColor);
-                    if (!mBg || mBg.a < 0.08) fixMaskBg = true;
+                    if (!mBg || mBg.a < 0.08) fixMaskBgTarget = 'before';
                 }
+            } else if (afterHasGraphic) {
+                if (needsGraphicSizeFix(afterCs)) fixSizeTarget = 'after';
+                if (hasMaskGraphic(afterCs)) {
+                    const mBg = parseRgbaStr(afterCs.backgroundColor);
+                    if (!mBg || mBg.a < 0.08) fixMaskBgTarget = 'after';
+                }
+            } else if (elHasGraphic && hasMaskGraphic(elCs)) {
+                const mBg = parseRgbaStr(elCs.backgroundColor);
+                if (!mBg || mBg.a < 0.08) fixMaskBgTarget = 'el';
             }
-            plannedWrites.push({ icon, kind: 'graphic', fixSize, fixMaskBg });
+
+            plannedWrites.push({ icon, kind: 'graphic', fixSizeTarget, fixMaskBgTarget });
             continue;
         }
 
-        const beforeEmpty = isEmptyCssContent(beforeCs.content);
-        const afterEmpty = isEmptyCssContent(afterCs.content);
-        if (beforeEmpty && afterEmpty) {
+        const beforeHasGlyph = hasRenderedGlyph(beforeCs, true);
+        const afterHasGlyph = hasRenderedGlyph(afterCs, true);
+
+        // 自身三面均无有效图标（如黎曼猜想用 display:none 隐藏 .drawer-icon::before 并将符号画在 .drawer-toggle::before）：进入宿主层采样队列
+        if (!beforeHasGlyph && !afterHasGlyph) {
+            hostSampleQueue.push(icon);
+            continue;
+        }
+
+        const activeCs = beforeHasGlyph ? beforeCs : afterCs;
+        const activeText = extractVisibleContentText(activeCs.content);
+        // 检测全局 font-family 覆盖破坏 FontAwesome 私用区码位（变成豆腐块/空白）
+        if (isPrivateUseGlyph(activeText) && !isFontAwesomeFamily(activeCs.fontFamily)) {
             plannedWrites.push({ icon, kind: 'glyph', fix: 'restore-glyph', needGlyph: true });
             continue;
         }
 
-        const activeCs = !beforeEmpty ? beforeCs : afterCs;
         const fgColor = parseRgbaStr(activeCs.color);
         const fontSize = Number.parseFloat(activeCs.fontSize);
         const isTransparentFg = !fgColor || fgColor.a < 0.08;
@@ -1122,22 +1525,282 @@ function auditDrawerIcons(surfaceInfo = null) {
         });
     }
 
+    // 3. 宿主层（.drawer-toggle / .drawer 伪元素）零闪烁同步采样与归位映射
+    if (hostSampleQueue.length > 0) {
+        holder.dataset.btuIconSampling = '1';
+        try {
+            for (const icon of hostSampleQueue) {
+                const hostVisual = readHostIconVisual(icon, surfaceInfo);
+                if (hostVisual?.kind === 'host-glyph') {
+                    plannedWrites.push({
+                        icon,
+                        kind: 'glyph',
+                        fix: 'host-glyph',
+                        hostGlyph: hostVisual.glyph,
+                    });
+                } else if (hostVisual?.kind === 'host-graphic') {
+                    plannedWrites.push({
+                        icon,
+                        kind: 'graphic',
+                        fix: 'host-graphic',
+                        hostGraphic: hostVisual.graphic,
+                    });
+                } else {
+                    plannedWrites.push({ icon, kind: 'glyph', fix: 'restore-glyph', needGlyph: true });
+                }
+            }
+        } finally {
+            delete holder.dataset.btuIconSampling;
+        }
+    }
+
     for (const plan of plannedWrites) {
-        if (plan.needGlyph) plan.glyph = resolveFontAwesomeGlyph(plan.icon);
+        if (plan.needGlyph) plan.faInfo = resolveFontAwesomeStyleInfo(plan.icon);
     }
 
     for (const plan of plannedWrites) {
         const { icon } = plan;
         icon.dataset.btuIconKind = plan.kind;
-        if (plan.needGlyph) {
-            icon.style.setProperty('--btu-fallback-glyph', plan.glyph);
-        } else {
-            icon.style.removeProperty('--btu-fallback-glyph');
+        if (plan.needGlyph && plan.faInfo) {
+            icon.style.setProperty('--btu-fallback-glyph', plan.faInfo.glyph);
+            icon.style.setProperty('--btu-fallback-font', plan.faInfo.fontFamily);
+            icon.style.setProperty('--btu-fallback-weight', plan.faInfo.fontWeight);
+        }
+        if (plan.hostGlyph) {
+            icon.style.setProperty('--btu-host-glyph', plan.hostGlyph.content);
+            if (plan.hostGlyph.fontFamily) icon.style.setProperty('--btu-host-font', plan.hostGlyph.fontFamily);
+            if (plan.hostGlyph.fontWeight) icon.style.setProperty('--btu-host-weight', plan.hostGlyph.fontWeight);
+            if (plan.hostGlyph.fontStyle) icon.style.setProperty('--btu-host-style', plan.hostGlyph.fontStyle);
+            if (plan.hostGlyph.color) icon.style.setProperty('--btu-host-color', plan.hostGlyph.color);
+            if (plan.hostGlyph.textShadow) icon.style.setProperty('--btu-host-shadow', plan.hostGlyph.textShadow);
+        }
+        if (plan.hostGraphic) {
+            const g = plan.hostGraphic;
+            if (g.bgImage) {
+                icon.style.setProperty('--btu-host-bg-image', g.bgImage);
+                icon.style.setProperty('--btu-host-bg-size', g.bgSize);
+                icon.style.setProperty('--btu-host-bg-pos', g.bgPos);
+                icon.style.setProperty('--btu-host-bg-repeat', g.bgRepeat);
+            }
+            if (g.maskImage) {
+                icon.style.setProperty('--btu-host-mask-image', g.maskImage);
+                icon.style.setProperty('--btu-host-bg-color', g.bgColor || 'currentColor');
+            }
+            if (g.filter) icon.style.setProperty('--btu-host-filter', g.filter);
+            if (g.borderRadius) icon.style.setProperty('--btu-host-radius', g.borderRadius);
         }
         if (plan.fix) icon.dataset.btuIconFix = plan.fix;
-        if (plan.fixSize) icon.dataset.btuIconSize = 'fix';
-        if (plan.fixMaskBg) icon.dataset.btuIconMaskBg = 'fix';
+        if (plan.fixSizeTarget) icon.dataset.btuIconSize = plan.fixSizeTarget;
+        if (plan.fixMaskBgTarget) icon.dataset.btuIconMaskBg = plan.fixMaskBgTarget;
     }
+}
+
+function captureDrawerIconAppearance(drawerEl) {
+    if (!isHtmlElement(drawerEl)) return null;
+    const icon = drawerEl.querySelector(':scope > .drawer-toggle > .drawer-icon');
+    if (!isHtmlElement(icon)) return null;
+    if (icon.dataset.btuIconFix === 'restore-glyph') return null;
+
+    if (icon.children.length > 0) {
+        return { kind: 'child', sourceIcon: icon };
+    }
+
+    let elCs;
+    let beforeCs;
+    let afterCs;
+    try {
+        elCs = getComputedStyle(icon);
+        beforeCs = getComputedStyle(icon, '::before');
+        afterCs = getComputedStyle(icon, '::after');
+    } catch {
+        return null;
+    }
+
+    const srcCs = hasRenderedGraphic(beforeCs, true)
+        ? beforeCs
+        : hasRenderedGraphic(afterCs, true)
+          ? afterCs
+          : hasRenderedGraphic(elCs, false)
+            ? elCs
+            : null;
+
+    if (srcCs) {
+        const graphic = extractGraphicSpecFromCs(srcCs, elCs);
+        return graphic ? { kind: 'graphic', ...graphic } : null;
+    }
+
+    const activeCs = hasRenderedGlyph(beforeCs, true)
+        ? beforeCs
+        : hasRenderedGlyph(afterCs, true)
+          ? afterCs
+          : null;
+    if (activeCs) {
+        const text = extractVisibleContentText(activeCs.content);
+        const isHostGlyph = icon.dataset.btuIconFix === 'host-glyph';
+        const isCustomGlyph = isHostGlyph || (Boolean(text) && !isPrivateUseGlyph(text) && !isFontAwesomeFamily(activeCs.fontFamily));
+        if (isCustomGlyph && text) {
+            const fg = parseRgbaStr(activeCs.color);
+            return {
+                kind: 'custom-glyph',
+                text,
+                fontFamily: activeCs.fontFamily || '',
+                fontWeight: activeCs.fontWeight || '400',
+                fontStyle: activeCs.fontStyle || 'normal',
+                color: fg && fg.a >= 0.2 ? activeCs.color : '',
+                textShadow: activeCs.textShadow && activeCs.textShadow !== 'none' ? activeCs.textShadow : '',
+            };
+        }
+        if (icon.dataset.btuIconFix !== 'restore-color') {
+            const fg = parseRgbaStr(activeCs.color);
+            if (fg && fg.a >= 0.2) {
+                return {
+                    kind: 'glyph',
+                    color: activeCs.color,
+                    textShadow: activeCs.textShadow && activeCs.textShadow !== 'none' ? activeCs.textShadow : '',
+                };
+            }
+        }
+    }
+    return null;
+}
+
+function clearSyncedThemeIcon(slotEl) {
+    if (!isHtmlElement(slotEl)) return;
+    slotEl.classList.remove('has-synced-graphic');
+    slotEl.querySelectorAll(':scope > .st-synced-theme-ico').forEach(el => el.remove());
+    const baseIcon = slotEl.querySelector(':scope > i');
+    if (isHtmlElement(baseIcon)) {
+        baseIcon.hidden = false;
+        baseIcon.style.removeProperty('color');
+        baseIcon.style.removeProperty('text-shadow');
+    }
+}
+
+function applySyncedThemeIcon(slotEl, drawerEl, { syncGlyphColor = true, maskUseCurrentColor = false } = {}) {
+    if (!isHtmlElement(slotEl)) return false;
+    clearSyncedThemeIcon(slotEl);
+    const spec = captureDrawerIconAppearance(drawerEl);
+    if (!spec) return false;
+
+    const baseIcon = slotEl.querySelector(':scope > i');
+    if (spec.kind === 'child') {
+        const host = document.createElement('span');
+        host.className = 'st-synced-theme-ico is-child';
+        host.setAttribute('aria-hidden', 'true');
+        for (const child of spec.sourceIcon.children) {
+            const clone = child.cloneNode(true);
+            if (clone instanceof Element) {
+                clone.removeAttribute('id');
+                clone.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+            }
+            host.appendChild(clone);
+        }
+        if (isHtmlElement(baseIcon)) baseIcon.hidden = true;
+        slotEl.classList.add('has-synced-graphic');
+        slotEl.prepend(host);
+        return true;
+    }
+
+    if (spec.kind === 'graphic') {
+        const box = document.createElement('span');
+        box.className = 'st-synced-theme-ico';
+        box.setAttribute('aria-hidden', 'true');
+        if (spec.bgImage) {
+            box.style.backgroundImage = spec.bgImage;
+            box.style.backgroundSize = spec.bgSize;
+            box.style.backgroundPosition = spec.bgPos;
+            box.style.backgroundRepeat = spec.bgRepeat;
+        }
+        if (spec.maskImage) {
+            box.style.maskImage = spec.maskImage;
+            box.style.webkitMaskImage = spec.maskImage;
+            box.style.maskSize = 'contain';
+            box.style.webkitMaskSize = 'contain';
+            box.style.maskPosition = 'center';
+            box.style.webkitMaskPosition = 'center';
+            box.style.maskRepeat = 'no-repeat';
+            box.style.webkitMaskRepeat = 'no-repeat';
+            box.style.backgroundColor = maskUseCurrentColor ? 'currentColor' : spec.bgColor || 'currentColor';
+        }
+        if (spec.filter) box.style.filter = spec.filter;
+        if (spec.borderRadius) box.style.borderRadius = spec.borderRadius;
+        if (isHtmlElement(baseIcon)) baseIcon.hidden = true;
+        slotEl.classList.add('has-synced-graphic');
+        slotEl.prepend(box);
+        return true;
+    }
+
+    if (spec.kind === 'custom-glyph') {
+        const glyphBox = document.createElement('span');
+        glyphBox.className = 'st-synced-theme-ico is-glyph';
+        glyphBox.setAttribute('aria-hidden', 'true');
+        glyphBox.textContent = spec.text;
+        if (spec.fontFamily) glyphBox.style.fontFamily = spec.fontFamily;
+        if (spec.fontWeight) glyphBox.style.fontWeight = spec.fontWeight;
+        if (spec.fontStyle) glyphBox.style.fontStyle = spec.fontStyle;
+        if (syncGlyphColor && spec.color) glyphBox.style.color = spec.color;
+        if (spec.textShadow) glyphBox.style.textShadow = spec.textShadow;
+        if (isHtmlElement(baseIcon)) baseIcon.hidden = true;
+        slotEl.classList.add('has-synced-graphic');
+        slotEl.prepend(glyphBox);
+        return true;
+    }
+
+    if (spec.kind === 'glyph' && syncGlyphColor && isHtmlElement(baseIcon)) {
+        if (spec.color) baseIcon.style.color = spec.color;
+        if (spec.textShadow) baseIcon.style.textShadow = spec.textShadow;
+        return true;
+    }
+    return false;
+}
+
+function resolveNativeDrawerByModuleId(modId) {
+    if (!modId) return null;
+    const holder = document.getElementById('top-settings-holder');
+    if (!holder) return null;
+    const targetId = modId === 'worldinfo' ? 'WI-SP-button' : modId;
+    if (!BUILTIN_DRAWER_IDS.has(targetId)) return null;
+    const drawer = holder.querySelector(`:scope > #${CSS.escape(targetId)}`);
+    return isHtmlElement(drawer) ? drawer : null;
+}
+
+function syncReadMoreThemeIcons() {
+    if (!readMoreOpen || !readMorePopover) return;
+    const locked = isReadRightVisualLocked();
+    for (const tile of readMorePopover.querySelectorAll('.st-rmore-tile[data-rmore-idx]')) {
+        const slot = tile.querySelector('.st-rmore-ico-wrap');
+        if (!isHtmlElement(slot)) continue;
+        if (locked) {
+            clearSyncedThemeIcon(slot);
+            continue;
+        }
+        const item = readMoreItems[Number(tile.dataset.rmoreIdx)];
+        if (!item) continue;
+        const drawer = item.kind === '3p' ? item.drawer : resolveNativeDrawerByModuleId(item.id);
+        if (drawer) applySyncedThemeIcon(slot, drawer);
+        else clearSyncedThemeIcon(slot);
+    }
+}
+
+function syncWorkspaceRailThemeIcons() {
+    const mrail = document.querySelector('#st-workspace .st-ws-mrail');
+    if (!isHtmlElement(mrail)) return;
+    const locked = isReadRightVisualLocked();
+    for (const btn of mrail.querySelectorAll('.st-ws-mbtn[data-ws-mod]')) {
+        if (!isHtmlElement(btn)) continue;
+        const modId = btn.dataset.wsMod;
+        if (locked) {
+            clearSyncedThemeIcon(btn);
+            continue;
+        }
+        const drawer = resolveNativeDrawerByModuleId(modId);
+        if (drawer) applySyncedThemeIcon(btn, drawer, { syncGlyphColor: false, maskUseCurrentColor: true });
+        else clearSyncedThemeIcon(btn);
+    }
+}
+
+function handleWsRailRendered() {
+    syncWorkspaceRailThemeIcons();
 }
 
 export function syncThemeChromeVisuals({ refreshPalette = false } = {}) {
@@ -1145,6 +1808,8 @@ export function syncThemeChromeVisuals({ refreshPalette = false } = {}) {
     if (refreshPalette) applyThemePalette();
     const surfaceInfo = syncThemeChromeSurface();
     auditDrawerIcons(surfaceInfo);
+    syncReadMoreThemeIcons();
+    syncWorkspaceRailThemeIcons();
 }
 
 let themeSyncNeedsPalette = false;
@@ -1586,11 +2251,8 @@ export function triggerRailQuickTool(source, key, labelHint = '') {
 
 function syncCommunityMenuButtonVisibility() {
     if (!railExtMenuBtn) return;
-    const { community } = collectInputMenuEntries();
-    railExtMenuBtn.hidden = community.length === 0;
-    if (railExtMenuBtn.hidden && activeRailMenu === 'community') {
-        closeRailPopupMenu();
-    }
+    // 扩展快捷菜单内置「管理第三方扩展 / 安装扩展」入口，按钮始终保持可见
+    railExtMenuBtn.hidden = false;
 }
 
 function scheduleSyncInputMenuButtons() {
@@ -1857,14 +2519,27 @@ function renderRailPopupMenu(kind) {
     railMenuItems = items;
 
     const title = kind === 'tt' ? 'TauriTavern 工具' : '扩展快捷菜单';
+    const mgrBarHtml =
+        kind === 'community'
+            ? `<div class="st-rm-mgr-bar">
+                   <button type="button" class="st-rm-mgr-btn" data-rm-act="open-ext-manager" title="查看与管理已安装的第三方扩展">
+                       <i class="fa-solid fa-cubes fa-fw" aria-hidden="true"></i>
+                       <span>管理第三方扩展</span>
+                   </button>
+                   <button type="button" class="st-rm-mgr-install" data-rm-act="install-ext" title="安装新扩展" aria-label="安装新扩展">
+                       <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
+                   </button>
+               </div>`
+            : '';
     railPopupMenu.innerHTML = `
         <div class="st-rm-head">
             <span>${esc(title)}</span>
         </div>
+        ${mgrBarHtml}
         <div class="st-rm-list">
             ${
                 items.length === 0
-                    ? `<div class="st-rm-empty">暂无可用项</div>`
+                    ? `<div class="st-rm-empty">${kind === 'community' ? '暂无扩展快捷项' : '暂无可用项'}</div>`
                     : items
                           .map(
                               (item, i) => `
@@ -2098,8 +2773,46 @@ function syncReadSetOrderAndFold(prefs = getPrefs()) {
         readMoreBtn.hidden = !showMore;
     }
 
+    if (readExpandBtn) {
+        readExpandBtn.hidden = !singleMode || visibleOrdered.length === 0;
+    }
+
+    syncSingleSettingsExpandedState(prefs);
+
     if (readMoreOpen) {
         renderReadMorePopover();
+    }
+}
+
+function isSingleSettingsExpanded(prefs = getPrefs(), vw = window.innerWidth || 390) {
+    return vw <= 768 ? Boolean(prefs.mobReadSettingsExpanded) : prefs.pcReadSettingsExpanded !== false;
+}
+
+function syncSingleSettingsExpandedState(prefs = getPrefs(), { scrollReveal = false } = {}) {
+    if (!readRight) return;
+    if (!singleMode) {
+        readRight.classList.remove('is-set-collapsed');
+        return;
+    }
+    const expanded = isSingleSettingsExpanded(prefs);
+    readRight.classList.toggle('is-set-collapsed', !expanded);
+    if (readExpandBtn) {
+        const label = expanded ? '收起设置项' : '展开设置项';
+        readExpandBtn.title = label;
+        readExpandBtn.setAttribute('aria-label', label);
+        readExpandBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    }
+    if (!expanded && readRightDrawers) {
+        readRightDrawers.scrollLeft = 0;
+    } else if (scrollReveal && expanded && readRightDrawers && window.innerWidth <= 768) {
+        requestAnimationFrame(() => {
+            if (!readRightDrawers) return;
+            const sep = readRightDrawers.querySelector('.st-rr-group-sep');
+            if (isHtmlElement(sep) && readRightDrawers.scrollWidth > readRightDrawers.clientWidth + 4) {
+                const targetLeft = Math.max(0, sep.offsetLeft - 52);
+                readRightDrawers.scrollTo({ left: targetLeft, behavior: 'smooth' });
+            }
+        });
     }
 }
 
@@ -2224,7 +2937,7 @@ function renderReadMorePopover() {
     readMoreItems = [...mainItems, ...hiddenItems, ...thirdPartyItems];
 
     const renderTile = (item, idx) => `
-        <button type="button" class="st-rmore-tile${item.isActive ? ' is-active' : ''}${item.isFolded ? ' is-folded' : ''}" data-rmore-idx="${idx}" title="${esc(item.fullLabel)}">
+        <button type="button" class="st-rmore-tile${item.isActive ? ' is-active' : ''}${item.isFolded ? ' is-folded' : ''}" data-rmore-idx="${idx}"${item.kind === 'core' ? ` data-rmore-mod="${esc(item.id)}"` : ''} title="${esc(item.fullLabel)}">
             <span class="st-rmore-ico-wrap">
                 <i class="${esc(item.icon)}" aria-hidden="true"></i>
             </span>
@@ -2286,6 +2999,7 @@ function renderReadMorePopover() {
         </div>`;
 
     positionReadMorePopover();
+    syncReadMoreThemeIcons();
 }
 
 function toggleReadMorePopover() {
@@ -2762,6 +3476,13 @@ function getReaderLayoutSignature(prefs = getPrefs(), { compact = false, isPcVie
             String(modeState.idleHideSec),
             prefs.readBlankTapMode || 'single',
             prefs.readExitTwoStep !== false ? '1' : '0',
+            isPcViewport
+                ? prefs.pcReadSettingsExpanded !== false
+                    ? '1'
+                    : '0'
+                : prefs.mobReadSettingsExpanded
+                  ? '1'
+                  : '0',
             foldSig,
         ].join('|');
     }
@@ -2863,6 +3584,7 @@ function measureReaderViewport(preViewport = null) {
     const extraCount =
         (readFavBtn && !readFavBtn.hidden && !readFavBtn.classList.contains('st-btu-folded') ? 1 : 0) +
         (readSettingsBtn && !readSettingsBtn.classList.contains('st-btu-folded') ? 1 : 0) +
+        (readNotifBtn && !readNotifBtn.hidden ? 1 : 0) +
         (readMoreBtn && !readMoreBtn.hidden ? 1 : 0);
     const setCount = Math.max(3, visibleDrawers + extraCount);
     const allNavBtns = readLeft?.querySelectorAll('.st-rl-btn').length || 5;
@@ -3009,7 +3731,7 @@ function updateSingleBarLayout(viewport) {
         readRight.style.setProperty('--st-rr-top', '0px');
         readRight.style.setProperty('--st-rr-width', '100%');
         readRight.style.setProperty('--st-rr-max-w', '100vw');
-        readRight.style.setProperty('--st-rr-max-h', `${56 + safeTop}px`);
+        readRight.style.setProperty('--st-rr-max-h', `${48 + safeTop}px`);
     } else {
         const insetX = 8;
         pcBarLeft = Math.max(8, Math.round(barLeftRaw) + insetX);
@@ -3023,13 +3745,13 @@ function updateSingleBarLayout(viewport) {
         readRight.style.setProperty('--st-rr-top', '8px');
         readRight.style.setProperty('--st-rr-width', 'auto');
         readRight.style.setProperty('--st-rr-max-w', `${maxWidthPx}px`);
-        readRight.style.setProperty('--st-rr-max-h', '62px');
+        readRight.style.setProperty('--st-rr-max-h', '58px');
     }
     readRight.style.setProperty('--st-rr-bottom', 'auto');
 
     // #st-read-left = 隐藏态左上角极简「>」，中心坐标与展开态「<」图标严格重合
-    const microLeft = isMob ? 7 : pcBarLeft + 8;
-    const microTop = isMob ? safeTop + 7 : 14;
+    const microLeft = isMob ? 6 : pcBarLeft + 10;
+    const microTop = isMob ? safeTop + 4 : 16;
     readLeft.style.setProperty('--st-rl-left', `${microLeft}px`);
     readLeft.style.setProperty('--st-rl-right', 'auto');
     readLeft.style.setProperty('--st-rl-top', `${microTop}px`);
@@ -3845,11 +4567,12 @@ function scrollChatBottom() {
 /* 挂载 / 模式切换 / 卸载                                               */
 /* ------------------------------------------------------------------ */
 
-export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenReaderNotes } = {}) {
+export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenReaderNotes, onOpenExtensionsManager } = {}) {
     if (rail || document.getElementById('st-rail')) return;
     onOpenShelfCb = onOpenShelf || null;
     onCharDetailCb = onCharDetail || null;
     onOpenReaderNotesCb = onOpenReaderNotes || null;
+    onOpenExtensionsManagerCb = onOpenExtensionsManager || null;
 
     /* 1. 首页导航栏（桌面左栏保持核心图标 / 手机底栏整合顶栏为单按钮 + TT/社区扩展合并按钮） */
     const showTtTools = isTauriTavern();
@@ -3888,7 +4611,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
                        </button>`
                     : ''
             }
-            <button type="button" class="st-rail-item is-ext-menu" data-act="community-menu" title="扩展快捷菜单" aria-label="扩展快捷菜单" hidden>
+            <button type="button" class="st-rail-item is-ext-menu" data-act="community-menu" title="扩展快捷菜单" aria-label="扩展快捷菜单">
                 <i class="fa-solid fa-wand-magic-sparkles"></i>
                 <span class="st-rail-text">插件</span>
             </button>
@@ -3967,11 +4690,13 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
     readRight.innerHTML = `
         <div class="st-rr-panel">
             <div class="st-rr-dock-row">
-                <div class="st-rr-top-nav" aria-label="退出与角色详情">
+                <div class="st-rr-top-nav" aria-label="返回书架">
                     <button type="button" class="st-rr-top-back" data-act="go-shelf" title="退出到角色卡书架" aria-label="退出">
                         <i class="fa-solid fa-chevron-left"></i>
                         <span class="st-rr-dock-lbl">退出</span>
                     </button>
+                </div>
+                <div class="st-rr-drawers">
                     <button type="button" class="st-rr-char-chip" data-act="char-detail" title="角色详情与存档" aria-label="角色详情">
                         <img class="st-rr-char-avatar" alt="" hidden>
                         <span class="st-rr-char-fallback" aria-hidden="true"><i class="fa-regular fa-id-card"></i></span>
@@ -3981,21 +4706,28 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
                         <i class="fa-regular fa-bookmark" aria-hidden="true"></i>
                         <span class="st-rr-dock-lbl">书签</span>
                     </button>
-                </div>
-                <div class="st-rr-drawers">
+                    <button type="button" class="st-rr-btn st-rr-notif-btn" data-act="open-notifications" title="通知中心" aria-label="通知中心" hidden>
+                        <i class="fa-regular fa-bell" aria-hidden="true"></i>
+                        <span class="st-notif-dot" hidden aria-hidden="true"></span>
+                        <span class="st-rr-dock-lbl">通知</span>
+                    </button>
+                    <button type="button" class="st-rr-btn st-rr-more-btn" data-act="toggle-more" title="更多设置与扩展" aria-label="更多设置" hidden>
+                        <i class="fa-solid fa-ellipsis" aria-hidden="true"></i>
+                        <span class="st-rr-dock-lbl">更多</span>
+                    </button>
+                    <span class="st-rr-group-sep" aria-hidden="true"></span>
                     <button type="button" class="st-rr-btn st-rr-fav-btn" data-act="favorites" title="收藏的设置" aria-label="收藏的设置">
                         <i class="fa-solid fa-star"></i>
                         <span class="st-rr-dock-lbl">收藏</span>
                     </button>
                     <button type="button" class="st-rr-btn st-rr-settings-btn" data-act="settings" title="界面设置" aria-label="界面设置">
                         <i class="fa-solid fa-gear"></i>
-                        <span class="st-rr-dock-lbl">设置</span>
+                        <span class="st-rr-dock-lbl">界面设置</span>
                     </button>
                 </div>
                 <div class="st-rr-tail">
-                    <button type="button" class="st-rr-btn st-rr-more-btn" data-act="toggle-more" title="更多设置与扩展" aria-label="更多设置" hidden>
-                        <i class="fa-solid fa-ellipsis"></i>
-                        <span class="st-rr-dock-lbl">更多</span>
+                    <button type="button" class="st-rr-expand-btn" data-act="toggle-read-expand" title="展开设置项" aria-label="展开设置项" aria-expanded="false" hidden>
+                        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
                     </button>
                 </div>
             </div>
@@ -4034,7 +4766,10 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
     readCharFallback = readRight.querySelector('.st-rr-char-fallback');
     readFavBtn = readRight.querySelector('[data-act="favorites"]');
     readSettingsBtn = readRight.querySelector('[data-act="settings"]');
+    readNotifBtn = readRight.querySelector('[data-act="open-notifications"]');
+    readNotifDot = readNotifBtn?.querySelector('.st-notif-dot') || null;
     readMoreBtn = readRight.querySelector('[data-act="toggle-more"]');
+    readExpandBtn = readRight.querySelector('[data-act="toggle-read-expand"]');
 
     readCharAvatar?.addEventListener('error', () => {
         if (readCharAvatar) readCharAvatar.hidden = true;
@@ -4062,6 +4797,19 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
     railExtMenuBtn?.addEventListener('click', () => toggleRailPopupMenu('community'));
 
     railPopupMenu.addEventListener('click', event => {
+        const mgrBtn = event.target.closest('[data-rm-act]');
+        if (mgrBtn) {
+            const act = mgrBtn.dataset.rmAct;
+            closeRailPopupMenu();
+            if (act === 'open-ext-manager') {
+                closeThirdPartyNativeDrawers();
+                onOpenExtensionsManagerCb?.();
+            } else if (act === 'install-ext') {
+                closeThirdPartyNativeDrawers();
+                onOpenExtensionsManagerCb?.({ openInstall: true });
+            }
+            return;
+        }
         const btn = event.target.closest('[data-rm-idx]');
         if (!btn) return;
         const idx = Number(btn.dataset.rmIdx);
@@ -4109,12 +4857,46 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
         openWorkspace('st-ui-settings');
     });
 
+    readNotifBtn?.addEventListener('click', () => {
+        closeThirdPartyNativeDrawers();
+        closeReadMorePopover();
+        if (!singleMode && edgeMode) setEdgeCollapsed(true);
+        openNotificationCenter();
+    });
+
+    unsubReadNotifBadge?.();
+    unsubReadNotifBadge = onNotificationBadgeChange(snap => {
+        if (readNotifBtn) {
+            readNotifBtn.hidden = !snap.enabled;
+            readNotifBtn.title = snap.showDot ? `通知中心（${snap.unreadCount} 条未读）` : '通知中心';
+        }
+        if (readNotifDot) {
+            readNotifDot.hidden = !snap.showDot;
+            readNotifDot.classList.toggle('is-error', Boolean(snap.hasError));
+        }
+        if (readLeft) {
+            readLeft.classList.toggle('has-notif-dot', Boolean(snap.showDot));
+            readLeft.classList.toggle('has-notif-err', Boolean(snap.showDot && snap.hasError));
+        }
+    });
+
     readMoreBtn?.addEventListener('click', () => {
         toggleReadMorePopover();
     });
 
+    readExpandBtn?.addEventListener('click', () => {
+        if (!singleMode) return;
+        const isMob = (window.innerWidth || 390) <= 768;
+        const key = isMob ? 'mobReadSettingsExpanded' : 'pcReadSettingsExpanded';
+        const next = !isSingleSettingsExpanded(getPrefs());
+        setPref(key, next);
+        syncSingleSettingsExpandedState(getPrefs(), { scrollReveal: next });
+        scheduleSingleIdleHide();
+        if (readMoreOpen) positionReadMorePopover();
+    });
+
     readRight.addEventListener('click', event => {
-        const btn = event.target.closest('.st-rr-top-nav [data-act]');
+        const btn = event.target.closest('[data-act="go-shelf"], [data-act="char-detail"], [data-act="reader-notes"]');
         if (!btn) return;
         const act = btn.dataset.act;
         if (act === 'go-shelf') {
@@ -4340,6 +5122,7 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
         if (sendForm) formResizeObserver.observe(sendForm);
     }
     window.addEventListener('resize', handleWindowResize, { passive: true });
+    window.addEventListener('btu:ws-rail-rendered', handleWsRailRendered);
     document.addEventListener('scroll', handleMobRailWorkspaceScroll, { passive: true, capture: true });
 }
 
@@ -4411,6 +5194,7 @@ export function unmountChrome() {
         inputMenuSyncRaf = 0;
     }
     window.removeEventListener('resize', handleWindowResize);
+    window.removeEventListener('btu:ws-rail-rendered', handleWsRailRendered);
     document.removeEventListener('scroll', handleMobRailWorkspaceScroll, true);
     document.removeEventListener('pointerdown', handleChatAreaTap);
     document.removeEventListener('pointerdown', handleReadDoubleTapDown);
@@ -4488,9 +5272,14 @@ export function unmountChrome() {
     readRightDrawers = null;
     readCharAvatar = null;
     readCharFallback = null;
+    unsubReadNotifBadge?.();
+    unsubReadNotifBadge = null;
     readFavBtn = null;
     readSettingsBtn = null;
+    readNotifBtn = null;
+    readNotifDot = null;
     readMoreBtn = null;
+    readExpandBtn = null;
     readMorePopover = null;
     readMoreOpen = false;
     readMoreItems = [];
@@ -4498,6 +5287,7 @@ export function unmountChrome() {
     onOpenShelfCb = null;
     onCharDetailCb = null;
     onOpenReaderNotesCb = null;
+    onOpenExtensionsManagerCb = null;
     singleMode = false;
     singleCollapsed = false;
     edgeMode = false;

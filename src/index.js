@@ -14,6 +14,7 @@ import {
     destroyShelf,
     refreshShelf,
     openShelf,
+    openBatchLoreModal,
     closeShelf,
     resetToLibrary,
     ensureWelcomeStateOnHome,
@@ -59,6 +60,8 @@ import {
     openImporterLazy,
     closeImporterLazy,
     isImporterOpenLazy,
+    openExtensionsManagerLazy,
+    handleExtensionsManagerBackLazy,
     openDetailLazy,
     openCurrentDetailLazy,
     configureWorkspaceLazy,
@@ -79,6 +82,7 @@ import {
 } from './ui/lazy-loader.js';
 import { mountReaderMarks, unmountReaderMarks, hydrateMountedMarkedMessages } from './ui/reader-marks.js';
 import { applySkin, refreshSkinTokens, unmountSkin, syncSkinFx, getBootVeilBg, onSkinApplied } from './themes/engine.js';
+import { syncQrAutoHide, unmountQrAutoHide } from './themes/qr-autohide.js';
 import {
     migrateLegacyNativeThemeIfNeeded,
     refreshBuiltinNativeThemeIfOutdated,
@@ -93,9 +97,15 @@ import {
     handleUpdaterModalBack,
     unmountUpdater,
 } from './ui/updater.js';
+import {
+    mountNotifications,
+    unmountNotifications,
+    openNotificationCenter,
+    handleNotificationCenterBack,
+} from './ui/notifications.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '0.10.0';
+const VERSION = '0.11.0';
 const BUILD_ID = typeof __BTU_BUILD_TAG__ !== 'undefined' ? __BTU_BUILD_TAG__ : `${VERSION}+${Date.now().toString(36)}`;
 const IS_DEV_BUILD = typeof __BTU_DEV__ !== 'undefined' ? __BTU_DEV__ : false;
 const MODULE_URL = import.meta.url;
@@ -181,8 +191,10 @@ function installBackNavigation() {
         handleReaderToolsBack: handleReaderToolsBackLazy,
         handleOnboardingBack: handleOnboardingBackLazy,
         handleUpdaterModalBack,
+        handleNotificationCenterBack,
         isImporterOpen: isImporterOpenLazy,
         closeImporter: closeImporterLazy,
+        handleExtensionsManagerBack: handleExtensionsManagerBackLazy,
         handleShelfModalBack,
         handleWorkspaceBack: handleWorkspaceBackLazy,
         closeThirdPartyNativeDrawers,
@@ -445,11 +457,13 @@ async function bootstrap() {
         document.documentElement.classList.add('st-modern-root');
         document.body.classList.add('st-modern', 'st-shelf-open');
         hydratePrefsFromSyncStore();
+        mountNotifications();
         const applyRuntimePrefs = prefs => {
             void syncFastBlurLazy({
                 enabled: Boolean(prefs?.experimentalFastBlur),
                 radius: prefs?.fastBlurStrength,
             });
+            syncQrAutoHide(Boolean(prefs?.readQrAutoHide));
             const fxLvl = prefs?.fxLevel || 'dynamic';
             if (document.body && document.body.dataset.fxLevel !== fxLvl) {
                 refreshSkinTokens(prefs?.skin);
@@ -506,6 +520,11 @@ async function bootstrap() {
                 void mountWorldInfoLazy(stage, {
                     ...opts,
                     onOpenBatchImport: () => void openImporterLazy(),
+                    onBindEmbeddedWorlds: () =>
+                        void openBatchLoreModal({
+                            scope: 'all',
+                            onDone: () => void refreshWorldInfoIfLoaded(),
+                        }),
                     onOpenCharDetail: idx => void openDetailLazy(idx, { tab: 'chats' }),
                 });
             },
@@ -521,6 +540,7 @@ async function bootstrap() {
             onOpenShelf: () => void openShelf(),
             onCharDetail: () => void openCurrentDetailLazy({ tab: 'chats' }),
             onOpenReaderNotes: tab => void openReaderDrawerLazy(tab),
+            onOpenExtensionsManager: opts => void openExtensionsManagerLazy(opts),
         });
 
         mountReaderMarks({
@@ -593,6 +613,11 @@ async function bootstrap() {
         } catch {
             /* 忽略 */
         }
+        try {
+            unmountNotifications();
+        } catch {
+            /* 忽略 */
+        }
         removeStyles();
         removeBootVeil();
         clearTimeout(state.skinSettleTimer);
@@ -602,11 +627,12 @@ async function bootstrap() {
         state.unsubSkinApplied?.();
         state.unsubSkinApplied = null;
         uninstallNativeThemeChangeListener();
+        unmountQrAutoHide();
         unmountSkin();
         uninstallBackNavigation();
         uninstallWelcomeGuard();
         document.documentElement.classList.remove('st-modern-root');
-        document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-modal-open', 'st-skin-popup', 'st-vgrid-scrolling');
+        document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-modal-open', 'st-skin-popup', 'st-vgrid-scrolling', 'st-qr-autohide');
         state.booted = false;
     }
 }
@@ -623,17 +649,19 @@ function unmount() {
     uninstallWelcomeGuard();
     unbindEvents();
     unmountUpdater();
+    unmountNotifications();
     destroyShelf();
     unmountReaderMarks();
     endLazyRuntime();
     unmountChrome();
     document.documentElement.classList.remove('st-modern-root');
-    document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup', 'st-fast-blur', 'st-vgrid-scrolling');
+    document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup', 'st-fast-blur', 'st-vgrid-scrolling', 'st-qr-autohide');
     state.unsubFastBlurPrefs?.();
     state.unsubFastBlurPrefs = null;
     state.unsubSkinApplied?.();
     state.unsubSkinApplied = null;
     uninstallNativeThemeChangeListener();
+    unmountQrAutoHide();
     unmountSkin();
     resetThemePaletteCache();
     delete document.body.dataset.stThemeTone;
@@ -664,10 +692,13 @@ const api = {
     isDevBuild: IS_DEV_BUILD,
     ctx: getCtx,
     openShelf,
+    openBatchLoreModal,
     closeShelf,
     openWorkspace: openWorkspaceLazy,
     closeWorkspace: closeWorkspaceLazy,
     openImporter: openImporterLazy,
+    openExtensionsManager: openExtensionsManagerLazy,
+    openNotificationCenter,
     openReaderNotes: openReaderDrawerLazy,
     syncReadingAnchors,
     checkForUpdate,
