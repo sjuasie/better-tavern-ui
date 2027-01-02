@@ -2737,8 +2737,9 @@ body.st-modern .st-wi-title-in {
     padding: 0 10px;
     border: 1px solid var(--sh-line);
     border-radius: var(--st-r-sm);
-    background: var(--sh-bg-card);
-    color: var(--sh-fg);
+    background-color: var(--sh-bg-card) !important;
+    background-image: none !important;
+    color: var(--sh-fg) !important;
     font-family: inherit;
     font-size: var(--st-fs-lg);
     font-weight: 600;
@@ -2916,8 +2917,9 @@ body.st-modern .st-wi-field select {
     padding: 0 9px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
-    background: var(--sh-bg-card);
-    color: var(--sh-fg);
+    background-color: var(--sh-bg-card) !important;
+    background-image: none !important;
+    color: var(--sh-fg) !important;
     font-family: inherit;
     font-size: var(--st-fs-md);
     outline: 0;
@@ -2935,8 +2937,9 @@ body.st-modern .st-wi-textarea:focus {
 
 body.st-modern .st-wi-field input:disabled,
 body.st-modern .st-wi-field select:disabled {
-    background: var(--sh-bg-input);
-    color: var(--sh-fg3);
+    background-color: var(--sh-bg-input) !important;
+    color: var(--sh-fg3) !important;
+    filter: none !important;
     cursor: not-allowed;
 }
 
@@ -3088,8 +3091,11 @@ body.st-modern .st-wi-textarea {
     padding: 13px 14px 20px;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
-    background: var(--sh-bg-main);
-    color: var(--sh-fg);
+    background-color: var(--sh-bg-main) !important;
+    background-image: none !important;
+    color: var(--sh-fg) !important;
+    text-shadow: none !important;
+    filter: none !important;
     font-family: inherit;
     font-size: var(--st-fs-md);
     line-height: 1.8;

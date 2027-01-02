@@ -1,12 +1,591 @@
 /* ------------------------------------------------------------------
- * BetterTavern UI · 纸质主题（文库纸 / 暮色纸）书卷质感微调
- * （6-ID 图标掩膜引擎已统一收口至 chrome.css [data-skin-icon-set='editorial']）
+ * BetterTavern UI · 纸质主题（晴日窗边风铃 × 日轻青春线圈笔记本）
+ *
+ * 视觉体系：
+ *   1. 全站外壳统一采用「晴日学生横线笔记本 + 莫兰迪彩色索引贴签 + 拍立得手账卡片」语言；
+ *   2. 桌面宽屏在书架与阅读页边缘呈现轻摆矢量玻璃风铃与稀疏樱瓣微风（零 WebGL、休眠自动暂停）；
+ *   3. 严格作用域隔离：全部顶层规则以 body.st-modern 为前缀，切离或卸载零残留；
+ *   4. 严守社区兼容契约 #2：绝不对 #st-rail / .st-rail-drawers / #top-settings-holder / html / body
+ *      施加 backdrop-filter / filter / transform / contain，滚动区卡片零 backdrop-filter。
  * ------------------------------------------------------------------ */
 
-body.st-modern[data-sh-skin='paper'] #st-shelf .st-book {
-    box-shadow: 0 2px 6px rgba(32, 28, 22, 0.1), inset 2px 0 0 rgba(255, 255, 255, 0.25);
+/* ==================================================================
+ * 一、四层精准对齐晴日窗边微风舞台（#st-paper-fx）
+ *     仅在阅读页桌面宽屏「窗边课桌」模式下激活，书架页保持纯粹洁净
+ * ================================================================== */
+
+@keyframes st-pp-chime-left {
+    0%,
+    100% {
+        transform: rotate(-1.25deg);
+    }
+    46% {
+        transform: rotate(1.45deg);
+    }
+    74% {
+        transform: rotate(-0.55deg);
+    }
 }
 
+@keyframes st-pp-chime-right {
+    0%,
+    100% {
+        transform: rotate(-1.05deg);
+    }
+    52% {
+        transform: rotate(1.2deg);
+    }
+}
+
+@keyframes st-pp-curtain-left {
+    0%,
+    100% {
+        transform: rotate(0deg) skewX(0deg) scaleX(1);
+    }
+    42% {
+        transform: rotate(0.75deg) skewX(-1.15deg) scaleX(1.012);
+    }
+    72% {
+        transform: rotate(0.2deg) skewX(-0.35deg) scaleX(1.003);
+    }
+}
+
+@keyframes st-pp-curtain-right {
+    0%,
+    100% {
+        transform: rotate(0deg) skewX(0deg) scaleX(1.01);
+    }
+    50% {
+        transform: rotate(0.55deg) skewX(-0.95deg) scaleX(1.022);
+    }
+}
+
+@keyframes st-pp-sun-breathe {
+    0%,
+    100% {
+        opacity: 0.10;
+    }
+    50% {
+        opacity: 0.22;
+    }
+}
+
+body.st-modern #st-paper-fx {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    user-select: none;
+    overflow: hidden;
+    display: none;
+    z-index: 1;
+}
+
+/* 阅读页「全部界面」下位于 z:1（覆盖 body::before 静态底图，处于立绘 z:2 与笔记本 #sheld z:30 之下） */
+body.st-modern:not(.st-shelf-open)[data-rd-skin='paper']:not([data-fx-level='off']) #st-paper-fx.is-active {
+    display: block;
+    z-index: 1;
+}
+
+/* 书架页保持纯粹清爽手账质感，不叠加动态图层 */
+body.st-modern.st-shelf-open #st-paper-fx {
+    display: none !important;
+}
+
+body.st-modern #st-paper-fx .st-pp-stage {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100vw, calc(100dvh * 1408 / 734));
+    height: max(100dvh, calc(100vw * 734 / 1408));
+    transform: translate(-50%, -50%);
+}
+
+body.st-modern #st-paper-fx .st-pp-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+    user-select: none;
+}
+
+body.st-modern #st-paper-fx .st-pp-base {
+    z-index: 1;
+}
+
+body.st-modern #st-paper-fx .st-pp-sunlight {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    background:
+        radial-gradient(ellipse 38% 48% at 14% 8%, rgba(255, 249, 224, 0.72), transparent 68%),
+        radial-gradient(ellipse 32% 46% at 92% 10%, rgba(255, 252, 236, 0.65), transparent 66%);
+    animation: st-pp-sun-breathe 14s ease-in-out infinite;
+    will-change: opacity;
+}
+
+body.st-modern #st-paper-fx .st-pp-props {
+    z-index: 3;
+}
+
+body.st-modern #st-paper-fx .st-pp-curtain {
+    z-index: 4;
+    will-change: transform;
+}
+
+/* 右侧双片白纱窗帘：按中缝 88.6% 精准切分，各自绕顶边轻拂 */
+body.st-modern #st-paper-fx .st-pp-curtain-l {
+    clip-path: inset(0 11.4% 0 60%);
+    transform-origin: 83.5% 0%;
+    animation: st-pp-curtain-left 10.6s ease-in-out infinite;
+}
+
+body.st-modern #st-paper-fx .st-pp-curtain-r {
+    clip-path: inset(0 0 0 88.6%);
+    transform-origin: 100% 0%;
+    animation: st-pp-curtain-right 12.8s ease-in-out -4.2s infinite;
+}
+
+body.st-modern #st-paper-fx .st-pp-chime {
+    z-index: 5;
+    will-change: transform;
+}
+
+/* 左近右远两枚实绘玻璃风铃：按挂绳顶端点精准分轴轻摆 */
+body.st-modern #st-paper-fx .st-pp-chime-l {
+    clip-path: inset(0 50% 0 0);
+    transform-origin: 8.9% 0%;
+    animation: st-pp-chime-left 7.8s ease-in-out infinite;
+}
+
+body.st-modern #st-paper-fx .st-pp-chime-r {
+    clip-path: inset(0 0 0 50%);
+    transform-origin: 91.6% 0%;
+    animation: st-pp-chime-right 9.6s ease-in-out -3.1s infinite;
+}
+
+/* 暂停 / 静态 / 关闭微风时所有图层瞬间定格在完整优美画面，零 GPU 持续消耗 */
+body.st-modern #st-paper-fx.is-paused :is(.st-pp-sunlight, .st-pp-curtain, .st-pp-chime) {
+    animation-play-state: paused !important;
+}
+
+body.st-modern #st-paper-fx.is-no-breeze .st-pp-sunlight,
+body.st-modern #st-paper-fx.is-static .st-pp-sunlight {
+    opacity: 0.14;
+}
+
+@media (max-width: 1000px) {
+    body.st-modern #st-paper-fx {
+        display: none !important;
+    }
+}
+
+/* ==================================================================
+ * 二、晴日手账书架首页（#st-shelf）
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='paper'] #st-shelf {
+    background-color: var(--sh-bg-main);
+    background-image: linear-gradient(160deg, #faf6ec 0%, #f1e9da 100%);
+}
+
+/* 窗边课桌模式：顶部与角落极轻柔透出晴日暖阳氛围，同时保持书架极高可读性 */
+body.st-modern[data-sh-skin='paper'][data-paper-backdrop='desk'] #st-shelf {
+    background-image:
+        linear-gradient(180deg, rgba(250, 246, 236, 0.86) 0%, rgba(250, 246, 236, 0.90) 48%, rgba(246, 240, 228, 0.93) 100%),
+        var(--pp-scene-url);
+    background-size: cover;
+    background-position: center center;
+}
+
+/* 顶栏：国誉 Campus 风格红/晴蓝细双眉线 + 清爽手账徽章 */
 body.st-modern[data-sh-skin='paper'] #st-shelf .st-topbar {
-    border-bottom-style: solid;
+    background: rgba(253, 250, 243, 0.94);
+    border-bottom: 1px solid rgba(230, 139, 120, 0.45);
+    box-shadow:
+        0 2px 0 rgba(250, 246, 236, 0.95),
+        0 3px 0 rgba(74, 128, 168, 0.22),
+        0 4px 12px rgba(78, 62, 42, 0.05);
+}
+
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-brand-mark {
+    border-radius: 9px;
+    background: linear-gradient(145deg, #5690b8, #42769d);
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(74, 128, 168, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-brand-name {
+    color: var(--sh-fg);
+    letter-spacing: 0.02em;
+}
+
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-top-search {
+    background: #fffdf8;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: 10px;
+    box-shadow: inset 0 1px 2px rgba(78, 62, 42, 0.05);
+}
+
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-top-search:focus-within {
+    border-color: var(--sh-accent);
+    box-shadow: 0 0 0 3px var(--sh-ring);
+}
+
+/* 左侧分类栏：手账索引便利贴目录（沿用框架响应式抽屉，仅补细化圆角选中态） */
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-col-item {
+    border-radius: 8px;
+    border: 1px solid transparent;
+    transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-col-item.is-active {
+    background: #fffdf8;
+    border-color: rgba(74, 128, 168, 0.34);
+    box-shadow: 0 2px 6px rgba(74, 128, 168, 0.08);
+    color: var(--sh-accent-fg);
+    font-weight: 600;
+}
+
+/* 书架主区：柔和学生横线纸底（横线极淡不抢眼，清晰衬托卡片） */
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-main {
+    background-color: rgba(250, 246, 236, 0.72);
+    background-image: repeating-linear-gradient(
+        180deg,
+        transparent 0 31px,
+        rgba(148, 132, 110, 0.09) 31px 32px
+    );
+}
+
+/* 续读横幅卡：晴日手账书签便签条 */
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-resume-btn {
+    background: linear-gradient(135deg, #fffdf8 0%, #f5f9fc 100%);
+    border: 1px solid rgba(74, 128, 168, 0.28);
+    border-left: 3.5px solid var(--pp-coral);
+    border-radius: 10px;
+    box-shadow: 0 2px 8px rgba(78, 62, 42, 0.07);
+}
+
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-resume-btn:hover {
+    border-color: var(--sh-accent);
+    border-left-color: var(--pp-coral);
+    box-shadow: 0 5px 14px rgba(74, 128, 168, 0.14);
+}
+
+/* 角色书架卡片：日轻拍立得 × 文库书册感（纯白纸边 + 书脊微光 + 纸叠切口影） */
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-book {
+    border-radius: 4px 10px 10px 4px;
+    border: 1px solid rgba(162, 145, 122, 0.34);
+    background: #fffdf8;
+    box-shadow:
+        2px 2px 0 #efe8da,
+        3px 3px 0 rgba(162, 145, 122, 0.28),
+        0 4px 12px rgba(74, 58, 40, 0.09);
+    transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-book::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 9px;
+    pointer-events: none;
+    z-index: 2;
+    background: linear-gradient(
+        90deg,
+        rgba(42, 34, 24, 0.14) 0,
+        rgba(255, 255, 255, 0.26) 2.5px,
+        rgba(42, 34, 24, 0.06) 5.5px,
+        transparent 9px
+    );
+}
+
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-book-card:hover .st-book {
+    transform: translateY(-3px);
+    border-color: rgba(74, 128, 168, 0.56);
+    box-shadow:
+        2px 3px 0 #f4eee2,
+        3px 4px 0 rgba(74, 128, 168, 0.28),
+        0 10px 22px rgba(62, 52, 38, 0.14);
+}
+
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-row {
+    background: #fffdf8;
+    border: 1px solid var(--sh-line);
+    border-radius: 10px;
+    box-shadow: 0 1px 4px rgba(78, 62, 42, 0.05);
+}
+
+body.st-modern[data-sh-skin='paper'] #st-shelf .st-row:hover {
+    border-color: var(--sh-sel-line);
+    background: #fffefb;
+}
+
+/* 按钮与分段切换：清透手账文具感（主按钮与组合主按钮保持白字晴蓝底） */
+body.st-modern[data-sh-skin='paper'] :is(.st-btn-primary, #st-shelf .st-split-btn) {
+    background: linear-gradient(180deg, #548bb3 0%, #44799f 100%);
+    border-color: #3f7297;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(74, 128, 168, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+body.st-modern[data-sh-skin='paper'] .st-btn-primary:hover {
+    background: linear-gradient(180deg, #4b81a9 0%, #3a6e94 100%);
+}
+
+body.st-modern[data-sh-skin='paper'] :is(.st-btn-ghost, #st-shelf .st-width-btn, #st-shelf .st-sort-btn) {
+    background: #fffdf8;
+    border-color: var(--sh-line-strong);
+    box-shadow: 0 1px 2px rgba(78, 62, 42, 0.05);
+}
+
+body.st-modern[data-sh-skin='paper'] :is(.st-btn-ghost, #st-shelf .st-width-btn, #st-shelf .st-sort-btn):hover {
+    border-color: var(--sh-accent);
+    background: #f4f8fb;
+}
+
+body.st-modern[data-sh-skin='paper'] .st-seg {
+    background: #ede6d8;
+    border: 1px solid var(--sh-line);
+    border-radius: 9px;
+}
+
+body.st-modern[data-sh-skin='paper'] .st-seg button.is-active {
+    background: #fffdf8;
+    color: var(--sh-accent-fg);
+    box-shadow: 0 1px 4px rgba(78, 62, 42, 0.10);
+}
+
+/* ==================================================================
+ * 三、导航栏选中态点缀（底色与手机端底栏显隐完全交由 chrome.css 框架令牌驱动）
+ *     严守契约 #2：绝不对 #st-rail 本体覆写 background/border，避免破坏手机底栏自动隐藏
+ * ================================================================== */
+
+@media (min-width: 769px) {
+    body.st-modern[data-sh-skin='paper'] #st-rail .st-rail-item.is-active::before {
+        background: #fffdf8;
+        box-shadow:
+            0 0 0 1px rgba(74, 128, 168, 0.30),
+            0 2px 6px rgba(74, 128, 168, 0.12);
+    }
+
+    body.st-modern[data-sh-skin='paper'] #st-rail#st-rail#st-rail#st-rail #top-settings-holder > .drawer > .drawer-toggle > .drawer-icon.openIcon {
+        background: #fffdf8;
+        border-radius: 10px;
+        box-shadow:
+            0 0 0 1px rgba(74, 128, 168, 0.30),
+            0 2px 6px rgba(74, 128, 168, 0.12);
+    }
+
+    body.st-modern[data-sh-skin='paper'] #st-workspace .st-ws-panel {
+        border: 1px solid rgba(162, 145, 122, 0.42);
+        box-shadow:
+            0 0 0 4px rgba(202, 166, 126, 0.38),
+            0 18px 48px rgba(62, 48, 32, 0.22);
+    }
+}
+
+/* ==================================================================
+ * 四、工作台设置页 & 世界书活页工作室（#st-workspace / .st-wi-studio）
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-ws-mbtn.is-active {
+    background: #fffdf8;
+    border-color: rgba(74, 128, 168, 0.34);
+    color: var(--sh-accent-fg);
+    box-shadow: 0 2px 6px rgba(74, 128, 168, 0.09);
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-ws-head {
+    background: #fcf8f0;
+    border-bottom: 1px solid rgba(230, 139, 120, 0.34);
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-ws-stage:not(.is-worldinfo) {
+    background-color: var(--sh-bg-main);
+    background-image: repeating-linear-gradient(
+        180deg,
+        transparent 0 31px,
+        rgba(148, 132, 110, 0.07) 31px 32px
+    );
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace :is(.st-set-card, .st-ws-sec-block) {
+    background: #fffdf8;
+    border: 1px solid var(--sh-line-strong);
+    border-radius: 11px;
+    box-shadow: 0 2px 8px rgba(78, 62, 42, 0.06);
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-set-card-head {
+    border-bottom: 1px dashed var(--sh-line-strong);
+}
+
+/* 设置页 6 大分组标题图标：与全站日轻手账细线双色图标集保持同一画风，望图标生义 */
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-set-card-title-row > i:is(.fa-palette, .fa-book-open, .fa-sliders, .fa-bell, .fa-flask, .fa-gear) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    flex: none;
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-set-card-title-row > i:is(.fa-palette, .fa-book-open, .fa-sliders, .fa-bell, .fa-flask, .fa-gear)::before {
+    content: '' !important;
+    display: inline-block !important;
+    width: 20px !important;
+    height: 20px !important;
+    background: var(--sh-accent) !important;
+    -webkit-mask-image: var(--pp-set-ico) !important;
+    mask-image: var(--pp-set-ico) !important;
+    -webkit-mask-repeat: no-repeat !important;
+    mask-repeat: no-repeat !important;
+    -webkit-mask-position: center !important;
+    mask-position: center !important;
+    -webkit-mask-size: contain !important;
+    mask-size: contain !important;
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-set-card-title-row > i.fa-palette::before {
+    --pp-set-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M12 3.4c-4.9 0-8.6 3.7-8.6 8.5 0 4.6 3.6 8.3 8.1 8.3 1.4 0 2.3-.9 2.3-2 0-.6-.2-1.1-.6-1.5-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8h2c2.3 0 4.1-1.7 4.1-4.1 0-3.7-3.8-6.1-8.6-6.1Z' fill='%23000' fill-opacity='.15' stroke='%23000' stroke-width='1.45' stroke-linejoin='round'/%3E%3Ccircle cx='7.8' cy='10.8' r='1.15' fill='%23000'/%3E%3Ccircle cx='10.8' cy='7.8' r='1.15' fill='%23000'/%3E%3Ccircle cx='15' cy='8.4' r='1.15' fill='%23000'/%3E%3Ccircle cx='16.8' cy='11.4' r='1.15' fill='%23000'/%3E%3C/svg%3E");
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-set-card-title-row > i.fa-book-open::before {
+    --pp-set-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M3.4 5.4h5.4c1.8 0 3.2 1.1 3.2 2.6v11c-.9-.9-2-1.4-3.2-1.4H3.4V5.4Z' fill='%23000' fill-opacity='.15' stroke='%23000' stroke-width='1.45' stroke-linejoin='round'/%3E%3Cpath d='M20.6 5.4h-5.4c-1.8 0-3.2 1.1-3.2 2.6v11c.9-.9 2-1.4 3.2-1.4h5.4V5.4Z' fill='%23000' fill-opacity='.08' stroke='%23000' stroke-width='1.45' stroke-linejoin='round'/%3E%3Cpath d='M15 5.4v6.6l1.5-1.2 1.5 1.2V5.4' fill='%23000' fill-opacity='.3' stroke='%23000' stroke-width='1.25' stroke-linejoin='round'/%3E%3Cpath d='M5.6 9.4h3.2M5.6 12.6h2.6' stroke='%23000' stroke-opacity='.65' stroke-width='1.2' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-set-card-title-row > i.fa-sliders::before {
+    --pp-set-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M3.6 6.4h3.8M12 6.4h8.4M3.6 12h9.4M17.6 12h2.8M3.6 17.6h2.8M11 17.6h9.4' stroke='%23000' stroke-width='1.45' stroke-linecap='round'/%3E%3Ccircle cx='9.7' cy='6.4' r='2.3' fill='%23000' fill-opacity='.2' stroke='%23000' stroke-width='1.45'/%3E%3Ccircle cx='15.3' cy='12' r='2.3' fill='%23000' fill-opacity='.2' stroke='%23000' stroke-width='1.45'/%3E%3Ccircle cx='8.7' cy='17.6' r='2.3' fill='%23000' fill-opacity='.2' stroke='%23000' stroke-width='1.45'/%3E%3C/svg%3E");
+}
+
+/* 消息通知 · 玻璃风铃气质铃铛（清晰铃身 + 垂挂短册感铃舌） */
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-set-card-title-row > i.fa-bell::before {
+    --pp-set-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M12 2.8v2' stroke='%23000' stroke-width='1.4' stroke-linecap='round'/%3E%3Cpath d='M6.4 12.2a5.6 5.6 0 1 1 11.2 0c0 2 .6 3.1 1.4 3.9H5c.8-.8 1.4-1.9 1.4-3.9Z' fill='%23000' fill-opacity='.16' stroke='%23000' stroke-width='1.45' stroke-linejoin='round'/%3E%3Cpath d='M9.4 9.2c.5-1.1 1.4-1.7 2.5-1.9' stroke='%23000' stroke-opacity='.5' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpath d='M12 16.1v1.8M10.4 18h3.2l.4 3.1h-4l.4-3.1Z' fill='%23000' fill-opacity='.24' stroke='%23000' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-set-card-title-row > i.fa-flask::before {
+    --pp-set-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M9 3.6h6M10.2 3.6v5.2l-5 8.5a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3l-5-8.5V3.6' stroke='%23000' stroke-width='1.45' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M6.8 15.2c1.8-.9 3.4.6 5.2 0s3.4-.9 5.2 0l1.4 2.4a1.6 1.6 0 0 1-1.4 2.4H6.8a1.6 1.6 0 0 1-1.4-2.4l1.4-2.4Z' fill='%23000' fill-opacity='.2'/%3E%3Ccircle cx='10.4' cy='16.4' r='.9' fill='%23000' fill-opacity='.65'/%3E%3Ccircle cx='13.6' cy='17.6' r='1.1' fill='%23000' fill-opacity='.55'/%3E%3C/svg%3E");
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-set-card-title-row > i.fa-gear::before {
+    --pp-set-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M10.4 3.4h3.2l.6 2.1c.6.2 1.2.5 1.7.9l2.1-.6 1.6 2.8-1.5 1.6c.1.6.1 1.2 0 1.8l1.5 1.6-1.6 2.8-2.1-.6c-.5.4-1.1.7-1.7.9l-.6 2.1h-3.2l-.6-2.1c-.6-.2-1.2-.5-1.7-.9l-2.1.6-1.6-2.8 1.5-1.6a6.4 6.4 0 0 1 0-1.8L4.4 8.6 6 5.8l2.1.6c.5-.4 1.1-.7 1.7-.9l.6-2.1Z' fill='%23000' fill-opacity='.15' stroke='%23000' stroke-width='1.4' stroke-linejoin='round'/%3E%3Ccircle cx='12' cy='12' r='3' fill='%23000' fill-opacity='.2' stroke='%23000' stroke-width='1.4'/%3E%3C/svg%3E");
+}
+
+body.st-modern[data-sh-skin='paper'] #st-workspace .st-set-group-list {
+    background: #faf6ec;
+    border-color: var(--sh-line);
+}
+
+/* 世界书工作室：彩色索引活页设定本 + 纯净防漏黑稿纸编辑框 */
+body.st-modern[data-sh-skin='paper'] .st-wi-studio {
+    background: #faf6ec;
+}
+
+body.st-modern[data-sh-skin='paper'] .st-wi-ed-banner {
+    background: #f5efe2;
+    border-bottom: 1px solid rgba(230, 139, 120, 0.36);
+}
+
+body.st-modern[data-sh-skin='paper'] .st-wi-gcol {
+    background: #f6f0e4;
+}
+
+body.st-modern[data-sh-skin='paper'] .st-wi-nav-item.is-active,
+body.st-modern[data-sh-skin='paper'] .st-wi-gitem.is-active {
+    background: #fffdf8;
+    border-color: rgba(74, 128, 168, 0.34);
+    box-shadow: 0 2px 6px rgba(74, 128, 168, 0.08);
+}
+
+body.st-modern[data-sh-skin='paper'] .st-wi-bcard,
+body.st-modern[data-sh-skin='paper'] .st-wi-eitem {
+    background: #fffdf8;
+    border-color: var(--sh-line);
+    box-shadow: 0 1px 4px rgba(78, 62, 42, 0.05);
+}
+
+body.st-modern[data-sh-skin='paper'] .st-wi-eitem.is-active {
+    background: #f3f8fc;
+    border-color: rgba(74, 128, 168, 0.40);
+    box-shadow: 0 2px 6px rgba(74, 128, 168, 0.10);
+}
+
+body.st-modern[data-sh-skin='paper'] .st-wi-card {
+    background: #f8f3e8;
+    border-color: var(--sh-line-strong);
+    box-shadow: 0 2px 6px rgba(78, 62, 42, 0.05);
+}
+
+body.st-modern[data-sh-skin='paper'] .st-wi-content-card {
+    background: #fffdf8;
+    border-color: var(--sh-line-strong);
+}
+
+body.st-modern[data-sh-skin='paper'] .st-wi-textarea {
+    background-color: #fffdf8 !important;
+    background-image: none !important;
+    color: #2a2f37 !important;
+    border: 1px solid rgba(154, 138, 116, 0.38) !important;
+    border-radius: 8px !important;
+    box-shadow: inset 0 1px 3px rgba(78, 62, 42, 0.05) !important;
+    line-height: 1.85;
+}
+
+body.st-modern[data-sh-skin='paper'] .st-wi-textarea:focus {
+    border-color: var(--sh-accent) !important;
+    box-shadow: 0 0 0 3px var(--sh-ring) !important;
+}
+
+body.st-modern[data-sh-skin='paper'] :is(.st-wi-title-in, .st-wi-field input[type='text'], .st-wi-field input[type='number'], .st-wi-field select) {
+    background-color: #fffdf8 !important;
+    color: #2a2f37 !important;
+    border-color: rgba(154, 138, 116, 0.36) !important;
+}
+
+body.st-modern[data-sh-skin='paper'] .st-wi-field :is(input, select):disabled {
+    background-color: #efe9dc !important;
+    color: #8c949f !important;
+    filter: none !important;
+}
+
+/* ==================================================================
+ * 五、弹窗、详情、阅读划词栏与原生弹窗手账统一
+ * ================================================================== */
+
+body.st-modern[data-sh-skin='paper'] :is(
+    #st-detail .st-d-card,
+    #st-import-modal .st-imp-card,
+    #st-ext-manager .st-em-card,
+    #st-read-sel-bar,
+    #st-read-note-pop,
+    #st-read-drawer
+) {
+    border-color: rgba(154, 138, 116, 0.38);
+    box-shadow: 0 12px 32px rgba(72, 58, 40, 0.16);
+}
+
+body.st-modern.st-skin-popup[data-popup-skin='paper'] :is(dialog.popup, .popup, #dialogue_popup, #world_popup) {
+    border: 1px solid rgba(154, 138, 116, 0.42) !important;
+    box-shadow: 0 14px 36px rgba(72, 58, 40, 0.18) !important;
+}
+
+body.st-modern.st-skin-popup[data-popup-skin='paper'] :is(dialog.popup, .popup, #dialogue_popup) .popup-button-ok {
+    background-color: var(--pp-coral) !important;
+    border-color: var(--pp-coral) !important;
+    color: #ffffff !important;
+}
+
+@media (max-width: 768px) {
+    body.st-modern[data-sh-skin='paper'] #st-shelf .st-book {
+        border-radius: 8px;
+        box-shadow: 0 2px 8px rgba(74, 58, 40, 0.09);
+    }
+
+    body.st-modern[data-sh-skin='paper'] #st-shelf .st-book::after {
+        display: none;
+    }
 }

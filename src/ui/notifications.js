@@ -1,16 +1,18 @@
 /**
- * 现代消息通知与通知中心（Notifications v1.1）
+ * 现代消息通知与通知中心（Notifications v1.2）
  *
  * 设计要点：
  *   1. 原位代理 window.toastr 方法（不替换 window.toastr 引用，完整兼容酒馆助手沙箱、
- *      action-loader / vectors 进度 DOM 句柄、options.onclick、escapeHtml 与原生 <dialog> Top Layer）；
- *      关闭设置项或停用插件时 100% 还原原生 toastr。
- *   2. 纯内存环形队列（上限 150 条，不碰 localStorage / settings.json，退出或刷新页面自动清空），
+ *      action-loader / vectors 进度 DOM 句柄、options.onclick、动态 $toast.on('click')、
+ *      escapeHtml 与原生 <dialog> Top Layer）；关闭设置项或停用插件时 100% 还原原生 toastr。
+ *   2. 含可执行点击回调（options.onclick / 动态绑定 click / 内含交互按钮或链接）的通知默认持久显示，
+ *      不自动超时、不被普通通知顶掉、不被免打扰吞掉；点击时严格先执行目标程序，再关闭通知。
+ *   3. 纯内存环形队列（上限 150 条，不碰 localStorage / settings.json，退出或刷新页面自动清空），
  *      每条记录实时标记产生位置（首页 / 角色卡 / 群聊 / 临时对话）。
- *   3. 电脑端最多同屏展示 2 条，复用酒馆原生 6 方位位置设置，横向滑入 + 平滑推挤；
+ *   4. 电脑端普通通知最多同屏展示 2 条，复用酒馆原生 6 方位位置设置，横向滑入 + 平滑推挤；
  *      手机端模仿安卓顶部横幅（单条 + 叠卡折叠），左右滑动清除，上滑/下拉进入通知中心；
- *      点击消息弹窗默认清除（可在设置中切换为「进入通知中心并展开」），桌面划选文字时不触发关闭。
- *   4. 接管酒馆斜杠命令报错冗余详情弹窗，改为通知中心内完整等宽排版展开与一键复制。
+ *      点击普通消息弹窗默认清除（可在设置中切换为「进入通知中心并展开」），桌面划选文字时不触发关闭。
+ *   5. 接管酒馆斜杠命令报错冗余详情弹窗，改为通知中心内完整等宽排版展开与一键复制。
  */
 
 import { esc as escapeHtml, isHtmlElement } from '../shelf/util.js';
@@ -360,6 +362,60 @@ function hasTextSelectionInside(container) {
     }
 }
 
+function hasJQueryClickHandler(el) {
+    if (!el) return false;
+    try {
+        const jq = globalThis.jQuery;
+        if (typeof jq?._data !== 'function') return false;
+        const events = jq._data(el, 'events');
+        return Boolean(events?.click?.length);
+    } catch {
+        return false;
+    }
+}
+
+function hasInteractiveElement(rootEl) {
+    if (!rootEl || !isHtmlElement(rootEl)) return false;
+    if (typeof rootEl.onclick === 'function' || rootEl.hasAttribute('onclick') || hasJQueryClickHandler(rootEl)) {
+        return true;
+    }
+    if (rootEl.querySelector('a[href], button, [onclick], [role="button"]')) {
+        return true;
+    }
+    const nodes = rootEl.querySelectorAll('*');
+    const limit = Math.min(nodes.length, 64);
+    for (let i = 0; i < limit; i += 1) {
+        const node = nodes[i];
+        if (typeof node.onclick === 'function' || hasJQueryClickHandler(node)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function hasInteractiveRawHtml(rawHtml, escapeFlag) {
+    if (escapeFlag || !rawHtml || typeof rawHtml !== 'string') return false;
+    if (!/<(?:a\b|button\b)|on(?:click|pointerup|mouseup)\s*=|role\s*=\s*['"]button['"]/i.test(rawHtml)) {
+        return false;
+    }
+    const box = document.createElement('div');
+    box.innerHTML = rawHtml;
+    return hasInteractiveElement(box);
+}
+
+function isFormInputTarget(target) {
+    return Boolean(target?.closest?.('input:not([type="button"]):not([type="submit"]), textarea, select'));
+}
+
+function invokeExternalOnClick(rec, card, event) {
+    if (!rec?.hasExternalOnClick || typeof rec.options?.onclick !== 'function') return;
+    try {
+        rec.options.onclick.call(card || rec.toastEl || null, event);
+    } catch (err) {
+        console.error('[BetterTavern UI] toast onclick error:', err);
+    }
+}
+
 function flashCopySuccess(btn) {
     if (!btn) return;
     const ico = btn.querySelector('i');
@@ -439,7 +495,7 @@ function markRecordRead(rec) {
 }
 
 function markRecordMissed(rec) {
-    if (!rec || rec.isSticky || rec.read) return;
+    if (!rec || rec.isPersistent || rec.read) return;
     if (!rec.missed) {
         rec.missed = true;
         notifyBadgeState();
@@ -487,8 +543,8 @@ function findRecentDuplicate(level, titleText, plainText) {
     if (mobileCurrent) activeCandidates.push(mobileCurrent);
     for (const item of activeCandidates) {
         if (
-            !item.isSticky &&
-            !item.hasExternalOnClick &&
+            !item.isPersistent &&
+            !item.isActionable &&
             item.level === level &&
             item.titleText === titleText &&
             item.plainText === plainText
@@ -499,8 +555,8 @@ function findRecentDuplicate(level, titleText, plainText) {
     const latest = history[0];
     if (
         latest &&
-        !latest.isSticky &&
-        !latest.hasExternalOnClick &&
+        !latest.isPersistent &&
+        !latest.isActionable &&
         latest.level === level &&
         latest.titleText === titleText &&
         latest.plainText === plainText &&
@@ -511,11 +567,52 @@ function findRecentDuplicate(level, titleText, plainText) {
     return null;
 }
 
+function findActiveActionableDuplicate(level, titleText, plainText) {
+    for (const item of stickyActive) {
+        if (
+            item.isActionable &&
+            item.hasExternalOnClick &&
+            !item.domMessageNode &&
+            !item.dismissed &&
+            item.toastEl?.isConnected &&
+            item.level === level &&
+            item.titleText === titleText &&
+            item.plainText === plainText
+        ) {
+            return item;
+        }
+    }
+    return null;
+}
+
 /* ------------------------------------------------------------------ */
 /* Top Layer / Popover 管理（避免被原生 <dialog> 压住）                */
 /* ------------------------------------------------------------------ */
 
+function pruneDetachedToasts() {
+    for (const list of [stickyActive, desktopActive]) {
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+            const item = list[i];
+            if (item.toastEl && !item.toastEl.isConnected) {
+                clearToastTimer(item);
+                item.dismissed = true;
+                item.slotEl?.remove();
+                item.slotEl = null;
+                item.toastEl = null;
+                list.splice(i, 1);
+            }
+        }
+    }
+    if (mobileCurrent && mobileCurrent.toastEl && !mobileCurrent.toastEl.isConnected) {
+        clearToastTimer(mobileCurrent);
+        mobileCurrent.dismissed = true;
+        mobileCurrent.toastEl = null;
+        mobileCurrent = null;
+    }
+}
+
 function hasAnyVisibleToast() {
+    pruneDetachedToasts();
     return (
         desktopActive.length > 0 ||
         stickyActive.length > 0 ||
@@ -574,7 +671,7 @@ function clearToastTimer(rec) {
 }
 
 function startToastTimer(rec, onExpire, durationOverride) {
-    if (!rec || rec.isSticky) return;
+    if (!rec || rec.isPersistent) return;
     clearToastTimer(rec);
     const ms = durationOverride ?? rec.remainingMs ?? rec.durationMs;
     if (!Number.isFinite(ms) || ms <= 0) return;
@@ -591,14 +688,14 @@ function startToastTimer(rec, onExpire, durationOverride) {
 }
 
 function pauseToastTimer(rec) {
-    if (!rec || rec.isSticky || !rec.timerId) return;
+    if (!rec || rec.isPersistent || !rec.timerId) return;
     const elapsed = performance.now() - (rec.timerStartedAt || performance.now());
     rec.remainingMs = Math.max(800, (rec.remainingMs || rec.durationMs) - elapsed);
     clearToastTimer(rec);
 }
 
 function resumeToastTimer(rec, onExpire) {
-    if (!rec || rec.isSticky || rec.dismissed) return;
+    if (!rec || rec.isPersistent || rec.dismissed) return;
     if (rec.expanded) return;
     if (rec.toastEl && hasTextSelectionInside(rec.toastEl)) return;
     const nextMs = Math.max(1200, rec.remainingMs || rec.extendedMs || 1800);
@@ -689,9 +786,10 @@ function dismissDesktopToast(rec, { reason = 'manual', markRead = true } = {}) {
     clearToastTimer(rec);
     rec.dismissed = true;
 
-    const list = rec.isSticky ? stickyActive : desktopActive;
-    const idx = list.indexOf(rec);
-    if (idx >= 0) list.splice(idx, 1);
+    const sIdx = stickyActive.indexOf(rec);
+    if (sIdx >= 0) stickyActive.splice(sIdx, 1);
+    const dIdx = desktopActive.indexOf(rec);
+    if (dIdx >= 0) desktopActive.splice(dIdx, 1);
 
     if (reason === 'timeout' || reason === 'evict') {
         markRecordMissed(rec);
@@ -743,6 +841,128 @@ function updateDesktopToastCountBadge(rec) {
     }
 }
 
+/**
+ * 处理 slot 捕获到的冒泡点击事件：
+ * 因监听器挂在父级 slot 上，目标子元素与 card 本体上的第三方 click 回调会严格先于此处执行，
+ * 随后由本函数统一执行 options.onclick（若有）并按语义关闭通知。
+ */
+function bindSlotClickDismiss(slot, card, rec) {
+    slot.addEventListener('click', e => {
+        if (rec.suppressNextClick) {
+            rec.suppressNextClick = false;
+            return;
+        }
+        if (rec.dismissed) return;
+        if (e.target.closest('.st-nt-acts, .st-nt-more-btn, [data-act="close"]')) return;
+        if (hasTextSelectionInside(card)) return;
+        if (isFormInputTarget(e.target)) return;
+
+        // 1. 显式 options.onclick：先执行程序，再关闭通知（内部 <a>/<button>/<u> 同样放行触发）
+        if (rec.hasExternalOnClick) {
+            markRecordRead(rec);
+            invokeExternalOnClick(rec, card, e);
+            if (!rec.dismissed) {
+                dismissDesktopToast(rec, { reason: 'manual', markRead: true });
+            }
+            return;
+        }
+
+        // 2. 动态绑定到 $toast 或消息内交互元素的回调：外部回调已于冒泡前执行完毕，此处再关闭
+        if (rec.hasDynamicExternalClick) {
+            markRecordRead(rec);
+            if (rec.options?.tapToDismiss !== false && !rec.dismissed) {
+                dismissDesktopToast(rec, { reason: 'manual', markRead: true });
+            }
+            return;
+        }
+
+        // 3. 纯常驻进度通知（timeOut <= 0 且无外部点击程序）：不因误点关闭，由关闭按钮或 toastr.clear 控制
+        if (rec.isTimeOutSticky) {
+            return;
+        }
+
+        // 4. 普通定时通知：内部链接/按钮放行，其余按用户偏好清除或进入通知中心
+        if (e.target.closest('a, button, input')) return;
+        if (getClickAction() === 'open') {
+            const targetId = rec.id;
+            dismissDesktopToast(rec, { reason: 'manual', markRead: true });
+            openNotificationCenter({ highlightId: targetId });
+        } else {
+            dismissDesktopToast(rec, { reason: 'manual', markRead: true });
+        }
+    });
+}
+
+/**
+ * 第三方脚本在 toastr.info() 返回后再调用 $toast.on('click', fn) / card.addEventListener('click', fn)
+ * 时，将其无损升级为持久交互通知（保留原 DOM 节点身份与全部事件监听）。
+ */
+function promoteToActionableToast(rec) {
+    if (!rec || rec.dismissed || rec.isActionable) return;
+    clearToastTimer(rec);
+    rec.isActionable = true;
+    rec.hasDynamicExternalClick = true;
+    rec.isPersistent = true;
+    rec.isSticky = true;
+    rec.read = false;
+
+    const card = rec.toastEl;
+    if (!card || !card.isConnected) return;
+
+    card.classList.add('is-sticky', 'is-actionable', 'is-clickable');
+    card.classList.remove('has-fold');
+
+    if (mobileCurrent === rec) {
+        mobileCurrent = null;
+        if (!stickyActive.includes(rec)) stickyActive.push(rec);
+        ensureContainers();
+        const slot = document.createElement('div');
+        slot.className = 'st-nt-slot is-in';
+        const inner = document.createElement('div');
+        inner.className = 'st-nt-slot-inner';
+        inner.appendChild(card);
+        slot.appendChild(inner);
+        rec.slotEl = slot;
+        bindSlotClickDismiss(slot, card, rec);
+        stickyListEl.appendChild(slot);
+        card.classList.add('is-in');
+        syncStackPopoverLayer({ promote: true });
+        return;
+    }
+
+    const dIdx = desktopActive.indexOf(rec);
+    if (dIdx >= 0) desktopActive.splice(dIdx, 1);
+    if (!stickyActive.includes(rec)) stickyActive.push(rec);
+
+    if (rec.slotEl && stickyListEl && rec.slotEl.parentElement !== stickyListEl) {
+        stickyListEl.appendChild(rec.slotEl);
+    }
+    syncOverflowPill();
+    syncStackPopoverLayer({ promote: true });
+}
+
+function attachDynamicClickWatcher(card, msgEl, rec) {
+    if (!card || rec.isActionable) return;
+    const origAdd = card.addEventListener.bind(card);
+    card.addEventListener = function (type, listener, options) {
+        if (type === 'click' && typeof listener === 'function' && !rec.dismissed && !rec.isActionable) {
+            promoteToActionableToast(rec);
+        }
+        return origAdd(type, listener, options);
+    };
+
+    queueMicrotask(() => {
+        if (rec.dismissed || rec.isActionable || !card.isConnected) return;
+        if (
+            typeof card.onclick === 'function' ||
+            hasJQueryClickHandler(card) ||
+            (msgEl && hasInteractiveElement(msgEl))
+        ) {
+            promoteToActionableToast(rec);
+        }
+    });
+}
+
 function buildDesktopToastSlot(rec) {
     const meta = LEVEL_META[rec.level] || LEVEL_META.info;
     const slot = document.createElement('div');
@@ -751,13 +971,16 @@ function buildDesktopToastSlot(rec) {
     const inner = document.createElement('div');
     inner.className = 'st-nt-slot-inner';
 
+    const isPureSticky = rec.isTimeOutSticky && !rec.isActionable;
+    const isClickable = rec.isActionable || !isPureSticky;
+
     const card = document.createElement('div');
-    card.className = `st-nt-card st-shell-root is-${rec.level}${rec.isSticky ? ' is-sticky' : ' is-clickable'}`;
+    card.className = `st-nt-card st-shell-root is-${rec.level}${rec.isPersistent ? ' is-sticky' : ''}${rec.isActionable ? ' is-actionable' : ''}${isClickable ? ' is-clickable' : ''}`;
     card.setAttribute('role', rec.level === 'error' || rec.level === 'warning' ? 'alert' : 'status');
     card.setAttribute('aria-live', rec.level === 'error' ? 'assertive' : 'polite');
 
-    const showCopy = !rec.isSticky;
-    const showClose = !rec.isSticky || rec.options?.closeButton !== false;
+    const showCopy = !isPureSticky;
+    const showClose = rec.isActionable || !rec.isTimeOutSticky || rec.options?.closeButton !== false;
 
     card.innerHTML = `
         <span class="st-nt-bar" aria-hidden="true"></span>
@@ -804,6 +1027,14 @@ function buildDesktopToastSlot(rec) {
 
     renderMessageInto(msgEl, rec, { allowLiveNode: true });
 
+    if (!rec.isActionable && hasInteractiveElement(msgEl)) {
+        rec.hasDynamicExternalClick = true;
+        rec.isActionable = true;
+        rec.isPersistent = true;
+        rec.isSticky = true;
+        card.classList.add('is-sticky', 'is-actionable', 'is-clickable');
+    }
+
     if (rec.count > 1) {
         const dup = document.createElement('span');
         dup.className = 'st-nt-dup';
@@ -841,32 +1072,10 @@ function buildDesktopToastSlot(rec) {
         }
     });
 
-    // 点击弹窗：按偏好清除或进入通知中心并放大（划选文字时不误触发）
-    if (!rec.isSticky) {
-        card.addEventListener('click', e => {
-            if (e.target.closest('.st-nt-acts, .st-nt-more-btn, a, button, input')) return;
-            if (hasTextSelectionInside(card)) return;
+    // 在父级 slot 绑定冒泡点击处理，保证外部监听先执行再关闭
+    bindSlotClickDismiss(slot, card, rec);
 
-            if (rec.hasExternalOnClick) {
-                markRecordRead(rec);
-                try {
-                    rec.options.onclick(e);
-                } catch {
-                    /* 忽略 */
-                }
-                dismissDesktopToast(rec, { reason: 'manual', markRead: true });
-                return;
-            }
-
-            if (getClickAction() === 'open') {
-                const targetId = rec.id;
-                dismissDesktopToast(rec, { reason: 'manual', markRead: true });
-                openNotificationCenter({ highlightId: targetId });
-            } else {
-                dismissDesktopToast(rec, { reason: 'manual', markRead: true });
-            }
-        });
-
+    if (!isPureSticky) {
         card.addEventListener('mouseenter', () => pauseToastTimer(rec));
         card.addEventListener('mouseleave', () =>
             resumeToastTimer(rec, () => dismissDesktopToast(rec, { reason: 'timeout', markRead: false })),
@@ -878,7 +1087,7 @@ function buildDesktopToastSlot(rec) {
         let lastDx = 0;
         card.addEventListener('pointerdown', e => {
             if (e.pointerType === 'mouse') return;
-            if (e.target.closest('button, a, input')) return;
+            if (e.target.closest('button, a, input, textarea, select')) return;
             startX = e.clientX;
             startY = e.clientY;
             dragging = true;
@@ -900,8 +1109,10 @@ function buildDesktopToastSlot(rec) {
             if (!dragging) return;
             dragging = false;
             if (Math.abs(lastDx) > 72) {
+                rec.suppressNextClick = true;
                 dismissDesktopToast(rec, { reason: 'manual', markRead: true });
             } else {
+                if (Math.abs(lastDx) > 12) rec.suppressNextClick = true;
                 card.style.transition = '';
                 card.style.transform = '';
                 card.style.opacity = '';
@@ -918,9 +1129,11 @@ function buildDesktopToastSlot(rec) {
     rec.toastEl = card;
     handleToRecord.set(card, rec);
 
+    attachDynamicClickWatcher(card, msgEl, rec);
+
     requestAnimationFrame(() => {
         if (!msgEl.isConnected) return;
-        if (!rec.isSticky && msgEl.scrollHeight > msgEl.clientHeight + 4) {
+        if (!rec.isPersistent && msgEl.scrollHeight > msgEl.clientHeight + 4) {
             moreBtn.hidden = false;
         }
     });
@@ -930,14 +1143,19 @@ function buildDesktopToastSlot(rec) {
 
 function showDesktopToast(rec) {
     ensureContainers();
+    pruneDetachedToasts();
     syncStackPositionAttr();
 
-    if (rec.isSticky) {
+    if (rec.isPersistent) {
         stickyActive.push(rec);
         const slot = buildDesktopToastSlot(rec);
         stickyListEl.appendChild(slot);
         syncStackPopoverLayer({ promote: true });
-        requestAnimationFrame(() => slot.classList.add('is-in'));
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                slot.classList.add('is-in');
+            });
+        });
         try {
             rec.options?.onShown?.();
         } catch {
@@ -1026,16 +1244,30 @@ function dismissMobileBanner({ reason = 'manual', markRead = true, swipeDir = 0 
 }
 
 function handleMobileBannerTap(rec, event) {
-    if (rec.dismissed) return;
+    if (!rec || rec.dismissed) return;
+    if (rec.suppressNextClick) {
+        rec.suppressNextClick = false;
+        return;
+    }
+    if (event?.target?.closest?.('[data-act="close"]')) return;
+    if (isFormInputTarget(event?.target)) return;
+
     if (rec.hasExternalOnClick) {
-        dismissMobileBanner({ reason: 'manual', markRead: true });
-        try {
-            rec.options.onclick(event);
-        } catch {
-            /* 忽略 */
+        markRecordRead(rec);
+        invokeExternalOnClick(rec, rec.toastEl, event);
+        if (!rec.dismissed) {
+            dismissMobileBanner({ reason: 'manual', markRead: true });
         }
         return;
     }
+    if (rec.hasDynamicExternalClick) {
+        markRecordRead(rec);
+        if (rec.options?.tapToDismiss !== false && !rec.dismissed) {
+            dismissMobileBanner({ reason: 'manual', markRead: true });
+        }
+        return;
+    }
+    if (event?.target?.closest?.('a, button, input')) return;
     if (getClickAction() === 'open') {
         const targetId = rec.id;
         dismissMobileBanner({ reason: 'manual', markRead: true });
@@ -1081,11 +1313,15 @@ function buildMobileBanner(rec) {
     const msgEl = card.querySelector('.st-nt-mob-msg');
 
     if (rec.titleText) {
-        titleEl.textContent = rec.titleText;
+        if (!rec.escapeHtml && rec.rawTitle) {
+            titleEl.innerHTML = rec.rawTitle;
+        } else {
+            titleEl.textContent = rec.titleText;
+        }
     } else {
         titleEl.hidden = true;
     }
-    msgEl.textContent = rec.plainText || (rec.domMessageNode ? extractPlainText(rec.domMessageNode, true) : '');
+    renderMessageInto(msgEl, rec, { allowLiveNode: true });
 
     card.querySelector('[data-act="close"]')?.addEventListener('click', e => {
         e.stopPropagation();
@@ -1094,10 +1330,14 @@ function buildMobileBanner(rec) {
         } catch {
             /* 忽略 */
         }
-        dismissMobileBanner({ reason: 'manual', markRead: true });
+        if (mobileCurrent === rec) {
+            dismissMobileBanner({ reason: 'manual', markRead: true });
+        } else {
+            dismissDesktopToast(rec, { reason: 'manual', markRead: true });
+        }
     });
 
-    // 触控手势：左右滑动清除；上滑/下拉进入通知中心并展开；点击按用户偏好清除或进入通知中心
+    // 触控手势：左右滑动清除；上滑/下拉进入通知中心并展开；点击交由标准 click 冒泡执行（确保外部回调先运行）
     let sx = 0;
     let sy = 0;
     let tracking = false;
@@ -1114,6 +1354,7 @@ function buildMobileBanner(rec) {
         lastDy = 0;
         axis = '';
         moved = false;
+        rec.suppressNextClick = false;
         tracking = true;
         pauseToastTimer(rec);
     };
@@ -1141,13 +1382,18 @@ function buildMobileBanner(rec) {
         }
     };
 
-    const onEnd = e => {
+    const onEnd = () => {
         if (!tracking) return;
         tracking = false;
 
         if (axis === 'x') {
+            rec.suppressNextClick = true;
             if (Math.abs(lastDx) >= 56) {
-                dismissMobileBanner({ reason: 'manual', markRead: true, swipeDir: lastDx > 0 ? 1 : -1 });
+                if (mobileCurrent === rec) {
+                    dismissMobileBanner({ reason: 'manual', markRead: true, swipeDir: lastDx > 0 ? 1 : -1 });
+                } else {
+                    dismissDesktopToast(rec, { reason: 'manual', markRead: true });
+                }
                 return;
             }
             card.style.transition = '';
@@ -1158,11 +1404,16 @@ function buildMobileBanner(rec) {
         }
 
         if (axis === 'y') {
+            rec.suppressNextClick = true;
             card.style.transition = '';
             card.style.transform = '';
             if (lastDy <= -28 || lastDy >= 32) {
                 const targetId = rec.id;
-                dismissMobileBanner({ reason: 'manual', markRead: true });
+                if (mobileCurrent === rec) {
+                    dismissMobileBanner({ reason: 'manual', markRead: true });
+                } else {
+                    dismissDesktopToast(rec, { reason: 'manual', markRead: true });
+                }
                 openNotificationCenter({ highlightId: targetId });
                 return;
             }
@@ -1170,8 +1421,8 @@ function buildMobileBanner(rec) {
             return;
         }
 
-        if (!moved) {
-            handleMobileBannerTap(rec, e);
+        if (moved) {
+            rec.suppressNextClick = true;
         }
     };
 
@@ -1200,28 +1451,27 @@ function buildMobileBanner(rec) {
         resumeToastTimer(rec, () => dismissMobileBanner({ reason: 'timeout', markRead: false }));
     });
 
-    card.addEventListener('click', e => {
-        if (rec.dismissed) return;
-        if (e.target.closest('[data-act="close"]')) return;
-        if (moved) return;
-        handleMobileBannerTap(rec, e);
-    });
-
     rec.toastEl = card;
     handleToRecord.set(card, rec);
+    attachDynamicClickWatcher(card, msgEl, rec);
     return card;
 }
 
 function showMobileBanner(rec) {
     ensureContainers();
+    pruneDetachedToasts();
     syncStackPositionAttr();
 
-    if (rec.isSticky) {
+    if (rec.isPersistent) {
         stickyActive.push(rec);
         const slot = buildDesktopToastSlot(rec);
         stickyListEl.appendChild(slot);
         syncStackPopoverLayer({ promote: true });
-        requestAnimationFrame(() => slot.classList.add('is-in'));
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                slot.classList.add('is-in');
+            });
+        });
         try {
             rec.options?.onShown?.();
         } catch {
@@ -1299,12 +1549,23 @@ function dispatchToast(level, message, title, optionsOverride) {
     const parsed = extractStructuredMessage(isDomMessage ? domMessageNode : rawHtml, { isHtml: !escapeFlag || isDomMessage });
     const plainText = parsed.plainText;
 
-    const explicitTimeOut =
-        optsOver && optsOver.timeOut !== undefined ? Number(optsOver.timeOut) : Number(opts.timeOut);
-    const isSticky = explicitTimeOut === 0;
+    const rawTimeOut = optsOver && optsOver.timeOut !== undefined ? optsOver.timeOut : opts.timeOut;
+    const isTimeOutSticky =
+        rawTimeOut === false ||
+        rawTimeOut === null ||
+        (rawTimeOut !== undefined && Number.isFinite(Number(rawTimeOut)) && Number(rawTimeOut) <= 0);
+
+    // 仅非斜杠命令报错的外部交互回调走原 onclick，同时识别内含交互控件/绑定事件的通知
+    const hasExternalOnClick = typeof opts.onclick === 'function' && !isSlashError;
+    const hasDynamicExternalClick =
+        !isSlashError &&
+        (isDomMessage ? hasInteractiveElement(domMessageNode) : hasInteractiveRawHtml(rawHtml, escapeFlag));
+    const isActionable = hasExternalOnClick || hasDynamicExternalClick;
+    // 带可执行动作的通知与显式 timeOut <= 0 通知一律持久显示，不自动超时、不被挤出或免打扰吞掉
+    const isPersistent = isTimeOutSticky || isActionable;
 
     let durationMs = meta.defaultTimeout;
-    if (!isSticky && optsOver && Number.isFinite(Number(optsOver.timeOut)) && Number(optsOver.timeOut) > 0) {
+    if (!isPersistent && optsOver && Number.isFinite(Number(optsOver.timeOut)) && Number(optsOver.timeOut) > 0) {
         durationMs = Math.max(Number(optsOver.timeOut), level === 'error' ? 7000 : 2000);
     }
     const extendedMs =
@@ -1312,8 +1573,6 @@ function dispatchToast(level, message, title, optionsOverride) {
             ? Math.min(Number(opts.extendedTimeOut), 4000)
             : 1800;
 
-    // 仅非斜杠命令报错的外部交互回调走原 onclick
-    const hasExternalOnClick = typeof opts.onclick === 'function' && !isSlashError;
     const origin = captureOriginContext();
     const sourceTag = extractSourceTag(titleText, plainText);
 
@@ -1321,7 +1580,29 @@ function dispatchToast(level, message, title, optionsOverride) {
         currentPositionClass = opts.positionClass;
     }
 
-    if (!isSticky && !hasExternalOnClick && (titleText || plainText)) {
+    // 相同内容的可执行持久通知原地刷新回调与计数，避免切换预设等操作反复堆叠重复卡片
+    if (isActionable && hasExternalOnClick && !isDomMessage && (titleText || plainText)) {
+        pruneDetachedToasts();
+        const existingActionable = findActiveActionableDuplicate(level, titleText, plainText);
+        if (existingActionable) {
+            existingActionable.options = opts;
+            existingActionable.hasExternalOnClick = hasExternalOnClick;
+            existingActionable.count += 1;
+            existingActionable.timestamp = Date.now();
+            existingActionable.origin = origin;
+            updateDesktopToastCountBadge(existingActionable);
+            const hIdx = history.indexOf(existingActionable);
+            if (hIdx > 0) {
+                history.splice(hIdx, 1);
+                history.unshift(existingActionable);
+            }
+            syncStackPopoverLayer({ promote: true });
+            if (centerOpen) renderCenterList();
+            return wrapAsJQueryHandle(existingActionable.toastEl);
+        }
+    }
+
+    if (!isPersistent && !isActionable && (titleText || plainText)) {
         const dup = findRecentDuplicate(level, titleText, plainText);
         if (dup) {
             const existing = dup.record;
@@ -1373,8 +1654,12 @@ function dispatchToast(level, message, title, optionsOverride) {
         rawMessage: message,
         domMessageNode,
         escapeHtml: escapeFlag,
-        isSticky,
+        isTimeOutSticky,
+        isActionable,
+        isPersistent,
+        isSticky: isPersistent,
         hasExternalOnClick,
+        hasDynamicExternalClick,
         options: opts,
         durationMs,
         remainingMs: durationMs,
@@ -1383,22 +1668,23 @@ function dispatchToast(level, message, title, optionsOverride) {
         origin,
         sourceTag,
         count: 1,
-        read: isSticky,
+        read: isTimeOutSticky && !isActionable,
         missed: false,
         dismissed: false,
         expanded: false,
+        suppressNextClick: false,
         timerId: 0,
         timerStartedAt: 0,
         slotEl: null,
         toastEl: null,
     };
 
-    if (!isSticky) {
+    if (!isTimeOutSticky || isActionable) {
         pushToHistory(rec);
     }
 
     const prefs = getPrefs();
-    if (prefs.notifDnd && !isSticky && level !== 'error') {
+    if (prefs.notifDnd && !isPersistent && level !== 'error') {
         markRecordMissed(rec);
         const dummy = document.createElement('div');
         handleToRecord.set(dummy, rec);
@@ -1464,6 +1750,11 @@ function ensureContainers() {
 
         overflowPillEl.addEventListener('click', () => {
             openNotificationCenter();
+        });
+        // 手机横幅点击统一在父级 mobileHostEl 冒泡阶段处理，确保外部绑定在卡片上的 click 先执行再关闭
+        mobileHostEl.addEventListener('click', e => {
+            if (!mobileCurrent || mobileCurrent.dismissed) return;
+            handleMobileBannerTap(mobileCurrent, e);
         });
         syncStackPositionAttr();
     }
@@ -1603,6 +1894,22 @@ function bindCenterEvents() {
                 const payload = errs.map(formatErrorReportLine).join('\n\n');
                 const ok = await copyTextSilent(payload);
                 if (ok) flashCopySuccess(actEl);
+                return;
+            }
+            if (act === 'run-item') {
+                const id = Number(actEl.dataset.id);
+                const rec = history.find(item => item.id === id);
+                if (!rec || !rec.hasExternalOnClick) return;
+                markRecordRead(rec);
+                invokeExternalOnClick(rec, rec.toastEl, e);
+                if (!rec.dismissed && rec.toastEl) {
+                    if (mobileCurrent === rec) {
+                        dismissMobileBanner({ reason: 'manual', markRead: true });
+                    } else {
+                        dismissDesktopToast(rec, { reason: 'manual', markRead: true });
+                    }
+                }
+                closeNotificationCenter();
                 return;
             }
             if (act === 'copy-item') {
@@ -1816,6 +2123,13 @@ function renderCenterList() {
                     ${dupHtml}
                     <span class="st-nc-item-meta">${escapeHtml(originLabel)} · <time title="${escapeHtml(formatExactTime(item.timestamp))}">${escapeHtml(formatRelTime(item.timestamp))}</time></span>
                     <div class="st-nc-item-acts">
+                        ${
+                            item.hasExternalOnClick
+                                ? `<button type="button" class="st-nc-act is-run" data-act="run-item" data-id="${item.id}" title="执行操作" aria-label="执行操作">
+                                       <i class="fa-solid fa-play"></i>
+                                   </button>`
+                                : ''
+                        }
                         <button type="button" class="st-nc-act" data-act="copy-item" data-id="${item.id}" title="复制" aria-label="复制">
                             <i class="fa-regular fa-copy"></i>
                         </button>

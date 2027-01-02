@@ -106,6 +106,7 @@ const OWN_OVERLAY_IDS = new Set([
     'st-fast-blur-layer',
     'st-glass-bg',
     'st-glass-rain-top',
+    'st-paper-fx',
 ]);
 
 const NATIVE_CORE_IDS = new Set([

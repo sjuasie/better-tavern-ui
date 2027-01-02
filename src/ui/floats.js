@@ -52,6 +52,7 @@ const OWN_IDS = new Set([
     'st-fast-blur-layer',
     'st-glass-bg',
     'st-glass-rain-top',
+    'st-paper-fx',
 ]);
 
 const NATIVE_ST_IDS = new Set([

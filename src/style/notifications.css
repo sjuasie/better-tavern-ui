@@ -152,6 +152,19 @@ body.st-modern #st-notif-stack .st-nt-card.is-clickable {
     cursor: pointer;
 }
 
+body.st-modern #st-notif-stack .st-nt-card.is-actionable:hover {
+    border-color: color-mix(in srgb, var(--nt-tone) 58%, var(--sh-line-strong));
+}
+
+body.st-modern #st-notif-stack .st-nt-card.is-actionable .st-nt-msg u,
+body.st-modern #st-notif-stack .st-nt-card.is-actionable .st-nt-msg a {
+    text-underline-offset: 2px;
+}
+
+body.st-modern #st-notif-stack .st-nt-card.is-actionable .st-nt-msg a {
+    color: var(--sh-accent-fg, var(--sh-accent));
+}
+
 body.st-modern #st-notif-stack .st-nt-card.is-error,
 body.st-modern #st-notif-stack .st-nt-mob-card.is-error,
 body.st-modern #st-notif-center .st-nc-item.is-error {
@@ -1051,6 +1064,15 @@ body.st-modern #st-notif-center .st-nc-act:hover {
 
 body.st-modern #st-notif-center .st-nc-act.is-copied {
     color: #2eb872;
+}
+
+body.st-modern #st-notif-center .st-nc-act.is-run {
+    color: var(--nt-tone);
+}
+
+body.st-modern #st-notif-center .st-nc-act.is-run:hover {
+    background: color-mix(in srgb, var(--nt-tone) 14%, transparent);
+    color: var(--nt-tone);
 }
 
 body.st-modern #st-notif-center .st-nc-item-msg {

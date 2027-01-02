@@ -26,7 +26,7 @@ const VARS_STYLE_ID = 'st-modern-skin-vars';
 const SHELL_ROOT_SELECTOR = '.st-shell-root';
 
 const POPUP_CONTAINERS =
-    ':is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal)';
+    ':is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #world_popup, #WorldInfo, #completion_prompt_manager_popup, #movingDivs, #logprobsViewer, .select2-container--open, .select2-dropdown, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal, .autoComplete, .autoComplete-details, #toast-container)';
 
 let cssLoadSeq = 0;
 let activeCssSkinId = '';

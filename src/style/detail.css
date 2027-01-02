@@ -1320,8 +1320,11 @@ body.st-modern #st-detail .st-d-textarea {
     width: 100%;
     border: 1px solid var(--sh-line-strong);
     border-radius: var(--st-r-sm);
-    background: var(--sh-bg-card);
-    color: var(--sh-fg);
+    background-color: var(--sh-bg-card) !important;
+    background-image: none !important;
+    color: var(--sh-fg) !important;
+    text-shadow: none !important;
+    filter: none !important;
     font-family: inherit;
     font-size: var(--st-fs-md);
     outline: 0;

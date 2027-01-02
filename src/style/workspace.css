@@ -2144,7 +2144,11 @@ body.st-modern :is(#st-workspace, #st-settings-sheet-modal, #st-settings-pop) in
     min-width: 80px;
     height: 22px;
     margin: 0;
+    padding: 0;
     background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
     appearance: none;
     -webkit-appearance: none;
     cursor: pointer;

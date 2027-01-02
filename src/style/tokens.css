@@ -151,7 +151,7 @@ body.st-modern[data-st-theme-tone='light'] .st-shell-root {
  *     “跟随主题”与未启用内置主题的阅读页直接 O(1) 跳过，零拖累第三方弹窗。
  * ================================================================== */
 
-body.st-modern.st-skin-popup :is(dialog.popup:not(.transparent_dialogue_popup), .popup:not(.transparent_dialogue_popup), #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
+body.st-modern.st-skin-popup :is(dialog.popup:not(.transparent_dialogue_popup), .popup:not(.transparent_dialogue_popup), #dialogue_popup, #select_chat_popup, #character_popup, #world_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal, .autoComplete, .autoComplete-details) {
     background: var(--sh-bg-modal, var(--sh-bg-main)) !important;
     background-color: var(--sh-bg-modal, var(--sh-bg-main)) !important;
     background-image: none !important;
@@ -208,7 +208,7 @@ body.st-modern.st-skin-popup :is(dialog.popup, .popup, #dialogue_popup) :is(.red
     color: var(--sh-danger) !important;
 }
 
-body.st-modern.st-skin-popup :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup) :is(.text_pole, input[type='text'], input[type='number'], input[type='password'], input[type='search'], input[type='url'], textarea, select) {
+body.st-modern.st-skin-popup :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #world_popup, #completion_prompt_manager_popup) :is(.text_pole, input[type='text'], input[type='number'], input[type='password'], input[type='search'], input[type='url'], textarea, select) {
     background-color: var(--sh-bg-card) !important;
     background-image: none !important;
     color: var(--sh-fg) !important;
@@ -534,6 +534,11 @@ body.st-modern :is(.st-shell-root, #st-workspace):where(:not(#st-rail, #st-rail-
 body.st-modern :is(.st-shell-root, #st-workspace):where(:not(#st-rail, #st-rail-menu)) select option {
     background-color: var(--sh-bg-card);
     color: var(--sh-fg);
+}
+
+/* 屏蔽酒馆 st-tailwind.css 对禁用态输入框/文本域施加的 filter: brightness(0.5)，防止浅色皮肤下变暗黑 */
+body.st-modern :is(.st-shell-root, #st-workspace):where(:not(#st-rail, #st-rail-menu)) :is(input, textarea, select):disabled {
+    filter: none !important;
 }
 
 /* 屏蔽酒馆原生全局 .dragover 滤镜（filter: brightness(1.1) + pulse 动画会在亮色主题下把整页照得刺眼）；
